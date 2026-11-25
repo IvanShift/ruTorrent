@@ -38,11 +38,19 @@ if ! [[ "$jobs" =~ ^[1-9][0-9]?$ ]] || [ "$jobs" -gt 64 ]; then
 fi
 
 . "$script_dir/php-failure-pattern.sh"
+# Apply suite diagnostics to each PHP process, including children.
+if [ -n "${PHP_INI_SCAN_DIR+set}" ] && [ -z "$PHP_INI_SCAN_DIR" ]; then
+    export PHP_INI_SCAN_DIR="$script_dir/php-test.d"
+else
+    export PHP_INI_SCAN_DIR="${PHP_INI_SCAN_DIR-}:$script_dir/php-test.d"
+fi
+
 status=0
 failed_files=()
 results=''
 test_manifest="$(mktemp "${TMPDIR:-/tmp}/rutorrent-php-tests.XXXXXX")" || exit 1
-trap 'rm -f -- "$test_manifest"; [ -z "$results" ] || rm -rf -- "$results"' EXIT
+diagnostic_dir="$(mktemp -d "${TMPDIR:-/tmp}/php-diag.XXXXXX")" || exit 1
+trap 'rm -f -- "$test_manifest"; rm -rf -- "$diagnostic_dir"; [ -z "$results" ] || rm -rf -- "$results"' EXIT
 if ! find php plugins -type f -name '*Test.php' -print0 > "$test_manifest"; then
 	echo 'php-test.sh: cannot list PHP test files' >&2
 	exit 1
@@ -56,14 +64,24 @@ fi
 # real source path, including spaces and sed delimiter characters. exec keeps
 # the caller's command substitution process as the PHP process.
 run_test() {
-	RUTORRENT_PHP_TEST_RUNNER=1 exec php -c php-test.ini \
-		-d auto_append_file="$script_dir/php/TestCaseRunner.php" -f "$1" 2>&1
+    RUTORRENT_PHP_TEST_RUNNER=1 exec php -c php-test.ini \
+        -d auto_append_file="$script_dir/php/TestCaseRunner.php" -f "$1" 2>&1
 }
 
 # Prints one file's output and judges it; $1 is the file, $2 its exit code
 # and $3 its output.
 report_test() {
-	local t="$1" code="$2" out="$3" checked
+	local t="$1" code="$2" out="$3" log="$4" checked unexpected
+	unexpected=$(awk 'FILENAME == ARGV[1] { expected[$0]++; next }
+		/^\[[^]]*\] PHP (Fatal error|Recoverable fatal error|Parse error|Warning|Notice|Deprecated|Strict Standards|Unknown error): / {
+			if (expected[$0] > 0) { expected[$0]--; next }
+			sub(/^\[[^]]*\] /, "")
+			print
+		}' "$log.expected" "$log.error")
+	if [ -n "$unexpected" ] || printf '%s\n' "$out" | grep -qE '^(PHP )?(Warning|Notice|Deprecated|Strict Standards): '; then
+		printf 'php-test.sh: PHP diagnostics in %s:\n%s\n' "$t" "$unexpected"
+		code=1
+	fi
 	printf '%s\n' "$out"
 	# A present *Test.php is not proof that its tests ran. Once TestCase starts,
 	# require its final marker; child standalone summaries cannot replace it.
@@ -111,7 +129,7 @@ run_parallel_test() {
 	# socket paths within the budget of tools/matrix.sh.
 	if private="$(mktemp -d "${TMPDIR:-/tmp}/XXX")"; then
 		printf '%s\n' "$private" > "$results/$index.tmpdir"
-		out=$(printf '%s\n' "$BASHPID" > "$results/$index.pid"; TMPDIR="$private" run_test "$t")
+		out=$(printf '%s\n' "$BASHPID" > "$results/$index.pid"; export PHP_TEST_ERROR_LOG="$diagnostic_dir/$index.error" PHP_TEST_EXPECTED_DIAGNOSTICS="$diagnostic_dir/$index.expected"; : > "$PHP_TEST_ERROR_LOG"; : > "$PHP_TEST_EXPECTED_DIAGNOSTICS"; TMPDIR="$private" run_test "$t")
 		code=$?
 		rm -f -- "$results/$index.pid"
 		# An empty directory goes; one with leftovers stays for diagnosis.
@@ -191,7 +209,7 @@ report_parallel_tests() {
 			code=1
 		fi
 		[[ "$duration" =~ ^[0-9]+$ ]] && durations[index]="$duration"
-		report_test "$t" "$code" "$out"
+		report_test "$t" "$code" "$out" "$diagnostic_dir/$index"
 	done
 }
 
@@ -243,12 +261,16 @@ stop_parallel_tests() {
 }
 
 if [ "$jobs" -eq 1 ]; then
-	for t in "${test_files[@]}"
+	for index in "${!test_files[@]}"
 	do
+		t="${test_files[index]}"
+		export PHP_TEST_ERROR_LOG="$diagnostic_dir/$index.error" PHP_TEST_EXPECTED_DIAGNOSTICS="$diagnostic_dir/$index.expected"
+		: > "$PHP_TEST_ERROR_LOG"
+		: > "$PHP_TEST_EXPECTED_DIAGNOSTICS"
 		printf '> php %s\n' "$t"
 		out=$(run_test "$t")
 		code=$?
-		report_test "$t" "$code" "$out"
+		report_test "$t" "$code" "$out" "$diagnostic_dir/$index"
 	done
 else
 	results="$(mktemp -d "${TMPDIR:-/tmp}/rutorrent-php-results.XXXXXX")" || exit 1

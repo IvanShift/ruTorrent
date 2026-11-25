@@ -603,6 +603,23 @@ class EditActionReloadTest extends TestCase
         return FakeRtorrentDaemon::raw("Status: 200 OK\r\nContent-Type: text/xml\r\nContent-Length: " . strlen($xml) . "\r\n\r\n" . $xml);
     }
 
+    public function testUnusableDirectoryIsRefusedBeforeErase()
+    {
+        $printed = $this->saveAnEdit('hash=' . self::HASH . '&set_comment=1&comment=x', 'session/', '', '/outside');
+        $this->assertTrue($this->indexOf('d.erase') < 0, 'unusable directory must not erase');
+        $this->assertTrue(strpos($printed, 'theUILang.addTorrentFailedDirectory') !== false, $printed);
+    }
+
+    public function testPrivateFlagChangeStillReloads()
+    {
+        $this->saveAnEdit('hash=' . self::HASH . '&set_private=1&private=1');
+        $loaded = $this->reloadedTorrent();
+        $original = new Torrent($this->announceOnlyTorrent());
+        $this->assertTrue($this->indexOf('d.erase') >= 0 && $loaded !== null, 'private edit must reload');
+        $this->assertTrue($loaded->hash_info() !== $original->hash_info(), 'private edit changes info hash');
+        $this->assertTrue($loaded->is_private(), 'the reloaded torrent has private enabled');
+    }
+
     private function repoRoot()
     {
         return realpath(__DIR__ . '/../../..');
@@ -672,6 +689,7 @@ class EditActionReloadTest extends TestCase
 
         $driver = $this->base . '/drive-edit.php';
         file_put_contents($driver, "<?php\n"
+            . '$_ENV[\'RU_TOP_DIR\'] = \'/tmp/\';' . "\n"
             . '$_ENV[\'RU_PROFILE_PATH\'] = ' . var_export($this->base . '/profile', true) . ";\n"
             . 'require_once(' . var_export($root . '/conf/config.php', true) . ");\n"
             . 'require_once(' . var_export($root . '/php/settings.php', true) . ');' . "\n"
@@ -694,7 +712,7 @@ class EditActionReloadTest extends TestCase
             . 'require(' . var_export($root . '/plugins/edit/action.php', true) . ");\n");
 
         $output = [];
-        exec(escapeshellarg(PHP_BINARY) . ' -d error_reporting=0 '
+        exec(escapeshellarg(PHP_BINARY) . ' '
             . escapeshellarg($driver) . ' 2>&1', $output);
         return implode("\n", $output);
     }

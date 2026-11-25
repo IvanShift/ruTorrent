@@ -171,7 +171,7 @@ if ($cmd !== null) {
                         $rt->piece_size = $_POST['piece_size'];
                         $rt->start_seeding = $_POST['start_seeding'];
                         $rt->private_torrent = $_POST['private'];
-                        $rt->hybrid_torrent = $_POST['hybrid'];
+                        $rt->hybrid_torrent = $_POST['hybrid'] ?? null;
                         $rt->store();
 
                         $piece_size = 262144;
@@ -184,11 +184,10 @@ if ($cmd !== null) {
                         if ($useExternal == "mktorrent") {
                             $piece_size = log($piece_size, 2);
                         }
-                        if (isset($_POST['hybrid'])) {
-                            $hybrid = true;
-                            if ($useExternal !== "torrenttools" && $_POST['hybrid'] == 1) {
-                                $useExternal = "inner";
-                            }
+                        // The interface sends hybrid=0 for an unticked box.
+                        $hybrid = isset($_POST['hybrid']) && ($_POST['hybrid'] == 1);
+                        if ($hybrid && $useExternal !== "torrenttools") {
+                            $useExternal = "inner";
                         }
                         if ($useExternal === false) {
                             $useExternal = "inner";
@@ -207,7 +206,7 @@ if ($cmd !== null) {
                                 'start_seeding' => $_POST['start_seeding'],
                                 'piece_size' => $_POST['piece_size'],
                                 'private' => $_POST['private'],
-                                'hybrid' => $_POST['hybrid'],
+                                'hybrid' => $_POST['hybrid'] ?? null,
                             ],
                         );
                         $commands = [];
@@ -220,7 +219,7 @@ if ($cmd !== null) {
                         . $piece_size . " "
                         . Utility::escapeShellArg(User::getUser()) . " "
                         . Utility::escapeShellArg(rTask::formatPath($task->id)) . " "
-                        . Utility::escapeShellArg($hybrid);
+                        . Utility::escapeShellArg($hybrid ? '1' : '');
 
                         $commands[] = '{';
                         $commands[] = 'chmod a+r "${dir}"/result.torrent';

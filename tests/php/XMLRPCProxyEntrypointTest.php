@@ -507,7 +507,7 @@ class XMLRPCProxyEntrypointTest extends TestCase
 
     public function testHttprpcUnreadableInputReturnsClassified400()
     {
-        $result = $this->runEntrypoint('action', 'unreadable', true);
+        $result = $this->runUnreadable('action', true);
         $this->assertHttp(
             $result,
             '400 Bad Request',
@@ -554,7 +554,7 @@ class XMLRPCProxyEntrypointTest extends TestCase
 
     public function testHttprpcInputFailuresDoNotLogWhenDisabled()
     {
-        $unreadable = $this->runEntrypoint('action', 'unreadable', false);
+        $unreadable = $this->runUnreadable('action', false);
         $this->assertHttp(
             $unreadable,
             '400 Bad Request',
@@ -741,7 +741,7 @@ class XMLRPCProxyEntrypointTest extends TestCase
 
     public function testRpc2UnreadableInputReturnsClassified400()
     {
-        $result = $this->runEntrypoint('rpc2', 'unreadable', true);
+        $result = $this->runUnreadable('rpc2', true);
         $this->assertHttp($result, '400 Bad Request', 'text/xml;charset=UTF-8');
         $this->assertTrue(
             strpos($result['body'], 'Could not read XMLRPC request.') !== false,

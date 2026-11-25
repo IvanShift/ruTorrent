@@ -4,6 +4,7 @@ require_once(__DIR__ . '/../../php/TestCase.php');
 require_once(__DIR__ . '/../../php/PhpProcess.php');
 require_once(__DIR__ . '/../../php/PermissionsBiteFixture.php');
 require_once(__DIR__ . '/../../php/RtorrentProbeFixture.php');
+require_once(__DIR__ . '/../../php/FakeRtorrentDaemon.php');
 
 /**
  * plugins/create hashes what it is pointed at, and with "start seeding"
@@ -372,6 +373,31 @@ class CreateTopDirectoryTest extends TestCase
         );
     }
 
+    public function testTorrenttoolsMakesAHybridTorrentOnlyWhenOneIsAskedFor()
+    {
+        foreach (['0' => "''", '1' => "'1'", 'absent' => "''"] as $hybrid => $expected) {
+            $answer = $this->create($this->top . '/pack/mine.txt', [
+                'creator' => 'torrenttools', 'daemon' => true, 'hybrid' => (string) $hybrid,
+            ]);
+            $this->assertTrue(!$this->refused($answer), 'hybrid ' . $hybrid . ': accepted');
+            $line = '';
+            foreach (glob($this->base . '/profile/settings/tasks/*/start.sh') ?: [] as $script) {
+                foreach (file($script) as $text) {
+                    if (strpos($text, '/plugins/create/torrenttools.sh') !== false
+                        && ($end = strpos($text, ' 2>> "${dir}"/')) !== false) {
+                        $line = substr($text, 0, $end);
+                    }
+                }
+                @unlink(dirname($script) . '/params');
+                @unlink($script);
+                @rmdir(dirname($script));
+            }
+            $this->assertTrue(strlen($line) > strlen($expected)
+                && substr($line, -strlen($expected) - 1) === ' ' . $expected,
+                'hybrid ' . $hybrid . ': torrenttools receives ' . $expected . ': ' . $line);
+        }
+    }
+
     private function removeTree($path)
     {
         if (is_link($path) || !is_dir($path)) {
@@ -410,6 +436,7 @@ class CreateTopDirectoryTest extends TestCase
             . '$topDirectory = ' . var_export(isset($options['top']) ? $options['top'] : $this->top . '/', true) . ";\n"
             . '$tempDirectory = ' . var_export($this->base . '/', true) . ";\n"
             . '$log_file = ' . var_export($this->base . '/errors.log', true) . ";\n"
+            . (isset($options['daemonPort']) ? '$scgi_host = "127.0.0.1"; $scgi_port = ' . (int) $options['daemonPort'] . ";\n" : '')
             // Not one of $localhosts, so User::isLocalMode() answers false.
             . (empty($options['remote']) ? '' : '$scgi_host = "127.0.0.2";' . "\n")
             . $body);
@@ -448,13 +475,22 @@ class CreateTopDirectoryTest extends TestCase
                 . '$useExternal = ' . var_export($options['creator'], true) . ";\n"
                 . '$pathToCreatetorrent = ' . var_export($this->base . '/bin/' . $options['creator'], true) . ";\n");
         }
+        $daemon = empty($options['daemon']) ? null
+            : new FakeRtorrentDaemon([['0'], ['0'], ['0'], ['0']], $this->base . '/calls.log');
+        if ($daemon !== null) {
+            $options['daemonPort'] = $daemon->port();
+        }
         $run = $this->child($root, '$_POST = array("cmd" => "create", "path_edit" => ' . var_export($path, true)
-                . ', "piece_size" => "16", "start_seeding" => "0", "private" => "0", "hybrid" => "0",'
+                . ', "piece_size" => "16", "start_seeding" => "0", "private" => "0",'
+                . (($options['hybrid'] ?? '0') === 'absent' ? '' : ' "hybrid" => ' . var_export($options['hybrid'] ?? '0', true) . ',')
                 . ' "trackers" => "", "comment" => "", "source" => "");' . "\n"
             . '$_REQUEST = $_POST;' . "\n"
             . '$_SERVER[\'REQUEST_METHOD\'] = \'POST\';' . "\n"
             . 'chdir(' . var_export($root . '/plugins/create', true) . ");\n"
             . 'require(' . var_export($root . '/plugins/create/action.php', true) . ");\n", $options);
+        if ($daemon !== null) {
+            $daemon->stop();
+        }
         $answer = json_decode($run['out'], true);
         if (!is_array($answer) || !array_key_exists('errors', $answer)) {
             if (empty($options['mayFail'])) {

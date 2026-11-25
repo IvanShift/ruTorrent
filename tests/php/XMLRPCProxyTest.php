@@ -2847,6 +2847,20 @@ class XMLRPCProxyTest extends TestCase
         );
     }
 
+    public function testTheConfinedCommandsAreTheOnesThatWriteSomewhere()
+    {
+        $ref = new ReflectionProperty('XMLRPCProxy', 'directoryCommands');
+        if (PHP_VERSION_ID < 80100) {
+            $ref->setAccessible(true);
+        }
+        $commands = $ref->getValue();
+        $this->assertTrue(in_array('d.directory.set', $commands), 'd.directory.set is confined');
+        $this->assertTrue(in_array('d.directory_base.set', $commands), 'd.directory_base.set is confined');
+        $this->assertTrue(
+            !in_array('d.custom1.set', $commands),
+            'a label is not a path and is not confined',
+        );
+    }
 
     public function testMalformedSystemMulticallIsRejected()
     {

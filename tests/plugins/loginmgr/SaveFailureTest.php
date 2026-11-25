@@ -146,6 +146,8 @@ function saveAction($blocked, $check)
         saveAssert(is_string($response) && strpos($response, "\r\n\r\n") !== false, 'The action sends a complete response');
         list($head, $body) = explode("\r\n\r\n", $response, 2);
         $check($head, $body, $directory . '/profile/settings');
+        $log = (string) file_get_contents($directory . '/server.log');
+        saveAssert(preg_match('/PHP (Warning|Notice|Deprecated)/', $log) !== 1, 'The server raised no PHP diagnostic: ' . $log);
     } finally {
         proc_terminate($process);
         proc_close($process);
