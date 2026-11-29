@@ -285,6 +285,7 @@ var theUILang =
  showLabelTextOverflow	: "Allow overflow of label text",
  showOpenStatus		: "Show open status in the status bar",
  requiresAtLeastRtorrent		: "Requires rTorrent >= {version}", // ... v0.9.7
+ ignoredByRtorrent		: "Ignored by rTorrent >= {version}", // ... v0.16.12
  addTorrentFailedURL		: "Failed to add torrent. Can't retrieve URL.",
  addTorrentFailedFile		: "Failed to add torrent. The retrieved content is not a valid torrent file.",
  addTorrentFailedDirectory	: "Failed to add torrent. The base directory was refused or could not be created. Enter a folder inside your download area: web and magnet links, links that lead outside it, and names longer than 255 characters are refused.",

@@ -285,6 +285,7 @@ var theUILang =
  showLabelTextOverflow	: "Allow overflow of label text",
  showOpenStatus		: "Show open status in status bar",
  requiresAtLeastRtorrent		: "Requires rTorrent >= {version}", // ... v0.9.7
+ ignoredByRtorrent		: "Ignored by rTorrent >= {version}", // ... v0.16.12
  addTorrentFailedURL		: "Fehler beim hinzufügen eines Torrent. URL kann nicht abgerufen werden.",
  addTorrentFailedFile		: "Fehler beim hinzufügen eines Torrent. Die abgerufene Datei ist keine gültige Torrentdatei.",
  addTorrentFailedDirectory	: "Fehler beim hinzufügen eines Torrent. Falsches Downloadverzeichnis wurde angegeben.",

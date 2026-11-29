@@ -286,6 +286,7 @@ var theUILang =
  showLabelTextOverflow	: "Autorizza lo straripamento del testo delle etichette",
  showOpenStatus		: "Mostra lo stato di apertura nella barra di stato",
  requiresAtLeastRtorrent		: "Richiesto rTorrent >= {version}", // ... v0.9.7
+ ignoredByRtorrent		: "Ignored by rTorrent >= {version}", // ... v0.16.12
  addTorrentFailedURL		: "Aggiunta torrent fallita. Impossibile elaborare l'URL.",
  addTorrentFailedFile		: "Aggiunta torrent fallita. Il contenuto elaborato non è un file torrent valido.",
  addTorrentFailedDirectory	: "Aggiunta torrent fallita. E' stata specificata una cartella di download sbagliata.",

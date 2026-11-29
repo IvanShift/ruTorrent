@@ -84,7 +84,8 @@ run_test() {
 # Prints one file's output and judges it; $1 is the file, $2 its exit code
 # and $3 its output.
 report_test() {
-	local t="$1" code="$2" out="$3" log="$4" checked unexpected
+	local t="$1" code="$2" out="$3" log="$4" checked unexpected reason
+	local -a reasons=()
 	if [ ! -f "$log.expected" ] || [ ! -f "$log.error" ] \
 		|| ! unexpected=$(awk 'FILENAME == ARGV[1] { expected[$0]++; next }
 			/^\[[^]]*\] PHP (Fatal error|Recoverable fatal error|Parse error|Warning|Notice|Deprecated|Strict Standards|Unknown error): / {
@@ -98,7 +99,7 @@ report_test() {
 	fi
 	if [ -n "$unexpected" ] || printf '%s\n' "$out" | grep -qE '^(PHP )?(Warning|Notice|Deprecated|Strict Standards): '; then
 		printf 'php-test.sh: PHP diagnostics in %s:\n%s\n' "$t" "$unexpected"
-		code=1
+		reasons+=('PHP diagnostics')
 	fi
 	printf '%s\n' "$out"
 	# A present *Test.php is not proof that its tests ran. Once TestCase starts,
@@ -119,13 +120,31 @@ report_test() {
 	if [ "$checked" -eq 0 ]; then
 		printf 'php-test.sh: no nonempty passing test result in %s\n' "$t"
 	fi
-	if [ "$code" -ne 0 ] || [ "$checked" -eq 0 ] \
-		|| printf '%s\n' "$out" | grep -qE "$PHP_FAILURE_PATTERN"; then
+	if [ "$code" -ne 0 ]; then
+		reasons+=("exit code $code")
+	fi
+	if [ "$checked" -eq 0 ]; then
+		reasons+=('no completed passing result')
+	fi
+	if printf '%s\n' "$out" | grep -qE "$PHP_FAILURE_PATTERN"; then
+		reasons+=('test failure output')
+	fi
+	if [ "${#reasons[@]}" -gt 0 ]; then
 		status=1
 		failed_files+=("$t")
+		reason=$(printf '%s, ' "${reasons[@]}")
+		printf 'php-test.sh: FAILED %s: %s\n' "$t" "${reason%, }"
 		# Public job annotations identify the failing file even when GitHub hides
 		# the full Actions log from unauthenticated readers.
 		printf '::error file=tests/%s::PHP test file failed; inspect the PHP failure-log artifact for its complete output.\n' "$t"
+		if ! printf '%s\n' "$out" | grep -qE "$PHP_FAILURE_PATTERN"; then
+			if [ -n "$out" ]; then
+				printf 'php-test.sh: last lines of %s:\n' "$t"
+				printf '%s\n' "$out" | tail -n 10
+			else
+				printf 'php-test.sh: last lines of %s: (no output)\n' "$t"
+			fi
+		fi
 	fi
 }
 
@@ -251,6 +270,8 @@ report_failed_files() {
 	if [ "${#failed_files[@]}" -ne 0 ]; then
 		printf 'Failed PHP test files (%d):\n' "${#failed_files[@]}"
 		printf ' - %s\n' "${failed_files[@]}"
+		printf 'php-test.sh: %s of %s test files failed: %s\n' \
+			"${#failed_files[@]}" "${#test_files[@]}" "${failed_files[*]}"
 	fi
 }
 

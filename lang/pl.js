@@ -286,6 +286,7 @@ var theUILang =
  showLabelTextOverflow	: "Zezwalaj na przepełnienie tekstu etykiety",
  showOpenStatus		: "Pokaż otwarte połączenia na pasku stanu",
  requiresAtLeastRtorrent		: "Wymaga rTorrent >= {version}", // ... v0.9.7
+ ignoredByRtorrent		: "Ignored by rTorrent >= {version}", // ... v0.16.12
  addTorrentFailedURL		: "Torrent nie został dodany. Nie można pobrać adresu.",
  addTorrentFailedFile		: "Torrent nie został dodany. Pobrana zawartość nie jest poprawnym plikiem torrent.",
  addTorrentFailedDirectory	: "Torrent nie został dodany. Określono nieprawidłowy katalog pobierania.",

@@ -285,6 +285,7 @@ var theUILang =
  showLabelTextOverflow		: "Не обрезать метки",
  showOpenStatus			: "Показывать используемые ресурсы в статусе",
  requiresAtLeastRtorrent	: "Требуется rTorrent >= {version}", // ... v0.9.7
+ ignoredByRtorrent	: "Ignored by rTorrent >= {version}", // ... v0.16.12
  addTorrentFailedURL		: "Ошибка добавления закачки. Невозможно получить файл по заданному URL.",
  addTorrentFailedFile		: "Ошибка добавления закачки. Полученный контент не является корректным torrent файлом.",
  addTorrentFailedDirectory	: "Ошибка добавления закачки. Задана некорректная директория.",

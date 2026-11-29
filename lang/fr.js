@@ -285,6 +285,7 @@ var theUILang =
  showLabelTextOverflow		: "Autoriser le débordement de texte (pour les étiquettes)",
  showOpenStatus			: "Afficher les infos 'Ouverts' dans la barre d’état",
  requiresAtLeastRtorrent	: "Nécessite rTorrent >= {version}", // ... v0.9.7
+ ignoredByRtorrent	: "Ignored by rTorrent >= {version}", // ... v0.16.12
  addTorrentFailedURL		: "Erreur: le torrent n’a pas pu être ajouté à rTorrent. Impossible de résoudre l’URL.",
  addTorrentFailedFile		: "Erreur: le torrent n’a pas pu être ajouté à rTorrent. Le contenu récupéré n’est pas un fichier torrent.",
  addTorrentFailedDirectory	: "Erreur: le torrent n’a pas pu être ajouté à rTorrent. Le répertoire de téléchargement spécifié est incorrect.",

@@ -4,7 +4,7 @@
  */
 
 var theWebUI = {
-	version: "5.3.25",
+	version: "5.3.27",
 	assetVersion: typeof ruTorrentAssetVersion === 'string' ? ruTorrentAssetVersion : String(Date.now()),
 	tables: {
 		trt: {

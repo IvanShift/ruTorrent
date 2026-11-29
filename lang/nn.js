@@ -319,6 +319,7 @@ var theUILang = {
   showLabelTextOverflow: "Tillat etikettar å flyte over",
   showOpenStatus: "Vis open status i statuslinja",
   requiresAtLeastRtorrent: "Krev rTorrent >= {version}", // ... v0.9.7
+  ignoredByRtorrent: "Ignored by rTorrent >= {version}", // ... v0.16.12
   addTorrentFailedURL:
     "Klarte ikkje å leggje til torrent. Kan ikkje hente URL.",
   addTorrentFailedFile:

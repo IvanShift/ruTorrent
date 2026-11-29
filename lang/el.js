@@ -283,6 +283,7 @@ var theUILang =
  showLabelTextOverflow	: "Να επιτρέπεται υπερχείλιση του κειμένου ετικέτας",
  showOpenStatus		: "Προβολή της κατάστασης ανοιχτό στη μπάρα κατάστασης",
  requiresAtLeastRtorrent		: "Απαιτείται rTorrent >= {version}", // ... v0.9.7
+ ignoredByRtorrent		: "Ignored by rTorrent >= {version}", // ... v0.16.12
  addTorrentFailedURL		: "Αποτυχία προσθήκης αρχείου torrent. Αδυναμία ανάκτησης URL.",
  addTorrentFailedFile		: "Αποτυχία προσθήκης αρχείου torrent. Το ανακτημένο περιεχόμενο δεν είναι έγκυρο αρχείο torrent.",
  addTorrentFailedDirectory	: "Αποτυχία προσθήκης αρχείου torrent. Έχει οριστεί λάθος φάκελος για τις λήψεις.",

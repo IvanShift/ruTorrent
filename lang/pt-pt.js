@@ -285,6 +285,7 @@ var theUILang =
  showLabelTextOverflow	: "Permitir transbordar do texto do rótulo",
  showOpenStatus		: "Mostrar estado aberto na barra de estado",
  requiresAtLeastRtorrent		: "Requer rTorrent >= {version}", // ... v0.9.7
+ ignoredByRtorrent		: "Ignored by rTorrent >= {version}", // ... v0.16.12
  addTorrentFailedURL		: "Erro ao adicionar torrent. Não foi possivel recuperar a URL.",
  addTorrentFailedFile		: "Erro ao adicionar torrent. O conteudo recuperado não é um ficheiro torrent válido.",
  addTorrentFailedDirectory	: "Erro ao adicionar torrent. Especificado diretório incorreto de descarga.",
