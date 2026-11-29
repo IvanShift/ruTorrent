@@ -143,7 +143,7 @@ class RtorrentEditedLoadTest extends TestCase
         $at = 1;
         foreach ([0, 1] as $unused) {
             $colon = strpos($bytes, ':', $at);
-            $at = $colon + 1 + (int)substr($bytes, $at, $colon - $at);
+            $at = $colon + 1 + (int) substr($bytes, $at, $colon - $at);
         }
         file_put_contents($file, 'd' . substr($bytes, $at, -1) . substr($bytes, 1, $at - 1) . 'e');
         $receipt = null;

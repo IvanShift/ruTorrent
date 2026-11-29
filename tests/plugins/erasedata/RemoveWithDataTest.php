@@ -21367,10 +21367,14 @@ class RemoveWithDataTest extends TestCase
             $this->assertSame(ERASEDATA_DRAIN_REARM_READY . "\n", $run['out'], 'bootstrap still announces readiness');
             $this->assertSame('', $run['err'], 'there is no PHP error on the refusal path');
             $this->assertSame([], $mirror->rpcLog(), 'rearm makes no RPC without the lock');
-            $this->assertTrue(!file_exists($mirror->listPath . '/' . ERASEDATA_DRAIN_STATE_LOCK_NAME),
-                'rearm does not create a lock file when ' . $function . ' is unavailable');
-            $this->assertTrue(strpos(implode("\n", $mirror->log()), 'rearm-state-lock-unavailable') !== false,
-                'the application log classifies the unavailable lock');
+            $this->assertTrue(
+                !file_exists($mirror->listPath . '/' . ERASEDATA_DRAIN_STATE_LOCK_NAME),
+                'rearm does not create a lock file when ' . $function . ' is unavailable',
+            );
+            $this->assertTrue(
+                strpos(implode("\n", $mirror->log()), 'rearm-state-lock-unavailable') !== false,
+                'the application log classifies the unavailable lock',
+            );
         }
     }
 
