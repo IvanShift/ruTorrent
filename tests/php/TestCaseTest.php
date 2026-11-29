@@ -1,6 +1,7 @@
 <?php
 
 require_once(__DIR__ . '/TestCase.php');
+require_once(__DIR__ . '/ExpectedDiagnostics.php');
 
 class TestCaseTest extends TestCase
 {
@@ -269,9 +270,11 @@ class TestCaseTest extends TestCase
             file_put_contents($probeFile, $source);
             $lines = [];
             $code = 0;
-            exec(escapeshellarg(PHP_BINARY) . ' -c '
-                . escapeshellarg(__DIR__ . '/../php-test.ini') . ' '
-                . escapeshellarg($probeFile) . ' 2>&1', $lines, $code);
+            ExpectedDiagnostics::expect(['/^Warning: copy\(.*pending\.php\).*failed to open stream/i'], function () use ($probeFile, &$lines, &$code) {
+                exec(escapeshellarg(PHP_BINARY) . ' -c '
+                    . escapeshellarg(__DIR__ . '/../php-test.ini') . ' '
+                    . escapeshellarg($probeFile) . ' 2>&1', $lines, $code);
+            });
             $this->assertEquals(0, $code, 'the incomplete mirror probe exits normally');
             $this->assertEquals(
                 [true, false],

@@ -41,6 +41,8 @@ class RpcStringConsumersTest extends TestCase
      * unpack now read file paths through rTorrent::getFilePath().
      */
     public const REVIEWED_ACCESS_COUNTS = [
+        // The startup marker and acknowledgement are compared to fixed values.
+        'php/ratelimits.php' => 2,
         // File paths, and upstream's getSourcePaths() reading every session and tied path.
         'php/rtorrent.php' => 15,
         'php/settings.php' => 13,
@@ -55,6 +57,8 @@ class RpcStringConsumersTest extends TestCase
         'plugins/autotools/move_queue.php' => 5,
         'plugins/autotools/util_rt.php' => 4,
         'plugins/check_port/action.php' => 2,
+        // Live listener and configured IP are parsed as scalars before building the cache key.
+        'plugins/check_port/result-cache.php' => 1,
         'plugins/datadir/util_setdir.php' => 28,
         // Upstream #3384 (merged 2026-10-18): session and tied-file paths used raw as
         // file names, byte-preserving shell quoting into tasks, display projection in replies.
@@ -70,7 +74,7 @@ class RpcStringConsumersTest extends TestCase
         'plugins/extratio/rules.php' => 5,
         // List and files are read row by row, other modes as flat values, and a
         // names=1 file list reads the session and tied paths for its labels.
-        'plugins/httprpc/action.php' => 34,
+        'plugins/httprpc/action.php' => 33,
         'plugins/ratio/ratio.php' => 9,
         'plugins/retrackers/update.php' => 2,
         'plugins/rutracker_check/check.php' => 96,

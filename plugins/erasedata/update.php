@@ -105,9 +105,9 @@ function erasedataCollectorMain(ErasedataFilesystemOps $filesystem)
 // The mode word the per-user drain schedule passes as the third argument.
 // `update.php <user> drain` is the ONE scheduled production entry point into
 // the guarded drain worker, and this is the only place in the shipped plugin
-// that calls erasedataDrainWorkerMain(). Anything else -- no third argument, or
-// a hash -- is the ordinary periodic collector pass, which is why the mode is
-// tested before erasedataCollectorMain() reads $argv[2] as a targeted hash.
+// that calls erasedataDrainWorkerMain(). The one-shot startup retry uses
+// `rearm`. Both modes are handled before erasedataCollectorMain() reads
+// $argv[2] as a targeted hash. With no argument it runs the periodic pass.
 //
 // The user comes from $argv[1], not from User::getUser(): a CLI child's
 // User::getUser() answers whatever REMOTE_USER the $argv[1] assignment at the
@@ -120,10 +120,16 @@ function erasedataCollectorMain(ErasedataFilesystemOps $filesystem)
 // the queue's recorded owner and this argument is refused. The exit code
 // carries the tick's own decision without dying, so a refusal can never be
 // mistaken for a crash.
-$erasedataDrainTick = isset($argv) && is_array($argv) && count($argv) > 2
-    && $argv[2] === 'drain';
 if (erasedataMayStartCollector(PHP_SAPI, $erasedataScript, __FILE__)) {
-    if ($erasedataDrainTick) {
+    $erasedataMode = $argv[2] ?? null;
+    if ($erasedataMode === 'rearm') {
+        $ready = ERASEDATA_DRAIN_REARM_READY . "\n";
+        if (@fwrite(STDOUT, $ready) !== strlen($ready)) {
+            exit(1);
+        }
+        exit(erasedataRearmDrainSchedule(true) ? 0 : 1);
+    }
+    if ($erasedataMode === 'drain') {
         exit(erasedataDrainWorkerMain(
             isset($argv[1]) && is_string($argv[1]) ? $argv[1] : '',
         ) ? 0 : 1);

@@ -1,6 +1,7 @@
 <?php
 
 require_once(__DIR__ . '/../../php/TestCase.php');
+require_once(__DIR__ . '/../../php/ExpectedDiagnostics.php');
 require_once(__DIR__ . '/../../php/PhpProcess.php');
 require_once(__DIR__ . '/../../php/PermissionsBiteFixture.php');
 require_once(__DIR__ . '/../../php/RtorrentProbeFixture.php');
@@ -330,7 +331,7 @@ class CreateTopDirectoryTest extends TestCase
         $request = unserialize(file_get_contents($params[0]), ['allowed_classes' => false]);
         $this->assertEquals($this->top . '/outside', $request['path_edit'], 'the task holds the path that was checked');
         $run = PhpProcess::run(
-            array_merge(PhpProcess::sameIni(), ['-d', 'error_reporting=0', '-d', 'max_execution_time=30',
+            array_merge(PhpProcess::sameIni(), ['-d', 'display_errors=0', '-d', 'max_execution_time=30',
                 $this->root . '/plugins/create/createtorrent.php', basename(dirname($params[0]))]),
             ['env' => ['RU_PROFILE_PATH' => $this->base . '/profile']],
         );
@@ -392,9 +393,11 @@ class CreateTopDirectoryTest extends TestCase
                 @unlink($script);
                 @rmdir(dirname($script));
             }
-            $this->assertTrue(strlen($line) > strlen($expected)
+            $this->assertTrue(
+                strlen($line) > strlen($expected)
                 && substr($line, -strlen($expected) - 1) === ' ' . $expected,
-                'hybrid ' . $hybrid . ': torrenttools receives ' . $expected . ': ' . $line);
+                'hybrid ' . $hybrid . ': torrenttools receives ' . $expected . ': ' . $line,
+            );
         }
     }
 
@@ -441,7 +444,7 @@ class CreateTopDirectoryTest extends TestCase
             . (empty($options['remote']) ? '' : '$scgi_host = "127.0.0.2";' . "\n")
             . $body);
         // A walk that loops is stopped, not waited for.
-        $arguments = array_merge(PhpProcess::sameIni(), ['-d', 'error_reporting=0', '-d', 'max_execution_time=30']);
+        $arguments = array_merge(PhpProcess::sameIni(), ['-d', 'display_errors=0', '-d', 'max_execution_time=30']);
         if (isset($options['disable'])) {
             $arguments = array_merge($arguments, ['-d', 'disable_functions=' . $options['disable']]);
         }
@@ -480,16 +483,30 @@ class CreateTopDirectoryTest extends TestCase
         if ($daemon !== null) {
             $options['daemonPort'] = $daemon->port();
         }
-        $run = $this->child($root, '$_POST = array("cmd" => "create", "path_edit" => ' . var_export($path, true)
-                . ', "piece_size" => "16", "start_seeding" => "0", "private" => "0",'
-                . (($options['hybrid'] ?? '0') === 'absent' ? '' : ' "hybrid" => ' . var_export($options['hybrid'] ?? '0', true) . ',')
-                . ' "trackers" => "", "comment" => "", "source" => "");' . "\n"
-            . '$_REQUEST = $_POST;' . "\n"
-            . '$_SERVER[\'REQUEST_METHOD\'] = \'POST\';' . "\n"
-            . 'chdir(' . var_export($root . '/plugins/create', true) . ");\n"
-            . 'require(' . var_export($root . '/plugins/create/action.php', true) . ");\n", $options);
-        if ($daemon !== null) {
-            $daemon->stop();
+        try {
+            $invoke = function () use ($root, $path, $options) {
+                return $this->child($root, '$_POST = array("cmd" => "create", "path_edit" => ' . var_export($path, true)
+                    . ', "piece_size" => "16", "start_seeding" => "0", "private" => "0",'
+                    . (($options['hybrid'] ?? '0') === 'absent' ? '' : ' "hybrid" => ' . var_export($options['hybrid'] ?? '0', true) . ',')
+                    . ' "trackers" => "", "comment" => "", "source" => "");' . "\n"
+                . '$_REQUEST = $_POST;' . "\n"
+                . '$_SERVER[\'REQUEST_METHOD\'] = \'POST\';' . "\n"
+                . 'chdir(' . var_export($root . '/plugins/create', true) . ");\n"
+                . 'require(' . var_export($root . '/plugins/create/action.php', true) . ");\n", $options);
+            };
+            $disabled = $options['disable'] ?? '';
+            if (in_array($disabled, ['realpath', 'is_dir'], true)) {
+                $pattern = PHP_VERSION_ID < 80000
+                    ? '/^Warning: ' . $disabled . '\(\) has been disabled for security reasons /'
+                    : '/^Fatal error: Uncaught Error: Call to undefined function ' . $disabled . '\(\)/';
+                $run = ExpectedDiagnostics::expect([$pattern], $invoke);
+            } else {
+                $run = $invoke();
+            }
+        } finally {
+            if ($daemon !== null) {
+                $daemon->stop();
+            }
         }
         $answer = json_decode($run['out'], true);
         if (!is_array($answer) || !array_key_exists('errors', $answer)) {

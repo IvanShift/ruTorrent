@@ -20,7 +20,7 @@ $source = '<?php' . "\n"
     . '$GLOBALS["park_log"] = $argv[1];' . "\n"
     . 'require ' . var_export($update, true) . ';' . "\n"
     . '$method = new ReflectionMethod("RetrackersRecoveryCoordinator", "holdUnknownLease");' . "\n"
-    . '$method->setAccessible(true);' . "\n"
+    . 'if (PHP_VERSION_ID < 80100) $method->setAccessible(true);' . "\n"
     . '$method->invoke(null);' . "\n";
 file_put_contents($script, $source);
 $descriptors = [

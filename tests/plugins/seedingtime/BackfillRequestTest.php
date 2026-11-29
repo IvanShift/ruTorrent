@@ -167,9 +167,9 @@ class BackfillRequestTest extends TestCase
             // with the plugin's own requests as this driver intends.
             . '$class = new ReflectionClass("rTorrentSettings");' . "\n"
             . '$theSettings = $class->newInstanceWithoutConstructor();' . "\n"
-            . '$constructor = $class->getConstructor(); $constructor->setAccessible(true);'
+            . '$constructor = $class->getConstructor(); if (PHP_VERSION_ID < 80100) $constructor->setAccessible(true);'
             . ' $constructor->invoke($theSettings);' . "\n"
-            . '$singleton = $class->getProperty("theSettings"); $singleton->setAccessible(true);'
+            . '$singleton = $class->getProperty("theSettings"); if (PHP_VERSION_ID < 80100) $singleton->setAccessible(true);'
             . ' $singleton->setValue(null, $theSettings);' . "\n"
             . '$theSettings->linkExist = true;' . "\n"
             . '$theSettings->iVersion = 0x1018;' . "\n"

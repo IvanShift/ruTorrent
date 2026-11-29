@@ -59,8 +59,8 @@ class rpcCache
         $result = serialize($torrents);
         if ($result !== false) {
             $cid = crc32($result);
-            // A cache directory that cannot be made or written to caches nothing,
-            // and every request lists in full.
+            // A read-only or absent directory cannot store a new snapshot.
+            // Requests with no readable previous snapshot list in full.
             if (is_dir($this->dir) && is_writable($this->dir)
                 && (file_put_contents($this->dir . '/' . dechex($cid), $result) != strlen($result))) {
                 @unlink($this->dir . '/' . dechex($cid));

@@ -26,7 +26,9 @@ if (isset($argv[1]) && $argv[1] === '--getplugins-child') {
     $settings->directory = $scratch . '/downloads';
     $settings->session = $scratch . '/session';
     $instance = $reflection->getProperty('theSettings');
-    $instance->setAccessible(true);
+    if (PHP_VERSION_ID < 80100) {
+        $instance->setAccessible(true);
+    }
     $instance->setValue(null, $settings);
 
     require_once($root . '/plugins/autotools/autotools.php');

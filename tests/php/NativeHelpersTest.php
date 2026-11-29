@@ -104,7 +104,7 @@ class NativeHelpersTest extends TestCase
         file_put_contents($root . '/php/xmlrpc.php', '<?php');
         $code = 'require ' . var_export($root . '/plugins/_task/task.php', true)
             . '; echo class_exists("rTask") ? "BOOTSTRAP_ALLOWED" : "MISSING";';
-        $process = proc_open([PHP_BINARY,'-r',$code], [1 => ['pipe','w'],
+        $process = proc_open([PHP_BINARY,'-d','error_log=/dev/stderr','-r',$code], [1 => ['pipe','w'],
             2 => ['pipe','w']], $pipes);
         $out = stream_get_contents($pipes[1]);
         fclose($pipes[1]);

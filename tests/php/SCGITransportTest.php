@@ -2737,6 +2737,9 @@ PHP;
                 'SCGI_TEST_RPC_LOG' => $rpcLog,
             ];
             $arguments = ['-d', 'auto_prepend_file=' . $tree . '/prepend.php'];
+            if (isset($options['requestWarning'])) {
+                $arguments = array_merge($arguments, ['-d', 'error_log=/dev/stderr']);
+            }
             if (isset($options['socketDefault'])) {
                 $arguments = array_merge($arguments, ['-d', 'default_socket_timeout=' . $options['socketDefault']]);
             }

@@ -49,9 +49,22 @@ status=0
 failed_files=()
 results=''
 test_manifest="$(mktemp "${TMPDIR:-/tmp}/rutorrent-php-tests.XXXXXX")" || exit 1
-diagnostic_dir="$(mktemp -d "${TMPDIR:-/tmp}/php-diag.XXXXXX")" || exit 1
+diagnostic_dir="$(mktemp -d "${TMPDIR:-/tmp}/php-diag.XXXXXX")" || { rm -f -- "$test_manifest"; exit 1; }
 trap 'rm -f -- "$test_manifest"; rm -rf -- "$diagnostic_dir"; [ -z "$results" ] || rm -rf -- "$results"' EXIT
-if ! find php plugins -type f -name '*Test.php' -print0 > "$test_manifest"; then
+if [ "$#" -gt 0 ]; then
+	for requested in "$@"; do
+		case "$requested" in
+			tests/php/*Test.php|tests/plugins/*Test.php) ;;
+			*) printf 'php-test.sh: invalid test path %s\n' "$requested" >&2; exit 2 ;;
+		esac
+		case "/$requested/" in
+			*/../*|*/./*) printf 'php-test.sh: invalid test path %s\n' "$requested" >&2; exit 2 ;;
+		esac
+		requested="${requested#tests/}"
+		[ -f "$requested" ] || { printf 'php-test.sh: missing test file %s\n' "$requested" >&2; exit 2; }
+		printf '%s\0' "$requested" >> "$test_manifest" || exit 1
+	done
+elif ! find php plugins -type f -name '*Test.php' -print0 > "$test_manifest"; then
 	echo 'php-test.sh: cannot list PHP test files' >&2
 	exit 1
 fi
@@ -72,12 +85,17 @@ run_test() {
 # and $3 its output.
 report_test() {
 	local t="$1" code="$2" out="$3" log="$4" checked unexpected
-	unexpected=$(awk 'FILENAME == ARGV[1] { expected[$0]++; next }
-		/^\[[^]]*\] PHP (Fatal error|Recoverable fatal error|Parse error|Warning|Notice|Deprecated|Strict Standards|Unknown error): / {
-			if (expected[$0] > 0) { expected[$0]--; next }
-			sub(/^\[[^]]*\] /, "")
-			print
-		}' "$log.expected" "$log.error")
+	if [ ! -f "$log.expected" ] || [ ! -f "$log.error" ] \
+		|| ! unexpected=$(awk 'FILENAME == ARGV[1] { expected[$0]++; next }
+			/^\[[^]]*\] PHP (Fatal error|Recoverable fatal error|Parse error|Warning|Notice|Deprecated|Strict Standards|Unknown error): / {
+				if (expected[$0] > 0) { expected[$0]--; next }
+				sub(/^\[[^]]*\] /, "")
+				print
+			}' "$log.expected" "$log.error"); then
+		printf 'php-test.sh: cannot read PHP diagnostics in %s\n' "$t"
+		unexpected=''
+		code=1
+	fi
 	if [ -n "$unexpected" ] || printf '%s\n' "$out" | grep -qE '^(PHP )?(Warning|Notice|Deprecated|Strict Standards): '; then
 		printf 'php-test.sh: PHP diagnostics in %s:\n%s\n' "$t" "$unexpected"
 		code=1

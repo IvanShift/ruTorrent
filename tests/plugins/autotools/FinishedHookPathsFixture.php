@@ -31,7 +31,9 @@ if (isset($argv[1]) && $argv[1] === '--selected-paths-child') {
         }
     })->call($settings);
     $instance = $reflection->getProperty('theSettings');
-    $instance->setAccessible(true);
+    if (PHP_VERSION_ID < 80100) {
+        $instance->setAccessible(true);
+    }
     $instance->setValue(null, $settings);
     $scgi_host = 'unix://' . $root . '/rpc.sock';
     $scgi_port = 0;

@@ -97,6 +97,7 @@ plugin.init = function()
 	plugin.queueSince = null;
 	plugin.queueMessage = null;
 	plugin.queueRemoved = false;
+	plugin.queueTransportFailures = 0;
 	plugin.queueUnavailableMessage = "Deletion queue status unavailable. Inspect the erasedata queue.";
 	plugin.addPaneToStatusbar("erasedata-queue-pane",
 		$("<div>").append($("<span>").attr("id", "erasedata-queue-status")),
@@ -125,6 +126,7 @@ plugin.init = function()
 			{
 				if(plugin.queueRemoved)
 					return;
+				plugin.queueTransportFailures = 0;
 				if(!status || typeof status.candidates !== "number" || status.unreadable)
 				{
 					plugin.showQueueStatus(plugin.queueUnavailableMessage);
@@ -145,9 +147,9 @@ plugin.init = function()
 						plugin.showQueueStatus("Deletion queue remains nonempty. Check the server log.");
 				}
 			},
-			error: function()
+			error: function(xhr)
 			{
-				if(!plugin.queueRemoved)
+				if(!plugin.queueRemoved && ([0, 502, 503, 504].indexOf(xhr.status) === -1 || ++plugin.queueTransportFailures >= 3))
 					plugin.showQueueStatus(plugin.queueUnavailableMessage);
 			},
 			complete: function()

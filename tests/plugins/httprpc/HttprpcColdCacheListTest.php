@@ -3,6 +3,7 @@
 require_once(__DIR__ . '/../../php/TestCase.php');
 require_once(__DIR__ . '/../../php/FakeRtorrentDaemon.php');
 require_once(__DIR__ . '/../../php/RtorrentProbeFixture.php');
+require_once(__DIR__ . '/../../php/PhpProcess.php');
 
 /**
  * mode=list against a profile that has no settings cache yet.
@@ -99,16 +100,21 @@ class HttprpcColdCacheListTest extends TestCase
         // The cache directory is there but read-only: the list is answered
         // in full, and the cache that cannot be written raises nothing.
         $profile = $this->base . '/readonly-cache';
-        @mkdir($profile . '/settings/httprpc', 0700, true);
-        @chmod($profile . '/settings/httprpc', 0500);
-        $out = $this->post('mode=list&cid=0', $profile);
-        $left = glob($profile . '/settings/httprpc/*') ?: [];
-        @chmod($profile . '/settings/httprpc', 0700);
+        $cache = $profile . '/settings/httprpc';
+        mkdir($cache, 0700, true);
+        $this->assertTrue(chmod($cache, 0500), 'the cache directory was made read-only');
+        clearstatcache(true, $cache);
+        $this->assertTrue(!is_writable($cache), 'the fixture must run without privileges that bypass directory permissions');
+        try {
+            $out = $this->post('mode=list&cid=0', $profile);
+            $left = glob($cache . '/*') ?: [];
+        } finally {
+            chmod($cache, 0700);
+        }
 
-        $this->assertTrue(
-            strpos($out, self::HASH) !== false,
-            'the torrent list came back without a cache to write: ' . substr($out, 0, 200),
-        );
+        $list = json_decode($out, true);
+        $this->assertSame(1, $list['full'] ?? null, 'the response is a full JSON list');
+        $this->assertSame([self::HASH], array_keys($list['t'] ?? []), 'the full list contains the expected torrent');
         $this->assertEquals([], $left, 'and nothing was cached');
     }
 
@@ -161,9 +167,9 @@ class HttprpcColdCacheListTest extends TestCase
             . 'chdir(' . var_export($root . '/plugins/httprpc', true) . ");\n"
             . 'require(' . var_export($root . '/plugins/httprpc/action.php', true) . ");\n");
 
-        $output = [];
-        exec(escapeshellarg(PHP_BINARY) . ' '
-            . escapeshellarg($driver) . ' 2>&1', $output);
-        return implode("\n", $output);
+        $run = PhpProcess::run(array_merge(PhpProcess::sameIni(), ['-d', 'error_log=/dev/stderr', $driver]));
+        $this->assertSame(0, $run['code'], 'the isolated httprpc request completed: ' . $run['err']);
+        $this->assertSame('', $run['err'], 'the request emits no PHP diagnostics');
+        return $run['out'];
     }
 }

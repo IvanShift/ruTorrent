@@ -99,7 +99,7 @@ class GetPluginsAccessTest extends TestCase
         $code = '$_SERVER = json_decode(base64_decode($argv[1]), true);'
             . 'require_once ' . var_export(__DIR__ . '/../../php/utility/requests.php', true) . ';'
             . 'Requests::requirePluginBootstrapRequest(); echo "allowed";';
-        $command = [PHP_BINARY, '-d', 'display_errors=0', '-r', $code,
+        $command = [PHP_BINARY, '-d', 'display_errors=0', '-d', 'error_log=/dev/stderr', '-r', $code,
             base64_encode(json_encode($server))];
         $process = proc_open($command, [1 => ['pipe', 'w'],
             2 => ['pipe', 'w']], $pipes);

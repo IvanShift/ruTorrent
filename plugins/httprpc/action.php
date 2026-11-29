@@ -334,6 +334,10 @@ function httprpcPathValues($base, $name)
 $result = null;
 $refused = false;
 
+if (in_array($mode, ['setsettings', 'setul', 'setdl'], true)) {
+    require_once(__DIR__ . '/../../php/ratelimits.php');
+}
+
 // Several modes name a command from request input: setsettings and setprops
 // concatenate one, and glbl, ttl and prp take cmd= as a name outright. A name
 // that is not one stops the mode here, with whatever it had built discarded
@@ -822,7 +826,18 @@ try {
                 $socketCategories = [];
                 $logNames = [];
                 $logValues = [];
+                $rates = [];
                 foreach ($vs as $ndx => $v) {
+                    $name = substr($ss[$ndx], 1);
+                    $rate = null;
+                    if (RateLimits::isRate($name)) {
+                        $rate = RateLimits::rateText($v);
+                        if ($rate === null) {
+                            header('HTTP/1.0 400 Bad Request');
+                            CachedEcho::send('Refused: invalid rate.', 'text/plain');
+                            exit;
+                        }
+                    }
                     if ($ss[$ndx][0] == 'n') {
                         $v = floatval($v);
                     }
@@ -855,8 +870,11 @@ try {
                     } else {
                         $cmd = new rXMLRPCCommand('set_' . substr($ss[$ndx], 1), $v);
                     }
+                    if ($rate !== null) {
+                        $rates[$req->getCommandsCount()] = [$name, $rate];
+                    }
                     $req->addCommand($cmd);
-                    $logNames[] = substr($ss[$ndx], 1);
+                    $logNames[] = $name;
                     $logValues[] = $v;
                 }
                 $socketCategories = array_keys($socketCategories);
@@ -870,10 +888,11 @@ try {
                 }
                 if ($req->getCommandsCount()) {
                     $before = readSettingValues($logNames);
-                    $accepted = $req->success(true);
+                    $accepted = RateLimits::write($req, $rates);
+                    $rateWriteUnavailable = $accepted === null;
                     if ($accepted) {
                         $result = $req->val;
-                    } elseif (count($savedAlloc)) {
+                    } elseif ((!$rateWriteUnavailable || $req->fault) && count($savedAlloc)) {
                         restoreSocketAlloc($savedAlloc);
                     }
                     logSettingsWrite(
@@ -952,17 +971,19 @@ try {
                 break;
             }
         case "setul":	/**/
-            {
-                $req = new rXMLRPCRequest(new rXMLRPCCommand("set_upload_rate", $ss[0]));
-                if ($req->success(true)) {
-                    $result = $req->val;
-                }
-                break;
-            }
         case "setdl":	/**/
             {
-                $req = new rXMLRPCRequest(new rXMLRPCCommand("set_download_rate", $ss[0]));
-                if ($req->success(true)) {
+                $name = $mode === 'setul' ? 'upload_rate' : 'download_rate';
+                $rate = count($ss) === 1 ? RateLimits::rateText($ss[0]) : null;
+                if ($rate === null) {
+                    header('HTTP/1.0 400 Bad Request');
+                    CachedEcho::send('Refused: invalid rate.', 'text/plain');
+                    exit;
+                }
+                $req = new rXMLRPCRequest(new rXMLRPCCommand('set_' . $name, $rate));
+                $accepted = RateLimits::write($req, [[$name, $rate]]);
+                $rateWriteUnavailable = $accepted === null;
+                if ($accepted) {
                     $result = $req->val;
                 }
                 break;
@@ -1154,7 +1175,9 @@ if (isset($removalRefusal)) {
 } elseif (is_null($result)) {
     header("HTTP/1.0 500 Server Error");
     $message = "Could not reach rTorrent over XMLRPC. Is rTorrent running?";
-    if ($refused) {
+    if (!empty($rateWriteUnavailable)) {
+        $message = 'Could not save the rTorrent rate limit. Check the log.';
+    } elseif ($refused) {
         $message = "Refused: not an rtorrent command name.";
     } elseif (isset($req) && $req->fault && !isset($req->transportFailure)) {
         $message = ($req->faultString === '') ? "Warning: the XMLRPC call failed." : $req->faultString;

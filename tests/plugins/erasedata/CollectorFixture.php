@@ -81,6 +81,14 @@ if (!class_exists('FileUtil')) {
             }
             self::$log[] = $msg;
         }
+        public static function logFilePath()
+        {
+            return($GLOBALS['log_file'] ?? null);
+        }
+        public static function logFileMode()
+        {
+            return(($GLOBALS['profileMask'] ?? 0777) & 0666);
+        }
         public static function getPluginConf($plugin)
         {
             return self::$pluginConf;
@@ -1215,6 +1223,7 @@ class ErasedataProductionMirror
         // scope, so the mirror carries its real bytes rather than an adapter.
         $copies['php/xmlrpc_path.php'] = 'php/xmlrpc_path.php';
         $copies['php/cli-only.php'] = 'php/cli-only.php';
+        $copies['php/commandargs.php'] = 'php/commandargs.php';
         // presence.php decides absence with this core leaf.
         $copies['php/utility/hashfault.php'] = 'php/utility/hashfault.php';
         $copies['php/utility/permission.php'] = 'php/utility/permission.php';

@@ -1640,6 +1640,9 @@ class Snoopy
         $this->kinozalAttempt = null;
         // Best-effort diagnostics must not turn a working fetch into a refusal.
         try {
+            if (!@function_exists('gmdate')) {
+                return;
+            }
             $record['started_at'] = gmdate('Y-m-d\TH:i:s', (int) $record['wall'])
                 . sprintf('.%03dZ', (int) (($record['wall'] - floor($record['wall'])) * 1000));
             $record['duration_ms'] = round(max(0.0, self::requestClock() - $record['clock']) * 1000, 3);

@@ -418,7 +418,8 @@ rTorrentStub.prototype.recheck = function()
 rTorrentStub.prototype.setsettings = function()
 {
 	for(var i=0; i<this.ss.length; i++)
-		if(this.ss[i] === "sdirectory" || theRequestManager.getSocketAllocCategory(this.ss[i])!==null)
+		if(this.ss[i] === "sdirectory" || this.ss[i] === "sdownload_rate" || this.ss[i] === "supload_rate" ||
+			theRequestManager.getSocketAllocCategory(this.ss[i])!==null)
 		{
 			// The server preserves byte paths and restores staged socket bounds
 			// if adjust_alloc refuses. Raw /RPC2 has no safe restore route.
@@ -705,16 +706,12 @@ rTorrentStub.prototype.setprops = function()
 
 rTorrentStub.prototype.setulrate = function()
 {
-	var cmd = new rXMLRPCCommand("set_upload_rate");
-	cmd.addParameter("string",this.ss[0]);
-	this.commands.push( cmd );
+	postHttprpcMode(this, "setul");
 }
 
 rTorrentStub.prototype.setdlrate = function()
 {
-	var cmd = new rXMLRPCCommand("set_download_rate");
-	cmd.addParameter("string",this.ss[0]);
-	this.commands.push( cmd );
+	postHttprpcMode(this, "setdl");
 }
 
 rTorrentStub.prototype.snub = function()

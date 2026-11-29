@@ -741,6 +741,55 @@ check_run() {
 	done
 }
 
+cat > "$test_file" <<'PHP'
+<?php
+echo "ok - selected case\n1 tests, 0 failures\n";
+PHP
+cat > "$scratch/tests/plugins/ExcludedTest.php" <<'PHP'
+<?php
+echo "not ok - excluded case\n1 tests, 1 failures\n";
+exit(1);
+PHP
+if ! (cd "$scratch" && bash tests/php-test.sh tests/plugins/FixtureTest.php) > "$scratch/selected.log" 2>&1 \
+    || ! grep -q 'ok - selected case' "$scratch/selected.log" \
+    || grep -q 'excluded case' "$scratch/selected.log"; then
+    cat "$scratch/selected.log" >&2
+    echo 'the selected-file run did not isolate its case' >&2
+    exit 1
+fi
+cp "$test_file" "$scratch/tests/php/FixtureTest.php"
+if (cd "$scratch" && bash tests/php-test.sh tests/plugins/../php/FixtureTest.php) > /dev/null 2>&1; then
+    echo 'the selected-file run accepted an invalid path' >&2
+    exit 1
+fi
+rm "$scratch/tests/plugins/ExcludedTest.php" "$scratch/tests/php/FixtureTest.php"
+
+mkdir -p "$scratch/mktemp-private"
+cat > "$scratch/bin/mktemp" <<'SH'
+#!/usr/bin/env bash
+case "$*" in
+    *php-diag.XXXXXX) exit 1 ;;
+    *) exec /usr/bin/mktemp "$@" ;;
+esac
+SH
+chmod +x "$scratch/bin/mktemp"
+if (cd "$scratch" && TMPDIR="$scratch/mktemp-private" PATH="$scratch/bin:$PATH" bash tests/php-test.sh) > /dev/null 2>&1; then
+    echo 'the runner accepted failure to create its diagnostics directory' >&2
+    exit 1
+fi
+if [ -n "$(ls -A "$scratch/mktemp-private")" ]; then
+    echo 'the runner left its manifest after diagnostics directory creation failed' >&2
+    exit 1
+fi
+rm "$scratch/bin/mktemp"
+
+cat > "$test_file" <<'PHP'
+<?php
+unlink(getenv('PHP_TEST_ERROR_LOG'));
+echo "ok - file ran\n1 tests, 0 failures\n";
+PHP
+check_run 'missing diagnostics log fails a passing file' fail 'cannot read PHP diagnostics'
+
 printf '<?php\n' > "$test_file"
 check_run 'file without tests fails' fail
 cat > "$test_file" <<'PHP'

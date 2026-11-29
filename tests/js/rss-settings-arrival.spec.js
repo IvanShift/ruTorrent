@@ -195,3 +195,21 @@ describe("rss settings arriving with the dialog filled after them", () => {
     expect($("#rss_interval").val()).toBe("12");
   });
 });
+
+describe("resize before RSS table initialization", () => {
+  it("keeps the original layout resize when the RSS table is absent", () => {
+    const getTable = jest.spyOn(theWebUI, "getTable").mockReturnValue(null);
+    const resizeGraph = jest.spyOn(theWebUI, "resizeGraph").mockImplementation(() => {});
+    expect(() => theWebUI.resizeTop(null, 300)).not.toThrow();
+    expect(getTable).toHaveBeenCalledWith("rss");
+    expect(resizeGraph).toHaveBeenCalled();
+  });
+
+  it("resizes the RSS table after it is created", () => {
+    const table = { resize: jest.fn() };
+    jest.spyOn(theWebUI, "resizeGraph").mockImplementation(() => {});
+    jest.spyOn(theWebUI, "getTable").mockReturnValue(table);
+    theWebUI.resizeTop(null, 300);
+    expect(table.resize).toHaveBeenCalledWith(null, 300);
+  });
+});

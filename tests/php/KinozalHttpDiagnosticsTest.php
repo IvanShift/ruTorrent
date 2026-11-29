@@ -5,6 +5,7 @@
 require_once(__DIR__ . '/TestCase.php');
 require_once(__DIR__ . '/ScriptedCurlFixture.php');
 require_once(__DIR__ . '/PhpProcess.php');
+require_once(__DIR__ . '/SourceDefinitionFixture.php');
 $diagnosticChild = getenv('KINOZAL_DIAGNOSTIC_CHILD');
 $diagnosticRoot = $diagnosticChild ?: sys_get_temp_dir() . '/kinozal-http-' . getmypid();
 if (!$diagnosticChild) {
@@ -463,6 +464,22 @@ $tests = [
         testAssertSame(null, $lines[0]['session_cookie_pair'], 'A refused target never forms its cookie header');
         testAssertTrue(strpos(file_get_contents($diagnosticRoot . '/application.log'), 'CANARY_PRIVATE_REFUSAL') === false, 'Untrusted refusal text remains private');
         testAssertSame([], $diagnosticFixture->requests(), 'No probe is introduced to explain the refusal');
+    },
+    'unavailable diagnostic capability check cannot break a completed request' => function () {
+        $definition = loadClassDefinition(__DIR__ . '/../../php/Snoopy.class.inc', 'Snoopy');
+        $source = 'eval(' . var_export($definition, true) . ');'
+            . '$s=(new ReflectionClass("Snoopy"))->newInstanceWithoutConstructor();'
+            . '$p=new ReflectionProperty("Snoopy", "kinozalAttempt");'
+            . 'if (PHP_VERSION_ID < 80100) $p->setAccessible(true); $p->setValue($s, []);'
+            . '$m=new ReflectionMethod("Snoopy", "finishKinozalAttempt");'
+            . 'if (PHP_VERSION_ID < 80100) $m->setAccessible(true); $m->invoke($s, true);'
+            . 'echo "COMPLETED";';
+        $process = PhpProcess::run(array_merge(PhpProcess::sameIni(), [
+            '-d', 'disable_functions=function_exists', '-r', $source,
+        ]));
+        testAssertSame(0, $process['code'], 'a disabled capability check does not escape the observer');
+        testAssertSame('COMPLETED', $process['out'], 'the completed request remains successful');
+        testAssertSame('', $process['err'], 'the unavailable observer emits no diagnostic');
     },
     'ordinary HTTP refusal and unknown transport failure use fixed categories' => function () use ($mirror) {
         global $diagnosticFixture;

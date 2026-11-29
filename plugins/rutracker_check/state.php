@@ -227,7 +227,7 @@ class RuTrackerState
     static private function replace($dir, $name, $state)
     {
         global $profileMask;
-        $json = json_encode($state);
+        $json = function_exists('json_encode') ? json_encode($state) : false;
         if (!is_string($json)) {
             self::reportWriteFailure($dir, $name, 'json-encode-failed');
             return false;

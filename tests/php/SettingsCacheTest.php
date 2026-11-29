@@ -64,6 +64,7 @@ class rXMLRPCCommand
 }
 class rXMLRPCRequest
 {
+	public $important;
 	public static $calls = 0;
 	public $val = array();
 	private $command;

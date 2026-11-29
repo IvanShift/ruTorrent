@@ -71,6 +71,65 @@ describe("erasedata queue visibility", () => {
     expect($("#erasedata-queue-status").text()).toContain("remains nonempty");
   });
 
+  test("retries transport failures and reports a sustained outage", () => {
+    ajax.mockImplementation(options => { options.error({ status: 0 }); options.complete(); });
+    jest.advanceTimersByTime(60000);
+    expect(noty).not.toHaveBeenCalled();
+    jest.advanceTimersByTime(120000);
+    expect(noty).toHaveBeenCalledWith(
+      "Deletion queue status unavailable. Inspect the erasedata queue.", "error");
+  });
+
+  test("clears the transport retry count after recovery", () => {
+    ajax.mockImplementation(options => { options.error({ status: 0 }); options.complete(); });
+    jest.advanceTimersByTime(120000);
+    ajax.mockImplementation(options => { options.success(status); options.complete(); });
+    jest.advanceTimersByTime(60000);
+    ajax.mockImplementation(options => { options.error({ status: 0 }); options.complete(); });
+    jest.advanceTimersByTime(120000);
+    expect(noty).not.toHaveBeenCalled();
+  });
+
+  test("ignores an error from an in-flight request after removal", () => {
+    let request;
+    ajax.mockImplementation(options => { request = options; });
+    jest.advanceTimersByTime(60000);
+    plugin.onRemove();
+    request.error({ status: 500 });
+    request.complete();
+    expect(noty).not.toHaveBeenCalled();
+    jest.advanceTimersByTime(120000);
+    expect(ajax).toHaveBeenCalledTimes(2);
+  });
+
+  test.each([502, 503, 504])("retries gateway status %i and clears the counter on recovery", code => {
+    ajax.mockImplementation(options => { options.error({ status: code }); options.complete(); });
+    jest.advanceTimersByTime(120000);
+    expect(noty).not.toHaveBeenCalled();
+    ajax.mockImplementation(options => { options.success(status); options.complete(); });
+    jest.advanceTimersByTime(60000);
+    ajax.mockImplementation(options => { options.error({ status: code }); options.complete(); });
+    jest.advanceTimersByTime(120000);
+    expect(noty).not.toHaveBeenCalled();
+    jest.advanceTimersByTime(60000);
+    expect(noty).toHaveBeenCalledWith(
+      "Deletion queue status unavailable. Inspect the erasedata queue.", "error");
+  });
+
+  test.each([401, 403, 500, 200])("reports HTTP or parse error %i immediately", code => {
+    ajax.mockImplementation(options => { options.error({ status: code }); options.complete(); });
+    jest.advanceTimersByTime(60000);
+    expect(noty).toHaveBeenCalledWith(
+      "Deletion queue status unavailable. Inspect the erasedata queue.", "error");
+  });
+
+  test("reports a malformed status object immediately", () => {
+    status = { empty: true, unreadable: false };
+    jest.advanceTimersByTime(60000);
+    expect(noty).toHaveBeenCalledWith(
+      "Deletion queue status unavailable. Inspect the erasedata queue.", "error");
+  });
+
   test("reports an unreadable queue immediately and stops polling on removal", () => {
     status = { empty: false, unreadable: true, candidates: 0 };
     jest.advanceTimersByTime(60000);

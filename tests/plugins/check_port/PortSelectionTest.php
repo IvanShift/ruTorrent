@@ -2,6 +2,7 @@
 
 require_once(__DIR__ . '/../../php/TestCase.php');
 require_once(__DIR__ . '/../../../plugins/check_port/ports.php');
+require_once(__DIR__ . '/../../../plugins/check_port/result-cache.php');
 
 class PortSelectionTest extends TestCase
 {
@@ -74,6 +75,7 @@ class PortSelectionTest extends TestCase
         rTorrentSettings::$settings = (object) ['port' => 45000, 'ip' => '', 'iVersion' => 0x1018];
         rXMLRPCRequest::$answers = [
             'network.listen.port' => '45001',
+            'get_ip' => '',
             'network.local_port.ipv4' => '46001',
             'network.local_port.ipv6' => '46002',
         ];
@@ -151,11 +153,13 @@ class rXMLRPCRequest
     private $command;
     public function __construct($command)
     {
-        $this->command = $command->command;
+        $this->command = is_array($command) ? $command : [$command];
     }
     public function success()
     {
-        $this->val = [self::$answers[$this->command]];
+        $this->val = array_map(function ($command) {
+            return self::$answers[$command->command];
+        }, $this->command);
         return true;
     }
 }

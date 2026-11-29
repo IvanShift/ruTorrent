@@ -73,6 +73,7 @@ require_once("which.php");
 require_once("pluginflags.php");
 require_once(__DIR__ . '/plugininfo.php');
 require_once("settings.php");
+require_once(__DIR__ . '/ratelimits.php');
 
 // Check/init: $tempDirectory.
 $tmp = FileUtil::getTempDirectory();
@@ -185,3 +186,4 @@ if ($theSettings->linkExist && ($handle = opendir('../plugins'))) {
     $theSettings->store();
     WhichInstance::save();
 }
+RateLimits::restore($theSettings->linkExist, isset($schd) && $schd->enabled);

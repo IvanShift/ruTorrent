@@ -226,7 +226,7 @@ class UnpackPlaceTest extends TestCase
             @unlink($this->base . '/errors.log');
             symlink($this->base . '/outside', $this->base . '/stage/d');
             file_put_contents($this->base . '/stage/f', 'NEW');
-            $run = $this->place(null, ['-d', 'disable_functions=' . $function]);
+            $run = $this->place(null, ['-d', 'error_log=/dev/stderr', '-d', 'disable_functions=' . $function]);
             $this->assertSame([], $this->tree($this->base . '/out'), $function . ': nothing is placed');
             $this->assertTrue($run['code'] !== 0, $function . ': the placement fails');
             // The child's own diagnostics are not echoed: they name the
@@ -235,6 +235,29 @@ class UnpackPlaceTest extends TestCase
                 strpos($run['err'], "unpack: refused check-unavailable: $function\n") !== false,
                 $function . ': the task output names it',
             );
+            $diagnostics = preg_grep('/^(?:\[[^]]*\] )?(?:PHP )?(?:Warning|Notice|Deprecated|Fatal error|Parse error):/', explode("\n", $run['err']));
+            if (PHP_VERSION_ID >= 80000 && in_array($function, ['file_exists', 'touch'], true)) {
+                $this->assertSame(1, count($diagnostics), $function . ': only the expected fatal is raised');
+                $this->assertTrue((bool) preg_match('/^(?:\[[^]]*\] )?PHP Fatal error: +Uncaught Error: Call to undefined function '
+                    . preg_quote($function, '/') . '\(\)/', reset($diagnostics) ?: ''), $function . ': the fatal names the disabled function');
+            } elseif (PHP_VERSION_ID < 80000 && in_array($function, ['file_exists', 'touch'], true)) {
+                $expected = $function === 'touch' ? 2 : 1;
+                $diagnostics = array_values($diagnostics);
+                $this->assertSame($expected, count($diagnostics), $function . ': only expected warnings: ' . json_encode($diagnostics));
+                $this->assertTrue(
+                    (bool) preg_match('/PHP Warning: +'
+                    . preg_quote($function, '/') . '\(\) has been disabled for security reasons/', $diagnostics[0] ?? ''),
+                    $function . ': the warning names the disabled function',
+                );
+                if ($function === 'touch') {
+                    $this->assertTrue(
+                        (bool) preg_match('/PHP Warning: +chmod\(\): No such file or directory/', $diagnostics[1] ?? ''),
+                        'chmod reports the file touch could not create',
+                    );
+                }
+            } else {
+                $this->assertSame([], array_values($diagnostics), $function . ': no unexpected PHP diagnostic: ' . json_encode(array_values($diagnostics)));
+            }
             // FileUtil::toLog() needs these two itself, and PHP 8 stops it.
             if (!in_array($function, ['file_exists', 'touch'], true) || PHP_VERSION_ID < 80000) {
                 $this->assertSame(
@@ -313,7 +336,7 @@ class UnpackPlaceTest extends TestCase
         $arguments = implode(' ', array_map('escapeshellarg', array_merge(
             [$cgi, '-q'],
             PhpProcess::sameIni(),
-            ['-d', 'cgi.force_redirect=0', '-f', $place, 'automatic', self::HASH, '', 'place',
+            ['-d', 'error_log=/dev/stderr', '-d', 'cgi.force_redirect=0', '-f', $place, 'automatic', self::HASH, '', 'place',
                 $this->base . '/stage', $this->base . '/out/', '0'],
         )));
         foreach (['no request' => ['', 'CLI binary'],

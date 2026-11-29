@@ -166,6 +166,9 @@ class rXMLRPCRequest
     public $responseTypes = [];
     public $responseCommandValues = [];
     public $responseCommandTypes = [];
+    // Opt in when a caller must account for successful multicall members
+    // even if the same packet contains a member fault.
+    public $retainFaultedMulticallCommandProofs = false;
     public $fault = false;
     public $faultString = '';
     // Keep the transport reason on this request for its HTTP endpoint.
@@ -389,7 +392,9 @@ class rXMLRPCRequest
             $ret = true;
             if ($response->fault) {
                 $this->fault = true;
-                $this->responseCommandValues = $this->responseCommandTypes = $this->responseCommandStringTableWidths = [];
+                if (!$this->retainFaultedMulticallCommandProofs || $response->valueTypes !== ['array']) {
+                    $this->responseCommandValues = $this->responseCommandTypes = $this->responseCommandStringTableWidths = [];
+                }
                 $this->rawFaultString = $response->faultString;
                 $this->faultString = trim($this->rawFaultString);
                 global $rpcLogFaults;

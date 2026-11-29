@@ -1996,6 +1996,7 @@ if (!defined('ERASEDATA_DRAIN_KEY_PREFIX')) {
 if (!defined('ERASEDATA_DRAIN_INTERVAL')) {
     define('ERASEDATA_DRAIN_INTERVAL', 5);
 }
+const ERASEDATA_DRAIN_REARM_READY = 'erasedata-rearm-ready';
 if (!defined('ERASEDATA_DRAIN_ACK_TIMEOUT')) {
     define('ERASEDATA_DRAIN_ACK_TIMEOUT', 11.0);
 }
@@ -2483,10 +2484,12 @@ if (!function_exists('erasedataWriteDrainState')) {
 }
 
 if (!function_exists('erasedataAcquireDrainNamedLock')) {
-    function erasedataAcquireDrainNamedLock($listPath, $name, $nonBlocking)
+    function erasedataAcquireDrainNamedLock($listPath, $name, $nonBlocking, &$wouldBlock = null)
     {
+        $wouldBlock = 0;
         if (!is_string($listPath) || $listPath === '' || strpos($listPath, "\0") !== false
-            || !is_string($name) || $name === '') {
+            || !is_string($name) || $name === ''
+            || !function_exists('fopen') || !function_exists('flock')) {
             return(false);
         }
         $path = $listPath . '/' . $name;
@@ -2496,7 +2499,7 @@ if (!function_exists('erasedataAcquireDrainNamedLock')) {
         }
         // Shared between the web user and whoever rTorrent runs the child as.
         @chmod($path, erasedataSharedFileMode());
-        if (!@flock($handle, LOCK_EX | ($nonBlocking ? LOCK_NB : 0))) {
+        if (!@flock($handle, LOCK_EX | ($nonBlocking ? LOCK_NB : 0), $wouldBlock)) {
             @fclose($handle);
             return(false);
         }
@@ -2518,12 +2521,13 @@ if (!function_exists('erasedataReleaseDrainNamedLock')) {
 if (!function_exists('erasedataAcquireDrainStateLock')) {
     // The state/journal lock. Invariant 7: this is taken AFTER the per-hash
     // locks and is never held while waiting for one of them.
-    function erasedataAcquireDrainStateLock($listPath, $nonBlocking = false)
+    function erasedataAcquireDrainStateLock($listPath, $nonBlocking = false, &$wouldBlock = null)
     {
         return(erasedataAcquireDrainNamedLock(
             $listPath,
             ERASEDATA_DRAIN_STATE_LOCK_NAME,
             $nonBlocking,
+            $wouldBlock,
         ));
     }
 }
@@ -2715,7 +2719,7 @@ if (!function_exists('erasedataDrainWorkerCommand')) {
     // point, with the exact user the schedule key was built from -- '' included,
     // which is a real user on every single-user install. Every argument is
     // quoted as a shell argument, because rTorrent hands this to sh.
-    function erasedataDrainWorkerCommand($user)
+    function erasedataDrainWorkerCommand($user, $mode = 'drain')
     {
         if (erasedataDrainScheduleKey($user) === false) {
             return(false);
@@ -2723,8 +2727,44 @@ if (!function_exists('erasedataDrainWorkerCommand')) {
         return(Utility::escapeShellArg(Utility::getPHP())
             . ' ' . Utility::escapeShellArg(dirname(__FILE__) . '/update.php')
             . ' ' . Utility::escapeShellArg($user)
-            . ' ' . Utility::escapeShellArg('drain'));
+            . ' ' . Utility::escapeShellArg($mode));
     }
+}
+
+function erasedataScheduleStartupDrainRearm($user)
+{
+    require_once(__DIR__ . '/../../php/commandargs.php');
+    // Concurrent initializers use one aligned, one-shot key. The retry
+    // reconciles current obligations without resetting an active drain.
+    $key = 'rutorrent.erasedata.rearm.' . hash('sha256', $user);
+    $start = rTorrentSettings::getAlignedStart($key, ERASEDATA_DRAIN_INTERVAL);
+    // Wait only for CLI bootstrap, which acknowledges before making an RPC.
+    // The daemon can return from execute without waiting for the worker.
+    $worker = erasedataDrainWorkerCommand($user, 'rearm');
+    $ready = Utility::escapeShellArg(ERASEDATA_DRAIN_REARM_READY);
+    $readReady = 'IFS= read -r ready && [ "$ready" = ' . $ready . ' ]';
+    $launch = 'command -v timeout >/dev/null 2>&1 && { ' . $worker
+        . ' </dev/null 2>/dev/null & } | timeout -k 1 2 sh -c '
+        . Utility::escapeShellArg($readReady) . ' 2>/dev/null && exit 0; ';
+    $logPath = FileUtil::logFilePath();
+    if ($logPath !== null) {
+        $log = Utility::escapeShellArg($logPath);
+        $mask = sprintf('%03o', 0777 & ~FileUtil::logFileMode());
+        // Rotation can remove the active file before the diagnostic is written.
+        // Apply the log owner's creation mode even on the append path.
+        $writeLog = 'umask ' . $mask . '; if [ ! -L ' . $log . ' ] && { [ ! -e '
+            . $log . ' ] || [ -f ' . $log . ' ]; }; then printf "[%s] %s\\n" '
+            . '"$(date "+%Y-%m-%d %H:%M:%S")" '
+            . "'erasedata: rearm-retry-launch-unconfirmed consequence=obligations-retained-reinitialize-plugins'"
+            . ' >>' . $log . '; fi';
+        $launch .= '{ if command -v timeout >/dev/null 2>&1; then timeout -k 1 2 sh -c '
+            . Utility::escapeShellArg($writeLog) . '; else ' . $writeLog . '; fi; } 2>/dev/null; ';
+    }
+    $launch .= 'exit 1';
+    $command = new rXMLRPCCommand('schedule', [$key, (string) $start, '0',
+        getCmd('execute') . '={sh,-c,' . RtorrentCommandArguments::quote($launch) . '}']);
+    $request = new rXMLRPCRequest($command);
+    return($request->success());
 }
 
 if (!function_exists('erasedataDrainScheduleCommand')) {
@@ -5969,17 +6009,21 @@ if (!function_exists('erasedataRearmDrainScheduleRun')) {
             );
             return(false);
         }
-        // NONBLOCKING: plugin init must not stall a full web-UI load, and a
-        // headless admission must not wait behind another actor after its own
-        // acknowledgement timeout. A later caller can retry a busy re-arm.
-        $stateLock = erasedataAcquireDrainStateLock($listPath, true);
+        // Both the initial call and the deferred worker leave the current
+        // lock holder alone. Only confirmed contention can schedule a retry.
+        $stateLock = erasedataAcquireDrainStateLock($listPath, true, $wouldBlock);
         if (!is_resource($stateLock)) {
+            $consequence = $context . '-refused-obligations-retained';
+            if ($wouldBlock === 1 && !empty($dependencies['deferOnContention'])) {
+                $consequence = erasedataScheduleStartupDrainRearm($user)
+                    ? 'startup-recovery-retry-scheduled' : 'startup-recovery-retry-unconfirmed';
+            }
             erasedataDrainDiagnostic(
                 $log,
-                'rearm-state-busy',
+                $wouldBlock === 1 ? 'rearm-state-busy' : 'rearm-state-lock-unavailable',
                 null,
                 null,
-                $context . '-deferred-state-lock-unavailable',
+                $consequence,
             );
             return(false);
         }
@@ -6260,22 +6304,17 @@ if (!function_exists('erasedataRearmDrainScheduleRun')) {
 }
 
 if (!function_exists('erasedataRearmDrainSchedule')) {
-    // The public startup-recovery entry point, called by erasedata init or
-    // Ratio init when erasedata is not registered. It builds every real
-    // dependency itself; nothing below reads a test switch, an environment
-    // override or a global.
-    function erasedataRearmDrainSchedule()
+    // Startup init and the scheduled CLI share the queue and owner lookup.
+    // A deferred call can reconcile a running schedule but cannot defer again.
+    function erasedataRearmDrainSchedule($deferred = false)
     {
         $listPath = erasedataQueuePath();
-        // listPath, user and log, and nothing else: erasedataRearmDrainScheduleRun()
-        // and the retirement scan below it read exactly those three. A
-        // 'filesystem' key here would be built on every full web-interface load
-        // and thrown away unread -- the same shape as the 'forceEnabled' key
-        // that was already removed from the admission dependencies.
         return(erasedataRearmDrainScheduleRun([
             'listPath' => $listPath,
             'user' => User::getUser(),
             'log' => ['FileUtil', 'toLog'],
+            'context' => $deferred ? 'headless' : 'startup',
+            'deferOnContention' => !$deferred,
         ]));
     }
 }

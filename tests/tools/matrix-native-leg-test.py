@@ -100,7 +100,7 @@ os.execvp('cc', ['cc', *args[index+1:]])
         args = runner.test_command(Path("/w"), Path("/mtmp"),
                                    ["tests/php/FixtureTest.php"], tree)
         self.assertIn("RU_LOG_FILE=/mtmp/application-errors.log", args)
-        self.assertIn("auto_append_file=/w/tests/php/TestCaseRunner.php", args[-1])
+        self.assertIn("bash tests/php-test.sh tests/php/FixtureTest.php", args[-1])
         with self.assertRaises(ValueError):
             runner.test_command(Path("/w"), Path("/mtmp"), ["tests/php/MissingTest.php"], tree)
 

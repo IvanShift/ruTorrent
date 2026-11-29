@@ -96,7 +96,7 @@ class PhpProcess
      */
     public static function memoryExhaustion(array $arguments = [])
     {
-        $run = self::run(array_merge($arguments, ['-d', 'memory_limit=16M', '-r',
+        $run = self::run(array_merge($arguments, ['-d', 'log_errors=0', '-d', 'memory_limit=16M', '-r',
             'register_shutdown_function(function () { echo "\nshutdown function ran\n"; });'
             . ' $bytes = str_repeat("x", 64 << 20);']));
         return ['code' => $run['code'],

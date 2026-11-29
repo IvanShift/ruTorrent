@@ -23,7 +23,14 @@ class Requests { public static function requirePost() {} }
 class JSON { public static function safeEncode($value) { return json_encode($value); } }
 class CachedEcho { public static function send($body) { echo $body; } }
 class rRSS { public $hash; }
-class rRSSFilter { public $name; public function __construct($name) { $this->name = $name; } }
+class rRSSFilter {
+    public $name, $pattern, $exclude, $enabled, $no, $interval, $rssHash, $throttle;
+    public $ratio, $start, $addPath, $directory, $label, $titleCheck, $descCheck, $linkCheck;
+    public function __construct($name) {
+        foreach (array_keys(get_object_vars($this)) as $field) { unset($this->$field); }
+        $this->name = $name;
+    }
+}
 class rRSSFilterList {
     public $lst = array();
     public function add($filter) { $this->lst[] = $filter; }

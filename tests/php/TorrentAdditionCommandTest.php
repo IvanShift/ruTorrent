@@ -423,7 +423,7 @@ class TorrentAdditionCommandTest extends TestCase
 
         $this->takeLog();
         $output = [];
-        exec(escapeshellarg(PHP_BINARY) . ' -d error_reporting=0 '
+        exec(escapeshellarg(PHP_BINARY) . ' '
             . escapeshellarg($driver) . ' 2>&1', $output, $status);
         @unlink($driver);
         $payload = implode("\n", $this->daemon->bodies());

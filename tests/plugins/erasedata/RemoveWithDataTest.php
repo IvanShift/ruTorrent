@@ -20139,7 +20139,7 @@ class RemoveWithDataTest extends TestCase
         // function, so this extractor is only ever pointed at one that does not.
         $body = $this->productionFunctionBody(
             'removewithdata.php',
-            'function erasedataRearmDrainSchedule()',
+            'function erasedataRearmDrainSchedule($deferred = false)',
         );
         $this->assertTrue(
             is_string($body) && strpos($body, "'listPath' =>") !== false
@@ -21159,7 +21159,7 @@ class RemoveWithDataTest extends TestCase
         );
         $this->assertTrue(
             is_string($body)
-            && strpos($body, 'erasedataAcquireDrainStateLock($listPath, true)') !== false,
+            && strpos($body, 'erasedataAcquireDrainStateLock($listPath, true, $wouldBlock)') !== false,
             'the plugin-init re-arm takes the drain state lock NONBLOCKING',
         );
         $this->assertTrue(
@@ -21229,6 +21229,189 @@ class RemoveWithDataTest extends TestCase
         } finally {
             erasedataReleaseDrainStateLock($held);
         }
+    }
+
+    public function testStartupLockContentionSchedulesOneDeferredRearm()
+    {
+        $this->reset();
+        $queue = $this->queuePath();
+        $generation = '0000000000000002';
+        erasedataQueueRequest($queue, $this->hash('A'), 1, $generation);
+        $this->armQueue($queue, $generation, []);
+        $before = file_get_contents($queue . '/.drain-state');
+        $held = erasedataAcquireDrainStateLock($queue);
+        $this->assertTrue(is_resource($held), 'startup races a real lock holder');
+        if (!is_resource($held)) {
+            return;
+        }
+        rXMLRPCRequest::$responses['schedule'] = ['ok' => true, 'val' => [0]];
+        try {
+            $this->assertSame(false, erasedataRearmDrainSchedule(), 'no state was read during contention');
+            $this->assertSame($before, file_get_contents($queue . '/.drain-state'), 'the durable generation is unchanged');
+            $wakes = $this->scheduleRecords('schedule');
+            $this->assertSame(1, count($wakes), 'startup registers one deferred wake while still unable to lock');
+            $this->assertSame(
+                'rutorrent.erasedata.rearm.' . hash('sha256', User::getUser()),
+                $wakes[0]['key'] ?? null,
+                'the retry key belongs to the current profile and is separate from drain',
+            );
+            $start = (int) ($wakes[0]['argv'][1] ?? 0);
+            $this->assertTrue($start >= 1 && $start <= ERASEDATA_DRAIN_INTERVAL, 'the deferred wake has a bounded delay');
+            $this->assertSame('0', $wakes[0]['interval'] ?? null, 'the daemon cannot repeat this wake');
+            $this->assertTrue(
+                strpos($wakes[0]['argv'][3] ?? '', "/update.php' 'rutorrent' 'rearm' ") !== false,
+                'the wake targets the guarded CLI and exact profile',
+            );
+            $this->assertTrue(
+                strpos(implode("\n", FileUtil::$log), 'consequence=startup-recovery-retry-scheduled') !== false,
+                'the startup diagnostic identifies the accepted one-shot wake',
+            );
+        } finally {
+            erasedataReleaseDrainStateLock($held);
+        }
+        rXMLRPCRequest::$responses['schedule.if_absent'] = ['ok' => true, 'val' => [0]];
+        $this->assertTrue(erasedataRearmDrainSchedule(true), 'the deferred wake reconciles the persisted generation');
+        $drains = $this->scheduleRecords('schedule.if_absent');
+        $this->assertSame('erasedata-drainrutorrent', $drains[0]['key'] ?? null, 'the wake restores the actual drain without resetting it');
+        $this->assertSame($generation, erasedataReadDrainState($queue)['generation'], 'the wake preserves the original generation');
+        $this->assertSame(1, count($this->scheduleRecords('schedule')), 'the deferred run never schedules itself');
+    }
+
+    public function testStartupRearmOnlyDefersConfirmedContentionAndNeverResubmitsAnUnknownReply()
+    {
+        $this->reset();
+        $lockPath = $this->queuePath() . '/' . ERASEDATA_DRAIN_STATE_LOCK_NAME;
+        mkdir($lockPath);
+        try {
+            $this->assertSame(false, erasedataRearmDrainSchedule(), 'an unopenable lock refuses startup recovery');
+            $this->assertSame([], rXMLRPCRequest::$requested, 'an unopenable lock cannot trigger a retry');
+            $this->assertTrue(
+                strpos(implode("\n", FileUtil::$log), 'rearm-state-lock-unavailable') !== false,
+                'a lock acquisition error is distinct from proven contention',
+            );
+        } finally {
+            rmdir($lockPath);
+        }
+
+        $held = erasedataAcquireDrainStateLock($this->queuePath());
+        $this->assertTrue(is_resource($held), 'startup and the one-shot worker race the same real lock holder');
+        if (!is_resource($held)) {
+            return;
+        }
+        try {
+            FileUtil::$log = [];
+            rXMLRPCRequest::$responses['schedule'] = ['ok' => false];
+            $this->assertSame(false, erasedataRearmDrainSchedule(), 'an unknown scheduling reply does not confirm recovery');
+            $this->assertSame(['schedule'], rXMLRPCRequest::$requested, 'startup does not resubmit the one-shot mutation');
+            $this->assertTrue(
+                strpos(implode("\n", FileUtil::$log), 'consequence=startup-recovery-retry-unconfirmed') !== false,
+                'an unknown one-shot reply stays visible',
+            );
+            $this->assertSame(false, erasedataRearmDrainSchedule(true), 'a still-busy deferred worker refuses');
+            $this->assertSame(['schedule'], rXMLRPCRequest::$requested, 'the deferred worker cannot reschedule itself');
+            $this->assertTrue(
+                strpos(implode("\n", FileUtil::$log), 'consequence=headless-recovery-refused-obligations-retained') !== false,
+                'continued contention after the one-shot wake stays visible',
+            );
+        } finally {
+            erasedataReleaseDrainStateLock($held);
+        }
+    }
+
+    public function testScheduledRearmRunsFromTheGuardedCliWithTheExactQueueOwner()
+    {
+        $this->reset();
+        $mirror = $this->mirror('startup-retry', 'retry-profile');
+        $mirror->scriptRpc(['schedule.if_absent' => ['ok' => true, 'val' => [0]]]);
+        $generation = '0000000000000002';
+        erasedataQueueRequest($mirror->listPath, $this->hash('A'), 1, $generation);
+        $this->armQueue($mirror->listPath, $generation, [], 'erase-started', 1, $mirror->user);
+
+        $worker = ErasedataTestProcess::start($mirror->drainCommand('rearm'));
+        $this->runChildren(['scheduled retry' => $worker], 20, 'deferred rearm');
+        $this->assertSame(ERASEDATA_DRAIN_REARM_READY . "\n", $worker->out, 'the guarded CLI sends the expected readiness line');
+
+        $registrations = $mirror->scheduleLog();
+        $this->assertSame(1, count($registrations), 'the CLI registers only the drain requested by persisted state');
+        $this->assertSame('schedule.if_absent', $registrations[0]['family'] ?? null, 'the CLI cannot replace an existing drain');
+        $this->assertSame('erasedata-drainretry-profile', $registrations[0]['key'] ?? null, 'the CLI retains the scheduled profile');
+        $this->assertSame($generation, $this->mirrorState($mirror)['generation'] ?? null, 'the original generation stays recoverable');
+    }
+
+    public function testDeferredWakeReportsAnInterpreterThatDisappearsAfterRegistrationAndLogRotation()
+    {
+        global $pathToExternals, $log_file, $profileMask;
+        $this->reset();
+        $php = $this->dir . '/scheduled-php';
+        symlink(PHP_BINARY, $php);
+        $original = $pathToExternals['php'];
+        $originalLog = $log_file;
+        $originalMask = $profileMask;
+        $log = $this->dir . '/application-log';
+        touch($log);
+        $held = erasedataAcquireDrainStateLock($this->queuePath());
+        $this->assertTrue(is_resource($held), 'the recorded command is posted by the lock-contention path');
+        if (!is_resource($held)) {
+            return;
+        }
+        try {
+            $pathToExternals['php'] = $php;
+            $log_file = $log;
+            $profileMask = 0640;
+            rXMLRPCRequest::$responses['schedule'] = ['ok' => true, 'val' => [0]];
+            erasedataRearmDrainSchedule();
+        } finally {
+            $pathToExternals['php'] = $original;
+            $log_file = $originalLog;
+            $profileMask = $originalMask;
+            erasedataReleaseDrainStateLock($held);
+        }
+        $encoded = $this->scheduleRecords('schedule')[0]['argv'][3] ?? '';
+        $matched = preg_match('/^execute=\{sh,-c,"(.*)"\}$/D', $encoded, $parts);
+        $this->assertSame(1, $matched, 'the one-shot command is a daemon-quoted shell invocation');
+        if ($matched !== 1) {
+            return;
+        }
+        unlink($php);
+        rename($log, $log . '.1');
+        // rTorrent is the caller of this shell and sees its exit code.
+        $script = Utility::escapeShellArg(stripslashes($parts[1]));
+        $fire = ErasedataTestProcess::start('exec sh -c ' . $script);
+        $this->assertTrue($fire->wait(10), 'the failed launch returns within its budget');
+        $this->assertSame(1, $fire->reap(), 'failed exec returns a failure to rTorrent rather than OK');
+        $this->assertSame('', $fire->out . $fire->err, 'the worker does not leak a raw exec error');
+        $this->assertTrue(
+            is_file($log) && strpos(file_get_contents($log), 'erasedata: rearm-retry-launch-unconfirmed') !== false,
+            'headless operators see classified launch failure in the configured application log',
+        );
+        $this->assertSame(0640, is_file($log) ? (fileperms($log) & 0777) : null, 'the wake restores the configured log mode after rotation');
+
+        $started = $this->dir . '/wake-started';
+        file_put_contents($php, "#!/bin/sh\n: > " . Utility::escapeShellArg($started) . "\n");
+        chmod($php, 0700);
+        @unlink($log);
+        $noTimeout = ErasedataTestProcess::start('PATH=' . Utility::escapeShellArg($this->dir)
+            . ' exec /bin/sh -c ' . $script);
+        $this->assertTrue($noTimeout->wait(10), 'unavailable timeout exits immediately instead of launching an unbounded wait');
+        $this->assertSame(1, $noTimeout->reap(), 'unavailable timeout reports launch refusal');
+        $this->assertTrue(!file_exists($started), 'no PHP is started when its readiness reader cannot be bounded');
+        $this->assertTrue(
+            is_file($log) && strpos(file_get_contents($log), 'erasedata: rearm-retry-launch-unconfirmed') !== false,
+            'launch refusal remains visible even without timeout in PATH',
+        );
+
+        @unlink($log);
+        file_put_contents($php, "#!/bin/sh\n: > " . Utility::escapeShellArg($started) . "\nsleep 7\n");
+        $stalled = ErasedataTestProcess::start('exec sh -c ' . $script);
+        $finished = $stalled->wait(5);
+        $this->assertTrue($finished, 'a live writer without readiness cannot hold the daemon until it exits');
+        $this->assertSame(1, $stalled->reap(), 'the readiness deadline reports launch refusal');
+        clearstatcache();
+        $this->assertTrue(file_exists($started), 'the stalled writer really started instead of returning immediate EOF');
+        $this->assertTrue(
+            is_file($log) && strpos(file_get_contents($log), 'erasedata: rearm-retry-launch-unconfirmed') !== false,
+            'headless operators see the readiness deadline as an unconfirmed launch',
+        );
     }
 
     public function testUnreadableRearmAndWorkerReportUnknownStateWithoutConsumption()
@@ -23264,7 +23447,9 @@ class RemoveWithDataTest extends TestCase
         $runner = realpath(__DIR__ . '/CollectorFixture.php');
         $output = [];
         $status = 0;
-        exec(escapeshellarg(PHP_BINARY) . ' -d display_errors=1 -f ' . escapeshellarg($runner)
+        exec(escapeshellarg(PHP_BINARY) . ' -d display_errors=1'
+            . (isset($options['fleetFaults']['exhaust']) ? ' -d log_errors=0' : '')
+            . ' -f ' . escapeshellarg($runner)
             . ' -- ' . escapeshellarg($scenarioFile) . ' 2>&1', $output, $status);
         clearstatcache();
         $text = implode("\n", $output);
@@ -23594,7 +23779,9 @@ class RemoveWithDataTest extends TestCase
         $runner = realpath(__DIR__ . '/CollectorFixture.php');
         $output = [];
         $status = 0;
-        exec(escapeshellarg(PHP_BINARY) . ' -d display_errors=1 -f ' . escapeshellarg($runner)
+        exec(escapeshellarg(PHP_BINARY) . ' -d display_errors=1'
+            . (isset($options['fleetFaults']['exhaust']) ? ' -d log_errors=0' : '')
+            . ' -f ' . escapeshellarg($runner)
             . ' -- ' . escapeshellarg($scenarioFile) . ' 2>&1', $output, $status);
         $observed = is_file($logFile) ? json_decode(file_get_contents($logFile), true) : null;
         @unlink($scenarioFile);

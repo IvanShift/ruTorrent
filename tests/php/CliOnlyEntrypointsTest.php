@@ -128,7 +128,7 @@ class CliOnlyEntrypointsTest extends TestCase
         $source = preg_replace('/^<\?php/', '', file_get_contents(dirname(__DIR__, 2) . '/php/cli-only.php'), 1);
         $source = str_replace('PHP_SAPI', var_export('cgi-fcgi', true), $source);
         $code = '$_SERVER=array(); ' . $source . ' rutorrent_require_cli("worker.php"); echo "continued";';
-        $process = proc_open([PHP_BINARY,'-r',$code], [1 => ['pipe','w'],2 => ['pipe','w']], $pipes);
+        $process = proc_open([PHP_BINARY,'-d','error_log=/dev/stderr','-r',$code], [1 => ['pipe','w'],2 => ['pipe','w']], $pipes);
         $out = stream_get_contents($pipes[1]);
         fclose($pipes[1]);
         $err = stream_get_contents($pipes[2]);
@@ -168,7 +168,7 @@ class CliOnlyEntrypointsTest extends TestCase
         $source = file_get_contents(dirname(__DIR__, 2) . '/tools/retrackers-clear-markers.php');
         $source = str_replace('PHP_SAPI', var_export('cgi-fcgi', true), $source);
         file_put_contents($path, $source);
-        $process = proc_open([PHP_BINARY,$path], [1 => ['pipe','w'],2 => ['pipe','w']], $pipes);
+        $process = proc_open([PHP_BINARY,'-d','error_log=/dev/stderr',$path], [1 => ['pipe','w'],2 => ['pipe','w']], $pipes);
         $out = stream_get_contents($pipes[1]);
         fclose($pipes[1]);
         $err = stream_get_contents($pipes[2]);

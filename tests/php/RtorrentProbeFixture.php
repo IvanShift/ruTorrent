@@ -193,13 +193,15 @@ class RtorrentProbeResponder
             return FakeRtorrentDaemon::fault($this->listFault);
         }
         $single = (count($names) === 1) ? $names[0] : '';
-        if ($single === 'd.multicall') {
+        if ($single === 'd.multicall' || $single === 'd.multicall2') {
             if (RtorrentProbeFixture::firstParameter($body) !== '') {
                 return FakeRtorrentDaemon::fault(RtorrentProbeFixture::INVALID_TARGET);
             }
-            // The httprpc list mode asks for 36 columns. Fork: its reader
-            // takes the answer as rtorrent writes it, one array per torrent.
-            return HttprpcListFixture::reply([RtorrentProbeFixture::row($this->hash, 36)]);
+            // The list reader takes one nested row per torrent.
+            return HttprpcListFixture::reply([RtorrentProbeFixture::row(
+                $this->hash,
+                RtorrentProbeFixture::columns($body),
+            )]);
         }
         switch ($single) {
             case 'system.client_version':

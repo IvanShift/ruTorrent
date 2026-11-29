@@ -247,7 +247,7 @@ $suite->test('a disabled directory normalizer fails closed on this PHP runtime',
     $repo = testFindRepoRoot();
     $code = 'require ' . var_export($repo . '/tests/php/SourceDefinitionFixture.php', true) . ';'
         . 'eval(loadClassDefinition(' . var_export($repo . '/plugins/autotools/hook_lib.php', true) . ',"AutoToolsFinishedHook"));'
-        . '$m=new ReflectionMethod("AutoToolsFinishedHook","directoryIdentity");$m->setAccessible(true);'
+        . '$m=new ReflectionMethod("AutoToolsFinishedHook","directoryIdentity");if (PHP_VERSION_ID < 80100) $m->setAccessible(true);'
         . 'try{$m->invoke(null,"/captured/root");exit(2);}catch(RuntimeException $e){echo $e->getMessage();}';
     $process = proc_open(
         [PHP_BINARY, '-d', 'disable_functions=rtrim', '-r', $code],

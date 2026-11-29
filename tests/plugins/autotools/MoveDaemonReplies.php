@@ -65,7 +65,8 @@ class AutoToolsMoveDaemonReplies
                 break;
             case 'f.multicall':
                 if (array_key_exists('filePathsReply', $s)) {
-                    return $s['filePathsReply'] === null ? null : new FakeRtorrentRawReply($s['filePathsReply']);
+                    return is_object($s['filePathsReply']) || $s['filePathsReply'] === null
+                        ? $s['filePathsReply'] : new FakeRtorrentRawReply($s['filePathsReply']);
                 }
                 $paths = isset($s['filePaths']) ? $s['filePaths'] : [$s['multi'] ? 'item' : $s['basename']];
                 $rows = '';

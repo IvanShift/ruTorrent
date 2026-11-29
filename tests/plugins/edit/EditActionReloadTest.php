@@ -592,6 +592,23 @@ class EditActionReloadTest extends TestCase
         $this->assertTrue($loadSeen, 'the load transcript was inspected rather than skipped');
     }
 
+    public function testUnusableDirectoryIsRefusedBeforeErase()
+    {
+        $printed = $this->saveAnEdit('hash=' . self::HASH . '&set_comment=1&comment=x', ['directory' => '/outside', 'topDirectory' => '/tmp/']);
+        $this->assertTrue($this->indexOf('d.erase') < 0, 'unusable directory must not erase');
+        $this->assertTrue(strpos($printed, 'theUILang.addTorrentFailedDirectory') !== false, $printed);
+    }
+
+    public function testPrivateFlagChangeStillReloads()
+    {
+        $this->saveAnEdit('hash=' . self::HASH . '&set_private=1&private=1');
+        $loaded = $this->loadedTorrent();
+        $original = new Torrent($this->announceOnlyTorrent());
+        $this->assertTrue($this->indexOf('d.erase') >= 0 && $loaded !== null, 'private edit must reload');
+        $this->assertTrue($loaded->hash_info() !== $original->hash_info(), 'private edit changes info hash');
+        $this->assertTrue($loaded->is_private(), 'the reloaded torrent has private enabled');
+    }
+
     /**
      * A captured answer to the edit read as this fixture's snapshot: its
      * session directory, and no tied file or directory ($paths, the
@@ -601,23 +618,6 @@ class EditActionReloadTest extends TestCase
     {
         $xml = str_replace(array_merge(['/data/.session/'], $paths), array_merge([$this->base . '/session/'], array_fill(0, count($paths), '')), $xml);
         return FakeRtorrentDaemon::raw("Status: 200 OK\r\nContent-Type: text/xml\r\nContent-Length: " . strlen($xml) . "\r\n\r\n" . $xml);
-    }
-
-    public function testUnusableDirectoryIsRefusedBeforeErase()
-    {
-        $printed = $this->saveAnEdit('hash=' . self::HASH . '&set_comment=1&comment=x', 'session/', '', '/outside');
-        $this->assertTrue($this->indexOf('d.erase') < 0, 'unusable directory must not erase');
-        $this->assertTrue(strpos($printed, 'theUILang.addTorrentFailedDirectory') !== false, $printed);
-    }
-
-    public function testPrivateFlagChangeStillReloads()
-    {
-        $this->saveAnEdit('hash=' . self::HASH . '&set_private=1&private=1');
-        $loaded = $this->reloadedTorrent();
-        $original = new Torrent($this->announceOnlyTorrent());
-        $this->assertTrue($this->indexOf('d.erase') >= 0 && $loaded !== null, 'private edit must reload');
-        $this->assertTrue($loaded->hash_info() !== $original->hash_info(), 'private edit changes info hash');
-        $this->assertTrue($loaded->is_private(), 'the reloaded torrent has private enabled');
     }
 
     private function repoRoot()

@@ -1,6 +1,7 @@
 <?php
 
 require_once(__DIR__ . '/TestCase.php');
+require_once(__DIR__ . '/ExpectedDiagnostics.php');
 require_once(__DIR__ . '/PermissionsBiteFixture.php');
 require_once(__DIR__ . '/TestHttpServer.php');
 require_once(__DIR__ . '/TestTree.php');
@@ -2044,6 +2045,13 @@ class XMLRPCProxyEntrypointTest extends TestCase
     {
         return '<?xml version="1.0"?><methodCall><methodName>system.client_version</methodName>'
             . '<params></params></methodCall>';
+    }
+
+    private function runUnreadable($door, $logging)
+    {
+        return ExpectedDiagnostics::expect(['/^Warning: file_get_contents\(php:\/\/input\): .*failed to open stream/i'], function () use ($door, $logging) {
+            return $this->runEntrypoint($door, 'unreadable', $logging);
+        });
     }
 
     private function runEntrypoint($door, $body, $logging, $send = 'success', $policy = 'shipped', $logCalls = false, $daemonVersion = '0.16.22', $cachedVersion = null, $requestHeaders = [], $sourceEdits = [])

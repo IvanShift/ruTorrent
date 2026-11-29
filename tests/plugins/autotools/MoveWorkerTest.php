@@ -57,7 +57,7 @@ function moveWorkerRun($state, $actor = 'worker')
         . var_export($repo . '/plugins/autotools', true) . '); require_once "../../conf/config.php"; require_once "../../php/settings.php";'
         . '$r=new ReflectionClass("rTorrentSettings"); $s=$r->newInstanceWithoutConstructor();'
         . '$s->iVersion=0x1019; $s->aliases=array(); $s->linkExist=true; $s->directory=' . var_export($root . '/dl', true)
-        . '; $s->session=' . var_export($root . '/session', true) . '; $p=$r->getProperty("theSettings"); $p->setAccessible(true); $p->setValue(null,$s);'
+        . '; $s->session=' . var_export($root . '/session', true) . '; $p=$r->getProperty("theSettings"); if(PHP_VERSION_ID < 80100) $p->setAccessible(true); $p->setValue(null,$s);'
         . (isset($state['topDirectory']) ? '$topDirectory=' . var_export($state['topDirectory'], true) . ';' : '')
         . '$scgi_host="127.0.0.1"; $scgi_port=' . $daemon->port() . '; $rpcTimeOut=1; $rpcLogCalls=false;'
         . 'require_once "./move_job_lib.php"; $at=new rAutoTools(); $at->enable_move=1; $at->fileop_type="Move"; $at->skip_move_for_files="";'
@@ -66,7 +66,7 @@ function moveWorkerRun($state, $actor = 'worker')
         . (isset($state['skipFilter']) ? '$at->skip_move_for_files=' . var_export($state['skipFilter'], true) . ';' : '')
         . '$at->store();'
         . 'class MoveTestFiles extends ErasedataFilesystemOps { public static function renameHelperPath() { return '
-        . var_export($root . '/rename', true) . '; }} $p=new ReflectionProperty("AutoToolsMoveJob","files"); $p->setAccessible(true); $p->setValue(null,new MoveTestFiles());'
+        . var_export($root . '/rename', true) . '; }} $p=new ReflectionProperty("AutoToolsMoveJob","files"); if(PHP_VERSION_ID < 80100) $p->setAccessible(true); $p->setValue(null,new MoveTestFiles());'
         // array(pattern, revealAt, foreign): a rename whose new name answers
         // ENOENT for a while; see SettlingRenameFiles.php.
         . (isset($state['settle']) ? 'require ' . var_export(__DIR__ . '/SettlingRenameFiles.php', true)
@@ -93,7 +93,7 @@ function moveWorkerRun($state, $actor = 'worker')
         chmod($php, 0700);
         $source = substr($source, 0, strpos($source, '$argv=array("move_worker.php"'));
         $source .= '$pathToExternals["php"]=' . var_export($php, true) . '; require "./hook_lib.php";'
-            . '$m=new ReflectionMethod("AutoToolsFinishedHook","notifyLater");$m->setAccessible(true);'
+            . '$m=new ReflectionMethod("AutoToolsFinishedHook","notifyLater");if(PHP_VERSION_ID < 80100) $m->setAccessible(true);'
             . '$m->invoke(null,' . var_export($state['hash'], true) . ',"Copy","journal-write-failed","tester","");';
     } elseif (strpos($actor, 'upstream-') === 0) {
         $source = substr($source, 0, strpos($source, '$argv=array("move_worker.php"'));
@@ -118,7 +118,7 @@ function moveWorkerRun($state, $actor = 'worker')
         $source .= '$at->setHandlers(); echo $at->moveStatus;';
     } elseif ($actor === 'prepare') {
         $source = substr($source, 0, strpos($source, '$argv=array("move_worker.php"'));
-        $source .= '$prepare=new ReflectionMethod("AutoToolsMoveJob","prepare");$prepare->setAccessible(true);'
+        $source .= '$prepare=new ReflectionMethod("AutoToolsMoveJob","prepare");if(PHP_VERSION_ID < 80100) $prepare->setAccessible(true);'
             . 'echo JSON::encodeBytes($prepare->invoke(null,' . var_export($state['hash'], true) . ','
             . var_export($state['qid'], true) . '));';
     } elseif ($actor === 'file-paths') {
@@ -149,6 +149,10 @@ function moveWorkerRun($state, $actor = 'worker')
         $source .= 'AutoToolsMoveJob::recoverCompleted();';
     }
     $driverArgs = [PHP_BINARY, '-d', 'display_errors=1'];
+    if (in_array($actor, ['prepare', 'upstream-check'], true)) {
+        // These callers inspect the child's diagnostic output.
+        array_push($driverArgs, '-d', 'error_log=/dev/stderr');
+    }
     if (isset($state['disabledFunctions'])) {
         $driverArgs[] = '-d';
         $driverArgs[] = 'disable_functions=' . $state['disabledFunctions'];
@@ -171,6 +175,15 @@ function moveWorkerRun($state, $actor = 'worker')
     $err = stream_get_contents($pipes[2]);
     fclose($pipes[2]);
     $exit = proc_close($proc);
+    if (in_array($actor, ['prepare', 'upstream-check'], true)) {
+        foreach (preg_split('/\r?\n/', $err) as $line) {
+            if (preg_match('/^(?:\[[^]]*\] )?(?:PHP )?(?:Warning|Notice|Deprecated|Fatal error|Parse error):/', $line)
+                && !($actor === 'prepare' && array_key_exists('filePathsReply', $state)
+                    && preg_match('/^(?:\[[^]]*\] )?PHP Fatal error: +Uncaught RuntimeException: (?:file-list-unconfirmed|file-list-malformed|manifest-path-invalid) in /', $line))) {
+                throw new RuntimeException('unexpected PHP diagnostic: ' . $line);
+            }
+        }
+    }
     if ($actor === 'notify') {
         $deadline = microtime(true) + 5;
         do {

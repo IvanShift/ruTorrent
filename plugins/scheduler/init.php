@@ -1,8 +1,13 @@
 <?php
 
 require_once(dirname(__FILE__) . "/scheduler.php");
+require_once(__DIR__ . '/../../php/ratelimits.php');
 
 $schd = rScheduler::load();
+if ($schd->enabled) {
+    // Global caps belong to the daemon even when another profile shares it.
+    RateLimits::restore($theSettings->linkExist, true);
+}
 $schd->apply();
 
 $req = new rXMLRPCRequest($theSettings->getAlignedScheduleCommand(

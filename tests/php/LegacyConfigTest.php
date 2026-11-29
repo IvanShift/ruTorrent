@@ -185,7 +185,7 @@ class LegacyConfigTest extends TestCase
             . '"spoofProfile" => is_dir(' . var_export($this->root . '/share/users/test', true) . ')));';
         $process = proc_open(
             [PHP_BINARY, '-c', __DIR__ . '/../php-test.ini',
-                '-d', 'variables_order=GPCS', '-d', 'display_errors=stderr', '-r', $script],
+                '-d', 'variables_order=GPCS', '-d', 'display_errors=stderr', '-d', 'error_log=/dev/stderr', '-r', $script],
             [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
             $pipes,
             $this->root . '/php',

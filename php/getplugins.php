@@ -471,6 +471,8 @@ if ($handle = opendir('../plugins')) {
             $jResult .= $jEnd;
             $jResult .= "\n})();";
         }
+        require_once(__DIR__ . '/ratelimits.php');
+        RateLimits::restore($theSettings->linkExist, isset($schd) && $schd->enabled);
         $jResult .= testRemoteRequests($remoteRequests);
         $theSettings->store();
         WhichInstance::save();

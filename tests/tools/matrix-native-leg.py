@@ -109,11 +109,8 @@ def test_command(tree, temporary, test_files, source_tree=None, jobs=1, require_
                     or not test_file.startswith(("tests/php/", "tests/plugins/"))
                     or not test_file.endswith("Test.php") or not (source_tree / relative).is_file()):
                 raise ValueError("invalid focused PHP test: " + test_file)
-            commands += ["printf '%s\\n' " + shlex.quote("> php " + test_file),
-                         shlex.join(["env", "RUTORRENT_PHP_TEST_RUNNER=1", "php",
-                                     "-c", "tests/php-test.ini", "-d",
-                                     "auto_append_file=" + str(tree / "tests/php/TestCaseRunner.php"),
-                                     "-f", test_file])]
+        # Use the same per-file diagnostics and completion checks as the full suite.
+        commands.append(shlex.join(["bash", "tests/php-test.sh", *test_files]))
     else:
         commands += [shlex.join(["env", "PHP_TEST_JOBS=" + str(jobs),
                                  "PHP_TEST_TIMINGS=" + str(temporary / TIMINGS_NAME),

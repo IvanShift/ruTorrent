@@ -250,6 +250,8 @@ class EraseAndReloadShapeTest extends TestCase
             $values[] = $throttle;
             $plugins = ['throttle' => true];
         }
+        $values[] = 0; // d.get_hashing
+        $values[] = 0; // d.get_hashing_failed
         $this->startDaemon($values);
         $driver = $this->base . '/drive-edit.php';
         file_put_contents($driver, "<?php\n"

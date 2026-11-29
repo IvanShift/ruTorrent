@@ -289,15 +289,29 @@ class FileUtil
         return(rmdir($dir));
     }
 
+    /** Local filesystem target for a process that cannot use PHP streams. */
+    public static function logFilePath()
+    {
+        global $log_file;
+        $path = $log_file ?? null;
+        return(self::filesystemLogPath($path, self::logFileStreamScheme($path)));
+    }
+
+    public static function logFileMode()
+    {
+        global $profileMask;
+        return(($profileMask ?? 0777) & 0666);
+    }
+
     public static function toLog($str)
     {
-        global $log_file, $profileMask;
+        global $log_file;
         if ($log_file && strlen($log_file) > 0) {
             $streamScheme = self::logFileStreamScheme($log_file);
             $isFileStream = !is_null($streamScheme) && (strcasecmp($streamScheme, 'file') == 0);
             $isFilesystem = is_null($streamScheme) || $isFileStream;
-            $filesystemPath = $isFileStream ? self::fileUriFilesystemPath($log_file) : $log_file;
-            if ($isFilesystem && (is_null($filesystemPath) || !self::isAbsoluteLogPath($filesystemPath))) {
+            $filesystemPath = self::filesystemLogPath($log_file, $streamScheme);
+            if ($isFilesystem && $filesystemPath === null) {
                 trigger_error('$log_file must be an absolute path or stream URI; the log line was not written.', E_USER_WARNING);
                 return;
             }
@@ -306,7 +320,7 @@ class FileUtil
             // dmrom: set proper permissions (need if rtorrent user differs from www user)
             if (!$exists && $isFilesystem) {
                 touch($logTarget);
-                chmod($logTarget, (isset($profileMask) ? $profileMask : 0777) & 0666);
+                chmod($logTarget, self::logFileMode());
             }
             $line = "[" . date_create()->format('Y-m-d H:i:s') . "] {$str}\n";
             $isRegular = $isFilesystem && is_file($logTarget);
@@ -356,6 +370,17 @@ class FileUtil
             return(null);
         }
         return($matches[1]);
+    }
+
+    private static function filesystemLogPath($path, $scheme)
+    {
+        if ($scheme !== null) {
+            if (strcasecmp($scheme, 'file') !== 0) {
+                return(null);
+            }
+            $path = self::fileUriFilesystemPath($path);
+        }
+        return(self::isAbsoluteLogPath($path) ? $path : null);
     }
 
     private static function fileUriFilesystemPath($path)

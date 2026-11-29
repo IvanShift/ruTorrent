@@ -148,7 +148,7 @@ class SetDirRefusedMoveTest extends TestCase
             . '$r = new ReflectionClass("rTorrentSettings"); $s = $r->newInstanceWithoutConstructor();'
             . ' $s->iVersion = 0x1018; $s->aliases = array(); $s->directory = "/";'
             . ' $s->linkExist = true; $p = $r->getProperty("theSettings");'
-            . ' $p->setAccessible(true); $p->setValue(null, $s);' . "\n"
+            . ' if (PHP_VERSION_ID < 80100) $p->setAccessible(true); $p->setValue(null, $s);' . "\n"
             . '$scgi_host = "127.0.0.1";' . "\n"
             . '$scgi_port = ' . $this->daemon->port() . ";\n"
             . '$rpcTimeOut = 10; $rpcLogCalls = false;' . "\n"

@@ -686,7 +686,7 @@ class UnconfirmedEraseTest extends TestCase
 
         $ended = null;
         try {
-            $this->collect('', '-d memory_limit=24M');
+            $this->collect('', '-d error_log=/dev/stderr -d memory_limit=24M');
             $this->assertTrue(false, 'the collector ends on the fatal error');
         } catch (RuntimeException $error) {
             $ended = $error->getMessage();

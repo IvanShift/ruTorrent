@@ -1000,15 +1000,23 @@ var theTabs = {
    	}
 };
 
-function log(text,noTime,divClass,force) {
+function log(text,noTime,divClass,force,collapse) {
 	const tm = noTime ? "" : `[${theConverter.date(new Date().getTime() / 1000)}]`;
 	if(!divClass)
 		divClass = 'std';
 	const obj = $("#lcont");
 	if (obj.length) {
-		obj.append(
-			$("<span>").addClass(divClass).text(tm + " " + text)
-		);
+		let entry = collapse ? $(obj[0].lastElementChild) : $();
+		const previous = entry.data("repeatedError");
+		if(collapse && previous && previous.text === text) {
+			previous.count++;
+		} else {
+			entry = $("<span>").addClass(divClass).appendTo(obj);
+			if(collapse)
+				entry.data("repeatedError", {text: text, count: 1});
+		}
+		const count = entry.data("repeatedError");
+		entry.text(tm + " " + text + (count && count.count > 1 ? " ×" + count.count : ""));
 		obj[0].scrollTop = obj[0].scrollHeight;
 		if(iv(theWebUI.settings["webui.log_autoswitch"]) || force)
 			theTabs.show("lcont");
@@ -1017,14 +1025,30 @@ function log(text,noTime,divClass,force) {
 
 function noty(msg, status, noTime) {
 	if ($.noty) {
-		$.noty({
-			text: escapeHTML(msg),
-			layout : 'bottomRight',
-			type: status
-		});
+		let existing = $();
+		if(status === "error")
+			existing = $(".noty_bar").filter(function() {
+				const item = $(this).data("repeatedError");
+				return item && item.text === msg;
+			}).first();
+		if(existing.length) {
+			const item = existing.data("repeatedError");
+			item.count++;
+			existing.find(".noty_text").html(escapeHTML(msg) + " ×" + item.count);
+		} else {
+			$.noty({
+				text: escapeHTML(msg),
+				layout : 'bottomRight',
+				type: status
+			});
+			if(status === "error") {
+				$(".noty_bar.noty_layout_bottomRight").first()
+					.data("repeatedError", {text: msg, count: 1});
+			}
+		}
 	}
 	const force = iv(theWebUI.settings["webui.log_autoswitch"]) && !$.noty;
-	log(msg, noTime, "std", force);
+	log(msg, noTime, "std", force, status === "error");
 }
 
 // The address to give fetch() for url, resolved against the page and with

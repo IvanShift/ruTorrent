@@ -343,6 +343,7 @@ describe("mobile plugin settings", () => {
 
   describe("processTorrents with a restored label filter", () => {
     const label = 'tv "4k" \\ archive';
+    const labelKey = window.labelId(label);
     const labelled = "A".repeat(40);
     const other = "B".repeat(40);
 
@@ -361,9 +362,9 @@ describe("mobile plugin settings", () => {
       plugin.rowsPrimed = false;
       plugin.torrent = undefined;
       plugin.searchPattern = null;
-      plugin.filters = { status: [], label: [label], tracker: [] };
+      plugin.filters = { status: [], label: [labelKey], tracker: [] };
       // Trackers already fetched for this set of torrents
-      plugin.trackersCache = { key: [labelled, other].join(" "), data: {} };
+      plugin.trackersCache = { key: [labelled, other].join(" "), data: {}, at: Date.now() };
     });
     afterEach(() => {
       $("#processTorrentsUi").remove();
@@ -383,7 +384,7 @@ describe("mobile plugin settings", () => {
         [other]: torrent("Other", "other"),
       }, true);
 
-      expect(plugin.filters.label).toEqual([label]);
+      expect(plugin.filters.label).toEqual([labelKey]);
       expect($("#" + labelled).css("display")).not.toBe("none");
       expect($("#" + other).css("display")).toBe("none");
     });

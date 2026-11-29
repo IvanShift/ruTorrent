@@ -86,12 +86,13 @@ class RtorrentProbeFixtureTest extends TestCase
                 $body .= '<param><value><string>d.views.has=rat_' . $i . '</string></value></param>' . "\r\n";
             }
             $body .= '</params></methodCall>';
-            $row = $responder($body);
-            $this->assertTrue(count($row) === $columns, $method . ': ' . $columns . ' columns asked, ' . count($row) . ' answered');
-            $this->assertTrue($row[0] === $hash, 'the row starts with the hash');
-            $this->assertTrue(
-                count(array_filter(array_slice($row, 1), 'is_int')) === $columns - 1,
-                'every column after the hash is an integer',
+            $reply = $responder($body);
+            $expected = array_merge([$hash], array_fill(0, $columns - 1, 0));
+            $this->assertTrue($reply instanceof FakeRtorrentRawReply, $method . ': a nested wire reply is returned');
+            $this->assertSame(
+                HttprpcListFixture::body([$expected]),
+                $reply->body,
+                $method . ': the wire reply carries the requested columns and hash',
             );
         }
     }

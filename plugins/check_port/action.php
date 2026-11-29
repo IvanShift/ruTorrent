@@ -5,6 +5,7 @@ require_once(dirname(__FILE__) . "/../../php/Snoopy.class.inc");
 require_once(dirname(__FILE__) . "/parse.php");
 require_once(dirname(__FILE__) . "/providers.php");
 require_once(dirname(__FILE__) . "/ports.php");
+require_once(__DIR__ . '/result-cache.php');
 
 if (isset($_GET['setport']) || isset($_POST['setport'])) {
     Requests::requirePost();
@@ -139,32 +140,84 @@ function get_and_check_ip($ip_version, $use_website, $rtorrent_ip, $rtorrent_por
 $settings = rTorrentSettings::get();
 $port = $settings->port;
 $ip_glob = $settings->ip;
+$live = check_port_live_settings();
+$setPortUnknown = false;
 
 if (isset($_POST['setport'])) {
     $newport = (int) $_POST['setport'];
     if ($newport >= 1 && $newport <= 65535) {
-        $sreq = new rXMLRPCRequest(new rXMLRPCCommand("network.listen.port.set", ["", $newport]));
-        if ($sreq->success()) {
-            $port = $newport;
+        try {
+            $sreq = new rXMLRPCRequest(new rXMLRPCCommand("network.listen.port.set", ["", $newport]));
+            $sreq->success();
+        } catch (Throwable $error) {
+            check_port_cache_log('check_port: set port reply unavailable');
         }
+        $live = check_port_live_settings();
+        $setPortUnknown = $live === null;
     }
 }
+if ($live !== null) {
+    [$port, $ip_glob] = $live;
+}
 
-$ports = check_port_effective_ports($port, $settings->iVersion, function ($command) {
-    $req = new rXMLRPCRequest(new rXMLRPCCommand($command));
-    $req->important = false;
-    if (!$req->success() || !isset($req->val[0])) {
+$confirmed = $live !== null;
+$ports = $setPortUnknown ? ['listen' => 0, 'ipv4' => 0, 'ipv6' => 0]
+    : check_port_effective_ports($port, $settings->iVersion, function ($command) use ($live, &$confirmed) {
+        if ($command === 'network.listen.port' && $live !== null) {
+            return $live[0];
+        }
+        $req = new rXMLRPCRequest(new rXMLRPCCommand($command));
+        $req->important = false;
+        if ($req->success() && isset($req->val[0])) {
+            $read = filter_var($req->val[0], FILTER_VALIDATE_INT, ['options' => ['min_range' => 0, 'max_range' => 65535]]);
+            if ($read !== false) {
+                return $read;
+            }
+        }
+        $confirmed = false;
         $fallback = $command === 'network.listen.port' ? 'cached listening port' : 'listening port';
         FileUtil::toLog("check_port: $command unavailable; using $fallback");
         return null;
+    });
+
+$cache = null;
+$generation = null;
+try {
+    $login = User::getLogin();
+    $digest = function_exists('hash') ? hash('sha256', $login) : null;
+    if (is_string($digest) && strlen($digest) === 64) {
+        $cache = new rCache();
+        $cacheKey = [$login, $ports, $ip_glob, $currentUseWebsiteIPv4,
+            $currentUseWebsiteIPv6, $currentFailoverProvidersIPv4, $currentFailoverProvidersIPv6,
+            $currentCheckPortTimeout];
+        $cacheName = 'check-port-' . $digest . '.dat';
+        [$cachedResponse, $generation] = check_port_cache_begin(
+            $cache,
+            $cacheName,
+            $cacheKey,
+            $confirmed && isset($_GET['init']) && !isset($_POST['setport']),
+        );
+        if ($cachedResponse !== null) {
+            CachedEcho::send(JSON::safeEncode($cachedResponse), "application/json");
+        }
+    } else {
+        check_port_cache_log('check_port: result cache identity unavailable');
     }
-    return $req->val[0];
-});
+} catch (Throwable $error) {
+    check_port_cache_log('check_port: result cache unavailable');
+}
+
 $response = [
     "listen_port" => $ports['listen'],
     "ipv4" => "-", "ipv4_port" => $ports['ipv4'], "ipv4_status" => -1,
     "ipv6" => "-", "ipv6_port" => $ports['ipv6'], "ipv6_status" => -1,
 ];
+
+if ($setPortUnknown) {
+    $response['ipv4_status'] = $currentUseWebsiteIPv4 !== false ? 0 : -1;
+    $response['ipv6_status'] = $currentUseWebsiteIPv6 !== false ? 0 : -1;
+    CachedEcho::send(JSON::safeEncode($response), "application/json");
+}
 
 if ($currentUseWebsiteIPv4 !== false) {
     $ipv4_result = get_and_check_ip('4', $currentUseWebsiteIPv4, $ip_glob, $ports['ipv4'], $currentCheckPortTimeout);
@@ -178,4 +231,7 @@ if ($currentUseWebsiteIPv6 !== false) {
     $response["ipv6_status"] = $ipv6_result["status"];
 }
 
+if ($generation !== null && $confirmed && ($response['ipv4_status'] > 0 || $response['ipv6_status'] > 0)) {
+    check_port_cache_finish($cache, $cacheName, $cacheKey, $generation, $response);
+}
 CachedEcho::send(JSON::safeEncode($response), "application/json");

@@ -164,6 +164,8 @@ class HttprpcSettingsEntrypointTest extends TestCase
         $source = __DIR__ . '/../../../plugins/httprpc/';
         copy($source . 'action.php', $root . '/plugins/httprpc/action.php');
         copy($source . 'settingspolicy.php', $root . '/plugins/httprpc/settingspolicy.php');
+        copy(__DIR__ . '/../../../php/ratelimits.php', $root . '/php/ratelimits.php');
+        file_put_contents($root . '/php/cache.php', '<?php');
         copy(__DIR__ . '/../../../php/xmlrpc_proxy.php', $root . '/php/xmlrpc_proxy.php');
         copy(__DIR__ . '/../../../php/xmlrpc_proxy_native.php', $root . '/php/xmlrpc_proxy_native.php');
         file_put_contents($root . '/php/xmlrpc.php', '<?php
@@ -264,7 +266,7 @@ class rXMLRPCRequest {
 
         foreach (['plugins/httprpc/action.php', 'plugins/httprpc/settingspolicy.php',
             'plugins/httprpc/rpccache.php', 'php/xmlrpc.php', 'php/xmlrpc_proxy.php',
-            'php/xmlrpc_proxy_native.php',
+            'php/xmlrpc_proxy_native.php', 'php/ratelimits.php', 'php/cache.php',
             'php/xmlrpc_path.php'] as $file) {
             unlink($root . '/' . $file);
         }
