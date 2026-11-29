@@ -206,7 +206,7 @@ var theUILang = {
     "PHP PCRE-modulen er ikkje installert. ruTorrent vil ikkje fungere.",
   addTorrentSuccess: "Torrenten vart lagd til.",
   addTorrentFailed: "Det oppstod ein feil, torrenten vart ikkje lagd til.",
-  addTorrentPending: "Sent to rTorrent; confirmation pending.",
+  addTorrentPending: "Sendt til rTorrent. Ventar på stadfesting.",
   pnlViews: "Visingar",
   NewView: "Ny vising",
   MoveView: {
@@ -309,6 +309,10 @@ var theUILang = {
   updateTracker: "Oppdater tracker",
   scrapeUpdate: "Sist oppdatert",
   trkInterval: "Intervall",
+  trkWarning: "Åtvaring",
+  trkWorking: "Verkar",
+  trkNotAnnounced: "Ikkje kontakta enno",
+  trkFailedSummary: "Feil hos %1 av %2 sporarar",
   logAutoSwitch: "Byt automatisk til Logg-fana",
   showStateLabelSize: "Vis storleik på tilstand",
   showLabelSize: "Vis etikettstorleik i etikettpanelet",
@@ -392,6 +396,8 @@ var theUILang = {
   copyToClipboardSuccess: "Kopiert til utklippstavla!",
   normalizeTorrentName:
     "Sorter med normalisert torrentnamn og kjenn att namneetikettar",
+  Rate_limit_not_sent: "Klarte ikkje å sende fartsgrensa til rTorrent. Sjekk loggen.",
+  Rate_limit_not_saved: "rTorrent tok i bruk ei fartsgrense, men ruTorrent klarte ikkje å lagre henne. Sjekk loggen.",
   Settings_save_indeterminate:
     "Resultatet av lagringa er ukjent. Lagringa er framleis låst. Last berre inn på nytt etter at rTorrent svarar.",
 };

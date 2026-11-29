@@ -210,7 +210,7 @@ foreach ($throttleCases as $name => $case) {
         }
         $late = $chunked ? "lete\r\n0\r\n\r\n" : 'lete';
         $seen = snoopyTimeoutResponse($client, $first, $late, 1300000, true, $proxy);
-        if ($seen['fetched'] !== false || $seen['status'] !== ($curl ? 28 : -100)) {
+        if ($seen['fetched'] !== false || $seen['status'] !== ($curl ? 28 : -100) || $seen['timed_out'] !== true) {
             throw new RuntimeException('The real peer must cause the transport timeout: ' . json_encode($seen));
         }
         $state = json_decode(file_get_contents($path), true);

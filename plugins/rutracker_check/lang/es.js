@@ -7,9 +7,9 @@
  */
 
  theUILang.checkTorrent		= "Check for Update";
- theUILang.checkTorrentRejected	= "Invalid update check request";
- theUILang.checkTorrentRefused	= "Could not start the update check";
- theUILang.checkTorrentUnexpected	= "Unexpected update check response";
+ theUILang.checkTorrentRejected	= "Solicitud de comprobación de actualizaciones no válida";
+ theUILang.checkTorrentRefused	= "No se pudo iniciar la comprobación de actualizaciones";
+ theUILang.checkTorrentUnexpected	= "Respuesta inesperada al comprobar si hay actualizaciones";
  theUILang.chkHdr		= "Torrent Update Check";
  theUILang.checkedAt		= "Last Checked";
  theUILang.checkedResult	= "Result";
@@ -29,6 +29,7 @@
  				  "superseded":	"La versión actual de este tema ya está en rTorrent: %s",
  				  "deleting":	"El tema no aparece en la lista del foro; ciclo de confirmación %s",
  				  "topic-status": "Estado del tema %s: cerrado, no aprobado o duplicado",
+				  "successor-missing": "Falta el torrent de sustitución %s. Se volverá a comprobar si hay actualizaciones",
  				  "fuse":	"El tracker %s parece no estar disponible; la comprobación se aplaza"
  				  };
 

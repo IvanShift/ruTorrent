@@ -11,6 +11,6 @@
  theUILang.datadirDlgCaption	= "Torrent Data Directory";
  theUILang.datadirDirNotFound	= "DataDir plugin: Invalid directory";
  theUILang.datadirSetDirFail	= "DataDir plugin: Operation fail";
- theUILang.datadirStoppedAfterCheck	= "DataDir plugin: the directory was changed, but rTorrent stopped the download because its hash check did not find the complete data there";
+ theUILang.datadirStoppedAfterCheck	= "Doplnok DataDir: priečinok bol zmenený, ale rTorrent zastavil sťahovanie, pretože kontrola hashov v ňom nenašla všetky údaje";
 
 thePlugins.get("datadir").langLoaded();

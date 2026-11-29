@@ -21338,6 +21338,42 @@ class RemoveWithDataTest extends TestCase
         $this->assertSame($generation, $this->mirrorState($mirror)['generation'] ?? null, 'the original generation stays recoverable');
     }
 
+    public function testScheduledRearmWritesReadinessBeforeTheFirstRpc()
+    {
+        $this->reset();
+        $mirror = $this->mirror('rearm-ready');
+        $mirror->scriptRpc(['system.client_version' => ['exit' => 73]]);
+        $generation = '0000000000000002';
+        erasedataQueueRequest($mirror->listPath, $this->hash('A'), 1, $generation);
+        $this->armQueue($mirror->listPath, $generation, [], 'erase-started', 1, $mirror->user);
+
+        $worker = ErasedataTestProcess::start($mirror->drainCommand('rearm'));
+        $this->assertTrue($worker->wait(10), 'the RPC cut ends the worker within its budget');
+        $this->assertSame(73, $worker->reap(), 'the scripted exit reached the daemon version probe');
+        $this->assertSame([], $mirror->rpcLog(), 'the version probe was the first RPC');
+        $this->assertSame(ERASEDATA_DRAIN_REARM_READY . "\n", $worker->out, 'readiness was sent before making the RPC');
+    }
+
+    public function testRearmWithoutLockFunctionsLogsARefusalBeforeOpeningTheLock()
+    {
+        $this->reset();
+        foreach (['fopen', 'flock'] as $function) {
+            $mirror = $this->mirror('rearm-no-' . $function);
+            $run = PhpProcess::run(array_merge(PhpProcess::sameIni(), [
+                '-d', 'disable_functions=' . $function, '-d', 'display_errors=0',
+                $mirror->pluginDir . '/update.php', $mirror->user, 'rearm',
+            ]));
+            $this->assertSame(1, $run['code'], 'rearm refuses when ' . $function . ' is unavailable');
+            $this->assertSame(ERASEDATA_DRAIN_REARM_READY . "\n", $run['out'], 'bootstrap still announces readiness');
+            $this->assertSame('', $run['err'], 'there is no PHP error on the refusal path');
+            $this->assertSame([], $mirror->rpcLog(), 'rearm makes no RPC without the lock');
+            $this->assertTrue(!file_exists($mirror->listPath . '/' . ERASEDATA_DRAIN_STATE_LOCK_NAME),
+                'rearm does not create a lock file when ' . $function . ' is unavailable');
+            $this->assertTrue(strpos(implode("\n", $mirror->log()), 'rearm-state-lock-unavailable') !== false,
+                'the application log classifies the unavailable lock');
+        }
+    }
+
     public function testDeferredWakeReportsAnInterpreterThatDisappearsAfterRegistrationAndLogRotation()
     {
         global $pathToExternals, $log_file, $profileMask;
@@ -21385,6 +21421,31 @@ class RemoveWithDataTest extends TestCase
             'headless operators see classified launch failure in the configured application log',
         );
         $this->assertSame(0640, is_file($log) ? (fileperms($log) & 0777) : null, 'the wake restores the configured log mode after rotation');
+
+        unlink($log);
+        symlink($log . '.1', $log);
+        $linked = ErasedataTestProcess::start('exec sh -c ' . $script);
+        $this->assertTrue($linked->wait(10), 'the link does not hold up the failed launch');
+        $this->assertSame(1, $linked->reap(), 'the daemon still sees the launch failure');
+        $this->assertSame('', file_get_contents($log . '.1'), 'the launcher does not append through a log symlink');
+        unlink($log);
+
+        exec('mkfifo -- ' . Utility::escapeShellArg($log), $output, $status);
+        $this->assertSame(0, $status, 'create a FIFO at the configured log path');
+        if ($status !== 0) {
+            return;
+        }
+        $fifo = fopen($log, 'r+');
+        try {
+            stream_set_blocking($fifo, false);
+            $pipe = ErasedataTestProcess::start('exec sh -c ' . $script);
+            $this->assertTrue($pipe->wait(10), 'the FIFO does not hold up the failed launch');
+            $this->assertSame(1, $pipe->reap(), 'the daemon sees the launch failure with a FIFO');
+            $this->assertSame('', fread($fifo, 4096), 'the launcher does not append to a nonregular log');
+        } finally {
+            fclose($fifo);
+            unlink($log);
+        }
 
         $started = $this->dir . '/wake-started';
         file_put_contents($php, "#!/bin/sh\n: > " . Utility::escapeShellArg($started) . "\n");

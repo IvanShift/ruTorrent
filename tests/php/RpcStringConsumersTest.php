@@ -42,7 +42,7 @@ class RpcStringConsumersTest extends TestCase
      */
     public const REVIEWED_ACCESS_COUNTS = [
         // The startup marker and acknowledgement are compared to fixed values.
-        'php/ratelimits.php' => 2,
+        'php/ratelimits.php' => 4,
         // File paths, and upstream's getSourcePaths() reading every session and tied path.
         'php/rtorrent.php' => 15,
         'php/settings.php' => 13,
@@ -112,6 +112,10 @@ class RpcStringConsumersTest extends TestCase
 
     // Raw semantic values retain XML provenance; these consumers must not flatten it.
     public const REVIEWED_SEMANTIC_COUNTS = [
+        // Claims require typed daemon marker and boot identity scalars.
+        'php/ratelimits.php' => 2,
+        // A missing load method must be proven by a structured fault.
+        'php/rtorrent.php' => 1,
         'php/xmlrpc.php' => 12,
         // Exact version/incarnation strings and typed state fields are compared without flattening.
         'plugins/erasedata/native.php' => 14,

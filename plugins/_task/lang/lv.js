@@ -8,6 +8,8 @@
 
  theUILang.tskCommand		= "Running...";
  theUILang.tskCommandDone	= "Done.";
+ theUILang.tskKillRefused	= "Atcelšana tika noraidīta. Skatiet uzdevuma diagnostikas informāciju.";
+ theUILang.tskKillUnknown	= "Atcelšanas iznākums nav zināms. Pārbaudiet uzdevuma diagnostikas informāciju.";
  theUILang.tskConsole		= "Console";
  theUILang.tskErrors		= "Diagnostics";
  theUILang.tskBackground	= "Hide";

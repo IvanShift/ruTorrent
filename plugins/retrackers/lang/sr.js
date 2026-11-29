@@ -11,6 +11,7 @@
  theUILang.retrackersDel	= "Remove Announce URLs";
  theUILang.dontAddToPrivate	= "Don't touch private torrents";
  theUILang.addToBegin		= "Add announce URLs to the beginning of the trackers list";
- theUILang.retrackersTerminalJobs	= "Retrackers: queued jobs that used up their retries: %s. They are no longer retried automatically. After fixing the cause, run %s on the server to list them, then rerun it with a listed hash and --apply to reset one.";
+ theUILang.retrackersEnqueueRefusals	= "Ре-тракер: складиште сесије је одбило да стави торенте у ред чекања. Број одбијених торената: %s. Поправите складиште сесије, затим покрените %s на серверу да бисте прегледали кандидате и поновите наредбу са --apply. Метаподаци постојећих торената се чувају.";
+ theUILang.retrackersTerminalJobs	= "Ре-тракер: број задатака у реду чекања који су исцрпли дозвољене покушаје: %s. Ови задаци се више неће аутоматски понављати. Када отклоните узрок, покрените %s на серверу да бисте видели списак. Да бисте ресетовали један задатак, поново покрените наредбу са његовим хешом са списка и опцијом --apply.";
 
 thePlugins.get("retrackers").langLoaded();

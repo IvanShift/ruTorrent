@@ -11,6 +11,6 @@
  theUILang.datadirDlgCaption	= "Katalog danych torrenta";
  theUILang.datadirDirNotFound	= "Wtyczka datadir: Nieprawidłowy katalog";
  theUILang.datadirSetDirFail	= "Wtyczka datadir: Operacja nie powiodła się";
- theUILang.datadirStoppedAfterCheck	= "DataDir plugin: the directory was changed, but rTorrent stopped the download because its hash check did not find the complete data there";
+ theUILang.datadirStoppedAfterCheck	= "Wtyczka DataDir: katalog został zmieniony, ale rTorrent zatrzymał pobieranie, ponieważ weryfikacja sum kontrolnych nie znalazła w nim wszystkich danych";
 
 thePlugins.get("datadir").langLoaded();

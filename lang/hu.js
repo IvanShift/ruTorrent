@@ -200,7 +200,7 @@ var theUILang =
  PCRENotFound			: "PHP PCRE modul nincs telepítve, a rutorrent nem fog működni.",
  addTorrentSuccess		: "Torrent sikeresen hozzáadva.",
  addTorrentFailed		: "Sikertelen torrent hozzáadás.",
- addTorrentPending		: "Sent to rTorrent; confirmation pending.",
+ addTorrentPending		: "Elküldve az rTorrentnek. Megerősítésre vár.",
  pnlViews			: "Views",
  NewView			: "New View",
  MoveView			: {base: "Move view", top: "To top", up: "Up", down: "Down", bottom: "To bottom"},
@@ -275,6 +275,10 @@ var theUILang =
  updateTracker			: "Tracker frissítése",
  scrapeUpdate			: "Utolsó frissítés",
  trkInterval			: "Intervallum",
+ trkWarning			: "Figyelmeztetés",
+ trkWorking			: "Működik",
+ trkNotAnnounced			: "Még nem történt bejelentés",
+ trkFailedSummary			: "%2 trackerből %1 hibás",
  logAutoSwitch			: "Automatikus váltás a 'Log' fülre",
  showStateLabelSize		: "Általános fülön méret megjelenítése",
  showLabelSize			: "Címke fülön méret megjelenítése",
@@ -337,5 +341,7 @@ var theUILang =
  copyToClipboardFailed		: "A másolás funkció nem működik a böngésződben.\nKérlek, másold le ezt a tartalmat kézzel:\n\n",
  copyToClipboardSuccess		: "Sikeresen átmásoltam a vágólapra!",
  normalizeTorrentName		: "Sort using normalized torrent name and recognize name label",
+ Rate_limit_not_sent: "Nem sikerült elküldeni a sebességkorlátot az rTorrentnek. Ellenőrizze a naplót.",
+ Rate_limit_not_saved: "Az rTorrent alkalmazta a sebességkorlátot, de a ruTorrent nem tudta menteni. Ellenőrizze a naplót.",
  Settings_save_indeterminate	: "Settings outcome is unknown. Save remains locked; reload manually only after rTorrent responds."
 };

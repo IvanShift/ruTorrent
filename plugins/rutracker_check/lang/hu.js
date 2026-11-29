@@ -7,9 +7,9 @@
  */
 
  theUILang.checkTorrent		= "Check for Update";
- theUILang.checkTorrentRejected	= "Invalid update check request";
- theUILang.checkTorrentRefused	= "Could not start the update check";
- theUILang.checkTorrentUnexpected	= "Unexpected update check response";
+ theUILang.checkTorrentRejected	= "Érvénytelen frissítésellenőrzési kérés";
+ theUILang.checkTorrentRefused	= "A frissítések ellenőrzése nem indítható el";
+ theUILang.checkTorrentUnexpected	= "Váratlan válasz a frissítések ellenőrzése során";
  theUILang.chkHdr		= "Torrent Update Check";
  theUILang.checkedAt		= "Last Checked";
  theUILang.checkedResult	= "Result";
@@ -29,6 +29,7 @@
  				  "superseded":	"A téma jelenlegi verziója már megvan a kliensben: %s",
  				  "deleting":	"A téma nem szerepel a fórum listájában; megerősítési ciklus %s",
  				  "topic-status": "A téma állapota %s: lezárt, nem jóváhagyott vagy duplikátum",
+				  "successor-missing": "A helyettesítő torrent (%s) hiányzik. A frissítések ellenőrzése megismétlődik",
  				  "fuse":	"A(z) %s tracker elérhetetlennek tűnik; az ellenőrzés elhalasztva"
  				  };
 

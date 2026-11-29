@@ -880,6 +880,9 @@ if (defined('TESTLIB_HANDLER_STUBS')) {
         public $rawheaders = [];
         public $read_timeout = 0;
         public $_fp_timeout = 0;
+        public $timed_out = false;
+        public $onTransportOutcome = null;
+        public $redirectAdmission = null;
         public $agent = '';
         // The URL whose answer the client holds, as real Snoopy records it;
         // a queued answer may name another one (a credential POST that
@@ -952,9 +955,9 @@ if (defined('TESTLIB_HANDLER_STUBS')) {
             self::$responses[$url][] = ['beforeFetchFailure' => [$lastStatus, $lastBody]];
         }
 
-        public static function queueAny($status, $results, $headers = [])
+        public static function queueAny($status, $results, $headers = [], $timedOut = false, $redirect = null)
         {
-            self::$any[] = [$status, $results, $headers];
+            self::$any[] = [$status, $results, $headers, $timedOut, $redirect];
         }
 
         public function fetch($url, $method = 'GET', $contentType = '', $body = '')
@@ -990,6 +993,7 @@ if (defined('TESTLIB_HANDLER_STUBS')) {
             $this->lastredirectaddr = '';
             $this->error = '';
             $this->lastResponseURL = '';
+            $this->timed_out = false;
             self::$requests[] = [$method, $url];
             self::$rawheadersLog[] = $this->rawheaders;
             // The agent the client actually held when it fetched. Recorded
@@ -1023,9 +1027,21 @@ if (defined('TESTLIB_HANDLER_STUBS')) {
                 return true;
             }
             if (count(self::$any)) {
-                list($this->status, $this->results, $this->headers) = array_shift(self::$any);
+                list($this->status, $this->results, $this->headers, $this->timed_out, $redirect) = array_shift(self::$any);
                 $this->lastResponseURL = $url;
-                return true;
+                if ($this->onTransportOutcome !== null) {
+                    ($this->onTransportOutcome)(UrlHost::of($url), $this->timed_out);
+                }
+                if ($redirect === null) {
+                    return true;
+                }
+                if ($this->redirectAdmission !== null && !($this->redirectAdmission)(UrlHost::of($redirect))) {
+                    $this->status = self::RESPONSE_BODY_FAILED;
+                    $this->results = '';
+                    $this->headers = [];
+                    return false;
+                }
+                return $this->respond($method, $redirect);
             }
             throw new RuntimeException("Unexpected {$method} request: {$url}");
         }
@@ -1142,11 +1158,15 @@ if (defined('TESTLIB_HANDLER_STUBS')) {
             $method = 'GET',
             $contentType = '',
             $body = '',
-            $agent = self::USER_AGENT
+            $agent = self::USER_AGENT,
+            ?callable $configure = null
         ) {
             self::$agents[] = (string) $agent;
             $client = new Snoopy();
             $client->agent = (string) $agent;
+            if ($configure !== null) {
+                $configure($client);
+            }
             $client->fetchComplex($url, $method, $contentType, $body);
             return $client;
         }

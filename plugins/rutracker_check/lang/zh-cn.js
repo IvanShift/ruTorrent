@@ -7,9 +7,9 @@
  */
 
  theUILang.checkTorrent		= "Check for Update";
- theUILang.checkTorrentRejected	= "Invalid update check request";
- theUILang.checkTorrentRefused	= "Could not start the update check";
- theUILang.checkTorrentUnexpected	= "Unexpected update check response";
+ theUILang.checkTorrentRejected	= "更新检查请求无效";
+ theUILang.checkTorrentRefused	= "无法启动更新检查";
+ theUILang.checkTorrentUnexpected	= "更新检查收到意外响应";
  theUILang.chkHdr		= "Torrent Update Check";
  theUILang.checkedAt		= "Last Checked";
  theUILang.checkedResult	= "Result";
@@ -29,6 +29,7 @@
  				  "superseded":	"此主题的当前版本已在客户端中: %s",
  				  "deleting":	"此主题已不在论坛列表中; 确认周期 %s",
  				  "topic-status": "主题状态 %s: 已关闭, 未通过审核或重复发布",
+				  "successor-missing": "替换用的种子 %s 不存在，将重新检查更新",
  				  "fuse":	"Tracker %s 似乎不可用; 检查已推迟"
  				  };
 

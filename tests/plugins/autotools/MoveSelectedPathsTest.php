@@ -103,13 +103,14 @@ foreach (['lost', 'fault', 'flat', 'empty', 'partial', 'extra', 'integer', 'nest
         $helper = file_get_contents($state['root'] . '/rename');
         file_put_contents($state['root'] . '/rename', str_replace("#!/bin/sh\n", "#!/bin/sh\nprintf '%s\\n' \"\$*\" >> "
             . escapeshellarg($state['root'] . '/helper-calls') . "\n", $helper));
+        $reason = in_array($shape, ['lost', 'fault'], true) ? 'file-list-unconfirmed'
+            : ($shape === 'unsafe' ? 'manifest-path-invalid' : 'file-list-malformed');
         try {
-            list($exit, $after, $calls, $output) = moveWorkerRun($state, 'prepare');
+            list($exit, , $calls) = moveWorkerRun($state, 'prepare', [
+                '/^Fatal error: Uncaught RuntimeException: ' . $reason . ' in /',
+            ]);
             strictAssertSame(true, $exit !== 0, 'unconfirmed manifest is refused');
             strictAssertSame(true, in_array('f.multicall', $calls, true), 'the actual file-list reply was inspected');
-            $reason = in_array($shape, ['lost', 'fault'], true) ? 'file-list-unconfirmed'
-                : ($shape === 'unsafe' ? 'manifest-path-invalid' : 'file-list-malformed');
-            strictAssertSame(true, strpos($output, $reason) !== false, 'the refusal names the unconfirmed snapshot boundary');
             strictAssertSame(false, file_exists($state['root'] . '/helper-calls'), 'refusal precedes filesystem probe or move');
             strictAssertSame('payload', file_get_contents($state['source'] . '/' . $state['filePaths'][0]), 'source retained');
             strictAssertSame(false, in_array('d.autotools.move_begin', $calls, true), 'no daemon claim');

@@ -1,18 +1,18 @@
 <?php
 
 require_once(__DIR__ . '/TestCase.php');
+require_once(__DIR__ . '/PhpProcess.php');
 
 class GetPluginsAccessTest extends TestCase
 {
     public function testCrossOriginClassicScriptCannotReadBootstrap()
     {
-        list($out, $err, $status) = $this->check([
+        list($out, $status) = $this->check([
             'HTTP_SEC_FETCH_SITE' => 'cross-site',
             'HTTP_SEC_FETCH_DEST' => 'script',
             'HTTP_REFERER' => 'http://127.0.0.1:19083/']);
         $this->assertSame('Forbidden', $out);
         $this->assertSame(0, $status);
-        $this->assertTrue(strpos($err, 'getplugins: refused') !== false);
     }
 
     public function testForeignOriginWinsEvenWithAjaxHeader()
@@ -44,12 +44,11 @@ class GetPluginsAccessTest extends TestCase
 
     public function testSameOriginAjaxIsAllowed()
     {
-        list($out, $err, $status) = $this->check([
+        list($out, $status) = $this->check([
             'HTTP_X_REQUESTED_WITH' => 'XMLHttpRequest',
             'HTTP_SEC_FETCH_SITE' => 'same-origin',
             'HTTP_REFERER' => 'http://127.0.0.1:19082/']);
         $this->assertSame('allowed', $out);
-        $this->assertSame('', $err);
         $this->assertSame(0, $status);
     }
 
@@ -99,18 +98,11 @@ class GetPluginsAccessTest extends TestCase
         $code = '$_SERVER = json_decode(base64_decode($argv[1]), true);'
             . 'require_once ' . var_export(__DIR__ . '/../../php/utility/requests.php', true) . ';'
             . 'Requests::requirePluginBootstrapRequest(); echo "allowed";';
-        $command = [PHP_BINARY, '-d', 'display_errors=0', '-d', 'error_log=/dev/stderr', '-r', $code,
-            base64_encode(json_encode($server))];
-        $process = proc_open($command, [1 => ['pipe', 'w'],
-            2 => ['pipe', 'w']], $pipes);
-        if (!is_resource($process)) {
-            throw new RuntimeException('Could not start isolated bootstrap request');
-        }
-        $out = stream_get_contents($pipes[1]);
-        $err = stream_get_contents($pipes[2]);
-        fclose($pipes[1]);
-        fclose($pipes[2]);
-        $status = proc_close($process);
-        return [$out, $err, $status];
+        $run = PhpProcess::run(array_merge(PhpProcess::sameIni(), [
+            '-d', 'display_errors=0', '-d', 'error_log=', '-r', $code, base64_encode(json_encode($server)),
+        ]));
+        $expected = $run['out'] === 'Forbidden' ? "getplugins: refused request: same-origin AJAX required\n" : '';
+        $this->assertSame($expected, $run['err'], 'the request produces only its expected refusal message');
+        return [$run['out'], $run['code']];
     }
 }

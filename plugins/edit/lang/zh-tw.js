@@ -14,9 +14,9 @@
  theUILang.cantFindTorrent		= "Source torrent file for this download not found."
 
 // English fallback until these recovery notices are translated.
- theUILang.editPreflightFailed		= "Edit refused before erasing the torrent";
- theUILang.editEraseFailed		= "rTorrent reported an erase error; edited recovery copy retained";
- theUILang.editEraseUnknown		= "Erase outcome unknown; edited recovery copy retained";
- theUILang.editReloadPending		= "Reload confirmation pending; edited recovery copy retained";
+ theUILang.editPreflightFailed		= "編輯要求在移除種子前遭拒絕";
+ theUILang.editEraseFailed		= "rTorrent 回報移除時發生錯誤，已保留包含變更的復原副本";
+ theUILang.editEraseUnknown		= "移除結果不明，已保留包含變更的復原副本";
+ theUILang.editReloadPending		= "正在等候重新載入的確認，已保留包含變更的復原副本";
 
 thePlugins.get("edit").langLoaded();

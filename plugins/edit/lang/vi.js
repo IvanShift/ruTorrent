@@ -14,9 +14,9 @@
  theUILang.cantFindTorrent		= "Không tìm thấy tập tin torrent gốc."
 
 // English fallback until these recovery notices are translated.
- theUILang.editPreflightFailed		= "Edit refused before erasing the torrent";
- theUILang.editEraseFailed		= "rTorrent reported an erase error; edited recovery copy retained";
- theUILang.editEraseUnknown		= "Erase outcome unknown; edited recovery copy retained";
- theUILang.editReloadPending		= "Reload confirmation pending; edited recovery copy retained";
+ theUILang.editPreflightFailed		= "Yêu cầu chỉnh sửa bị từ chối trước khi gỡ torrent";
+ theUILang.editEraseFailed		= "rTorrent báo lỗi khi gỡ torrent. Đã giữ lại bản sao khôi phục có các thay đổi";
+ theUILang.editEraseUnknown		= "Chưa rõ kết quả gỡ torrent. Đã giữ lại bản sao khôi phục có các thay đổi";
+ theUILang.editReloadPending		= "Đang chờ xác nhận việc nạp lại torrent. Đã giữ lại bản sao khôi phục có các thay đổi";
 
 thePlugins.get("edit").langLoaded();

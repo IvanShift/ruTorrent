@@ -1,19 +1,19 @@
 import { readFileSync } from "fs";
+import { runInNewContext } from "vm";
 
 window.$ = require("jquery");
 
-function renderAccount(enabled, warningText = "Configure Ygg origin") {
+function renderAccount(enabled, locale = "en") {
   document.body.innerHTML = "";
   window.theWebUI = {
     theAccounts: {
       YggTorrent: { enabled, configurationRequired: true, login: "", password: "", auto: 0 },
     },
   };
-  window.theUILang = {
-    Enabled: "Enabled", accAuto: "Auto", accLogin: "Login", accPassword: "Password",
-    acAutoNone: "None", acAutoDay: "Day", acAutoWeek: "Week", acAutoMonth: "Month",
-    accOriginRequired: warningText, accAccounts: "Accounts",
-  };
+  window.theUILang = { Enabled: "Enabled" };
+  runInNewContext(readFileSync(`../plugins/loginmgr/lang/${locale}.js`, "utf8"), {
+    theUILang, thePlugins: { get: () => ({ langLoaded() {} }) },
+  });
   window.linked = jest.fn();
   const attachPageToOptions = jest.fn();
   window.plugin = { loadLang() {}, canChangeOptions() { return false; }, attachPageToOptions };
@@ -33,16 +33,15 @@ test("Ygg origin warning follows the Enabled checkbox", () => {
   $(disabledPage).find("#YggTorrent_lmenabled").prop("checked", false).trigger("change");
   expect(warning.style.display).toBe("none");
   const enabledPage = renderAccount(1);
-  expect(enabledPage.querySelector(".alert-warning").textContent).toBe("Configure Ygg origin");
+  expect(enabledPage.querySelector(".alert-warning").textContent).toBe(theUILang.accOriginRequired);
   expect(enabledPage.querySelector(".alert-warning").style.display).not.toBe("none");
 });
 
-test("An untranslated locale uses the English Ygg origin warning", () => {
-  const page = renderAccount(1, null);
+test("German account settings show the translated warning and clear-password label", () => {
+  const page = renderAccount(1, "de");
   const warning = page.querySelector(".alert-warning").textContent;
-  expect(warning).toContain("plugins/loginmgr/conf.local.php");
+  expect(warning).toContain("Setzen Sie $yggTorrentOrigin");
   expect(warning).toContain("conf/users/<user>/plugins/loginmgr/conf.php");
-  const english = readFileSync("../plugins/loginmgr/lang/en.js", "utf8")
-    .match(/theUILang\.accOriginRequired = "([^"]+)";/)?.[1];
-  expect(warning).toBe(english);
+  expect(page.querySelector('label[for="YggTorrent_lmclear_password"]').textContent)
+    .toBe("Gespeichertes Passwort löschen");
 });

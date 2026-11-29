@@ -29,6 +29,7 @@
  				  "superseded":	"Den nåværende versjonen av dette emnet finnes allerede i klienten: %s",
  				  "deleting":	"Emnet mangler i forumlisten; bekreftelsesrunde %s",
  				  "topic-status": "Emnestatus %s: lukket, ikke godkjent eller et duplikat",
+				  "successor-missing": "Erstatningstorrenten %s mangler. Oppdateringssjekken kjøres på nytt",
  				  "fuse":	"Trackeren %s ser ut til å være utilgjengelig; sjekken er utsatt"
  				  };
 

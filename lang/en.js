@@ -275,6 +275,10 @@ var theUILang =
  updateTracker			: "Update Trackers",
  scrapeUpdate			: "Last Updated",
  trkInterval			: "Interval",
+ trkWarning			: "Warning",
+ trkWorking			: "Working",
+ trkNotAnnounced			: "Not announced",
+ trkFailedSummary			: "%1 of %2 trackers failed",
  logAutoSwitch			: "Automatically switch to the 'Log' tab",
  showStateLabelSize		: "Show label size in the State panel",
  showLabelSize			: "Show label size in the Labels panel",
@@ -337,5 +341,7 @@ var theUILang =
  copyToClipboardFailed		: "The copy function isn't working in your browser.\nPlease copy this content manually:\n\n",
  copyToClipboardSuccess		: "Copied to clipboard successfully!",
  normalizeTorrentName		: "Sort using the normalized torrent name and recognize the name label",
+ Rate_limit_not_sent: "Could not send the rate limit to rTorrent. Check the log.",
+ Rate_limit_not_saved: "rTorrent applied a rate limit, but ruTorrent could not save it. Check the log.",
  Settings_save_indeterminate	: "Settings outcome is unknown. Save remains locked; reload manually only after rTorrent responds."
 };

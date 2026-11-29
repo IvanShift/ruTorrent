@@ -34,11 +34,8 @@ class XMLRPCProxyBatchParityMatrixTest extends TestCase
      * which is the failure this file exists to prevent, so adding one to
      * $elevate fails here until shapeValues() states what it accepts.
      *
-     * The subset is the other half of the same invariant: the single-call path
-     * applies the URI rule inside its $sanitizeMethods branch, so an alias
-     * listed as carrying a URI and not as a load would be judged on it in a
-     * batch and not alone -- an asymmetry the other four relations, which only
-     * ever require a batch to be no weaker, would let through.
+     * Both load encodings must be represented so their parameter boundaries
+     * are each exercised in both single calls and batches.
      */
     public function testTheListsThisMatrixIsDrivenFromAreUsable()
     {
@@ -62,15 +59,9 @@ class XMLRPCProxyBatchParityMatrixTest extends TestCase
             }
         }
 
-        $sanitizeMethods = $this->property('sanitizeMethods');
-        $rawMethods = $this->property('rawLoadMethods');
-        $uriMethods = array_diff($sanitizeMethods, $rawMethods);
         $this->cases++;
-        if (count($uriMethods) === 0 || count($rawMethods) === 0
-            || count(array_diff($rawMethods, $sanitizeMethods)) > 0
-            || count(array_unique($sanitizeMethods)) !== count($sanitizeMethods)) {
-            $this->bad[] = 'raw and URI load families must be distinct, nonempty '
-                . 'and covered once by $sanitizeMethods';
+        if ($this->loadMethods(false) === [] || $this->loadMethods(true) === []) {
+            $this->bad[] = 'raw and URI load families must both have test cases';
         }
 
         $this->verdict('the lists this matrix is driven from');
@@ -83,10 +74,7 @@ class XMLRPCProxyBatchParityMatrixTest extends TestCase
     public function testEveryUriLoadAliasIsJudgedTheSameBatched()
     {
         $this->start();
-        foreach (array_values(array_diff(
-            $this->property('sanitizeMethods'),
-            $this->property('rawLoadMethods'),
-        )) as $method) {
+        foreach ($this->loadMethods(false) as $method) {
             foreach ([false, true] as $allowLocalPaths) {
                 foreach ($this->uris() as $label => $uri) {
                     foreach (['string', 'base64'] as $type) {
@@ -111,10 +99,7 @@ class XMLRPCProxyBatchParityMatrixTest extends TestCase
      */
     public function testWhitespaceCannotMakeAnImplicitLocalPathLookLikeANetworkUri()
     {
-        foreach (array_values(array_diff(
-            $this->property('sanitizeMethods'),
-            $this->property('rawLoadMethods'),
-        )) as $method) {
+        foreach ($this->loadMethods(false) as $method) {
             foreach (['alone' => $this->single(
                 $method,
                 ['', [' http://example.invalid/a.torrent', 'implicit']],
@@ -139,10 +124,7 @@ class XMLRPCProxyBatchParityMatrixTest extends TestCase
         $commands = ['an allowed label' => 'd.custom1.set=tv',
             'an allowed directory' => 'd.directory.set=/torrents/tv',
             'a command not in the list' => 'd.peers_max.set=1'];
-        foreach (array_values(array_diff(
-            $this->property('sanitizeMethods'),
-            $this->property('rawLoadMethods'),
-        )) as $method) {
+        foreach ($this->loadMethods(false) as $method) {
             foreach ([false, true] as $allowLocalPaths) {
                 foreach (['http://example.invalid/a.torrent',
                     '/etc/probe-parity.torrent'] as $uri) {
@@ -167,14 +149,7 @@ class XMLRPCProxyBatchParityMatrixTest extends TestCase
     public function testTheRestOfSanitizeMethodsIsJudgedTheSameBatched()
     {
         $this->start();
-        $uriMethods = array_values(array_diff(
-            $this->property('sanitizeMethods'),
-            $this->property('rawLoadMethods'),
-        ));
-        foreach ($this->property('sanitizeMethods') as $method) {
-            if (in_array($method, $uriMethods, true)) {
-                continue;
-            }
+        foreach ($this->loadMethods(true) as $method) {
             foreach ([false, true] as $allowLocalPaths) {
                 $this->compare(
                     $method,
@@ -196,7 +171,7 @@ class XMLRPCProxyBatchParityMatrixTest extends TestCase
                 );
             }
         }
-        $this->verdict('$sanitizeMethods raw load family');
+        $this->verdict('raw load family');
     }
 
     /**
@@ -691,6 +666,13 @@ class XMLRPCProxyBatchParityMatrixTest extends TestCase
         }
     }
 
+    private function loadMethods($raw)
+    {
+        return array_keys(array_filter($this->property('loadMethods'), function ($shape) use ($raw) {
+            return $shape['raw'] === $raw;
+        }));
+    }
+
     private function property($name)
     {
         $property = new ReflectionProperty('XMLRPCProxy', $name);
@@ -776,7 +758,7 @@ class XMLRPCProxyBatchParityMatrixTest extends TestCase
             $this->safe,
             $allowLocalPaths,
             ['directory' => ['root' => '/', 'resolve' => null],
-                'rtorrentVersion' => 0x1018],
+                'rtorrentVersion' => 0x101D],
         );
     }
 

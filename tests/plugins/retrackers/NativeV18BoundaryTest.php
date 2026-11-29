@@ -37,6 +37,8 @@ class RetrackersV18BoundaryAdapter extends RetrackersWorkerRpcAdapter
     public $retireCalls = 0;
     public $clearWhAfterFirstRetire = false;
     public $captureRefused = false;
+    public $captureAccepted = false;
+    public $loadRequests = [];
     public $deferReasons = [];
     public $deferOutcome = 'deferred';
 
@@ -223,7 +225,15 @@ class RetrackersV18BoundaryAdapter extends RetrackersWorkerRpcAdapter
                 $failure = null;
                 return(['ok' => true, 'family' => 2, 'value' => '0']);
             }
+            if ($this->captureAccepted) {
+                $failure = null;
+                return(['ok' => true, 'family' => 2, 'value' => '1']);
+            }
             throw new RuntimeException('test cut: native destructive capture reached');
+        }
+        if (strpos($payload, '<methodName>load.normal</methodName>') !== false) {
+            $this->loadRequests[] = $payload;
+            throw new RuntimeException('test cut: candidate load recorded');
         }
         $failure = 'unexpected-native-rpc';
         return(false);
@@ -368,6 +378,34 @@ class RetrackersNativeV18BoundaryTest extends TestCase
             && $adapter->oldCommitCalls === 0 && $adapter->genericReleaseCalls === 0
             && $adapter->genericCleanupCalls === 0 && $adapter->lastFailure === null,
             'same-hash worker must reach native capture before legacy erase or cleanup',
+        );
+    }
+
+    public function testSameHashWorkerSetsTheCapturedRootOnceBeforeApplyOnTheWire()
+    {
+        $hash = str_repeat('A', 40);
+        list($adapter, , $tx) = $this->runWithPreparedCandidate(
+            ['ok' => true, 'changed' => true, 'candidate' => 'candidate', 'original' => 'original',
+                'candidate_scan' => ['info_hash' => $hash], 'projection' => ['ok' => true, 'changed' => true]],
+            false,
+            false,
+            [],
+            false,
+            true,
+            static function ($adapter) {
+                $adapter->captureAccepted = true;
+            },
+        );
+        $this->assertSame(1, count($adapter->loadRequests), 'The worker sends one candidate request.');
+        $payload = $adapter->loadRequests[0] ?? '';
+        $setter = '<string>d.directory_base.set="/synthetic"</string>';
+        $apply = '<string>d.retrackers.apply=' . $hash . ',' . str_repeat('B', 40) . ',' . $tx . '</string>';
+        $setterAt = strpos($payload, $setter);
+        $applyAt = strpos($payload, $apply);
+        $this->assertSame(1, substr_count($payload, $setter), 'The captured root is set once.');
+        $this->assertTrue(
+            $setterAt !== false && $applyAt !== false && $setterAt < $applyAt,
+            'The sent creation command sets the captured root before native apply.',
         );
     }
 
@@ -578,6 +616,10 @@ class RetrackersNativeV18BoundaryTest extends TestCase
             public function capture($hash, $handoff)
             {
                 return(['ok' => true, 'snapshot' => $this->snapshot]);
+            }
+            public function observe($hash)
+            {
+                return(['ok' => true, 'presence' => 'absent']);
             }
         };
         $authority = new class ($candidate) {

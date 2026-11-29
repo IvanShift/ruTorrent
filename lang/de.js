@@ -200,7 +200,7 @@ var theUILang =
  PCRENotFound			: "PHP PCRE Modul ist nicht installiert. ruTorrent wird nicht funktionieren.",
  addTorrentSuccess		: "Torrent wurde erfolgreich hinzugefügt.",
  addTorrentFailed		: "Fehler beim hinzufügen eines Torrents.",
- addTorrentPending		: "Sent to rTorrent; confirmation pending.",
+ addTorrentPending		: "An rTorrent gesendet. Bestätigung steht noch aus.",
  pnlViews			: "Views",
  NewView			: "New View",
  MoveView			: {base: "Move view", top: "To top", up: "Up", down: "Down", bottom: "To bottom"},
@@ -275,6 +275,10 @@ var theUILang =
  updateTracker			: "Tracker aktualisieren",
  scrapeUpdate			: "Zuletzt aktualisiert",
  trkInterval			: "Intervall",
+ trkWarning			: "Warnung",
+ trkWorking			: "Funktioniert",
+ trkNotAnnounced			: "Noch nicht kontaktiert",
+ trkFailedSummary			: "%1 von %2 Trackern melden Fehler",
  logAutoSwitch			: "Automatisch zum 'Log' wechseln",
  showStateLabelSize		: "Show label size in State panel",
  showLabelSize			: "Zeige Gruppengröße",
@@ -337,5 +341,7 @@ var theUILang =
  copyToClipboardFailed		: "The copy function isn't working in your browser.\nPlease copy this content manually:\n\n",
  copyToClipboardSuccess		: "Copied to clipboard successfully!",
  normalizeTorrentName		: "Sort using normalized torrent name and recognize name label",
+ Rate_limit_not_sent: "Das Geschwindigkeitslimit konnte nicht an rTorrent gesendet werden. Prüfen Sie das Protokoll.",
+ Rate_limit_not_saved: "rTorrent hat ein Geschwindigkeitslimit angewendet, aber ruTorrent konnte es nicht speichern. Prüfen Sie das Protokoll.",
  Settings_save_indeterminate	: "Settings outcome is unknown. Save remains locked; reload manually only after rTorrent responds."
 };

@@ -108,18 +108,6 @@ function erasedataCollectorMain(ErasedataFilesystemOps $filesystem)
 // that calls erasedataDrainWorkerMain(). The one-shot startup retry uses
 // `rearm`. Both modes are handled before erasedataCollectorMain() reads
 // $argv[2] as a targeted hash. With no argument it runs the periodic pass.
-//
-// The user comes from $argv[1], not from User::getUser(): a CLI child's
-// User::getUser() answers whatever REMOTE_USER the $argv[1] assignment at the
-// top of this file already set, while the argument the scheduler passed is the
-// one the producer really armed under. That argument may be the EMPTY STRING
-// and still name a real user -- every install without HTTP authentication, and
-// every install with $forbidUserSettings = true, has User::getUser() === '', so
-// the empty user owns its queue, its `erasedata-drain` schedule key and the
-// child started for it, exactly as any other user does. Only a MISMATCH between
-// the queue's recorded owner and this argument is refused. The exit code
-// carries the tick's own decision without dying, so a refusal can never be
-// mistaken for a crash.
 if (erasedataMayStartCollector(PHP_SAPI, $erasedataScript, __FILE__)) {
     $erasedataMode = $argv[2] ?? null;
     if ($erasedataMode === 'rearm') {
@@ -130,6 +118,10 @@ if (erasedataMayStartCollector(PHP_SAPI, $erasedataScript, __FILE__)) {
         exit(erasedataRearmDrainSchedule(true) ? 0 : 1);
     }
     if ($erasedataMode === 'drain') {
+        // Read the exact user the producer armed the schedule for. The empty
+        // string is the queue owner on single-user installations. The worker
+        // compares this argument with the recorded owner and returns its tick
+        // result as an exit code.
         exit(erasedataDrainWorkerMain(
             isset($argv[1]) && is_string($argv[1]) ? $argv[1] : '',
         ) ? 0 : 1);

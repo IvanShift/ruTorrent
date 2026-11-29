@@ -8,6 +8,8 @@
 
  theUILang.tskCommand		= "Folyamatban...";
  theUILang.tskCommandDone	= "Kész.";
+ theUILang.tskKillRefused	= "A megszakítási kérést elutasították. A részletek a feladat diagnosztikájában találhatók.";
+ theUILang.tskKillUnknown	= "A megszakítás eredménye ismeretlen. Ellenőrizze a feladat diagnosztikáját.";
  theUILang.tskConsole		= "Konzol";
  theUILang.tskErrors		= "Diagnosztika";
  theUILang.tskBackground	= "Elrejtés";

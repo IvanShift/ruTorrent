@@ -14,9 +14,9 @@
  theUILang.cantFindTorrent		= "Вихідний файл торента для цього завантаження не знайдено."
 
 // English fallback until these recovery notices are translated.
- theUILang.editPreflightFailed		= "Edit refused before erasing the torrent";
- theUILang.editEraseFailed		= "rTorrent reported an erase error; edited recovery copy retained";
- theUILang.editEraseUnknown		= "Erase outcome unknown; edited recovery copy retained";
- theUILang.editReloadPending		= "Reload confirmation pending; edited recovery copy retained";
+ theUILang.editPreflightFailed		= "Редагування відхилено до видалення торента";
+ theUILang.editEraseFailed		= "rTorrent повідомив про помилку видалення. Копію зі змінами збережено для відновлення";
+ theUILang.editEraseUnknown		= "Результат видалення невідомий. Копію зі змінами збережено для відновлення";
+ theUILang.editReloadPending		= "Очікується підтвердження повторного завантаження торента. Копію зі змінами збережено для відновлення";
 
 thePlugins.get("edit").langLoaded();

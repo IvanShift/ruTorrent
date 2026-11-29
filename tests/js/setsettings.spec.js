@@ -33,6 +33,50 @@ function commandsFor(query) {
   ]);
 }
 
+describe("global rate writes without the httprpc JavaScript plugin", () => {
+  beforeEach(() => loadUI(0x101c));
+
+  it.each([
+    ["setulrate", "setul"],
+    ["setdlrate", "setdl"],
+  ])("sends %s through the persistence endpoint", (action, mode) => {
+    const stub = new rTorrentStub(`?action=${action}&s=51200`);
+    expect(stub.mountPoint).toBe("plugins/httprpc/action.php");
+    expect(stub.commands).toHaveLength(0);
+    expect([...new URLSearchParams(stub.content)]).toStrictEqual([["mode", mode], ["s", "51200"]]);
+  });
+
+  it.each(["sdownload_rate", "supload_rate"])("sends Settings %s through the persistence endpoint", (setting) => {
+    const stub = new rTorrentStub(`?action=setsettings&s=${setting}&v=0`);
+    expect(stub.mountPoint).toBe("plugins/httprpc/action.php");
+    expect(stub.commands).toHaveLength(0);
+    const body = new URLSearchParams(stub.content);
+    expect(body.get("mode")).toBe("setsettings");
+    expect(body.getAll("s")).toStrictEqual([setting]);
+    expect(body.getAll("v")).toStrictEqual(["0"]);
+  });
+
+  it.each([
+    ["not-sent", "Rate_limit_not_sent"],
+    ["not-saved", "Rate_limit_not_saved"],
+  ])("reports a localized rate write failure for %s", (state, translation) => {
+    const write = $.Deferred();
+    const request = jest.spyOn($, "ajax").mockReturnValue(write);
+    const onError = jest.fn();
+    try {
+      Ajax("?action=setdlrate&s=51200", true, null, null, onError);
+      write.reject({
+        status: 500,
+        responseText: "Gateway diagnostic",
+        getResponseHeader: (name) => name === "X-rTorrent-Rate-Write" ? state : null,
+      }, "error", "Server Error");
+      expect(onError).toHaveBeenCalledWith("500 [error,setdlrate]", theUILang[translation], null);
+    } finally {
+      request.mockRestore();
+    }
+  });
+});
+
 const V_SOCKET_ALLOC = [
   ["0.16.19", 0x1013],
   ["0.16.21", 0x1015],

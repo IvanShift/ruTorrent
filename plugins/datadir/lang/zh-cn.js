@@ -11,6 +11,6 @@
  theUILang.datadirDlgCaption	= "Torrent 数据目录";
  theUILang.datadirDirNotFound	= "DataDir 插件: 无效的目录";
  theUILang.datadirSetDirFail	= "DataDir 插件: 操作失败";
- theUILang.datadirStoppedAfterCheck	= "DataDir plugin: the directory was changed, but rTorrent stopped the download because its hash check did not find the complete data there";
+ theUILang.datadirStoppedAfterCheck	= "DataDir 插件：目录已更改，但哈希校验未在该目录中找到完整数据，rTorrent 已停止下载";
 
 thePlugins.get("datadir").langLoaded();

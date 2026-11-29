@@ -204,7 +204,7 @@ class XMLRPCProxyBatchedParityTest extends TestCase
     private function everyMethod()
     {
         return array_merge(
-            $this->methodList('sanitizeMethods'),
+            array_keys($this->methodList('loadMethods')),
             $this->methodList('multicallMethods'),
         );
     }

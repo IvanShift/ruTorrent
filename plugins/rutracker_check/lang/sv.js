@@ -29,6 +29,7 @@
  				  "superseded":	"Den aktuella versionen av det här ämnet finns redan i klienten: %s",
  				  "deleting":	"Ämnet saknas i forumlistan; bekräftelseomgång %s",
  				  "topic-status": "Ämnesstatus %s: stängt, inte godkänt eller en dubblett",
+				  "successor-missing": "Ersättningstorrenten %s saknas. Uppdateringskontrollen körs igen",
  				  "fuse":	"Trackern %s verkar vara otillgänglig; kontrollen skjuts upp"
  				  };
 

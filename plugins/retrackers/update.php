@@ -3142,18 +3142,17 @@ final class RetrackersPostEraseObligation
             || !isset($snapshot['scalar']['directory_base'])) {
             return(false);
         }
-        $directory = self::q($snapshot['scalar']['directory_base']);
         $scalar = self::scalarCommands($snapshot['scalar']);
         $generic = self::genericCommands(
             $snapshot['generic_map'],
             $snapshot['scalar'],
             $failure,
         );
-        if ($directory === false || $scalar === false || $generic === false) {
+        if ($scalar === false || $generic === false) {
             return(false);
         }
         $failure = null;
-        return(array_merge(['d.directory.set=' . $directory], $scalar, $generic));
+        return(array_merge($scalar, $generic));
     }
 
     public static function additionsEligible(array $tiers)

@@ -8,6 +8,7 @@
 require_once(__DIR__ . '/../../php/util.php');
 require_once(__DIR__ . '/../../php/urlhost.php');
 require_once(__DIR__ . '/bencode.php');
+require_once(__DIR__ . '/detector.php');
 require_once(__DIR__ . '/state.php');
 require_once(__DIR__ . '/runstate.php');
 
@@ -97,6 +98,8 @@ class RuTrackerAnnounce
     // the copies could disagree silently: the tests assert the budget almost
     // entirely through probeDecision(), which production does not call, so a
     // drift in reserveProbe() alone would have left every one of them green.
+    // The per-cycle timeout pause is not part of this rule: both callers check
+    // suppressedForCycle() before they read the budget.
     //
     // @return array(decision, windowStart, count) -- the window the answer was
     //         computed against, so a caller that takes the slot writes back
@@ -133,6 +136,22 @@ class RuTrackerAnnounce
         'max_integer_digits' => self::MAX_ANNOUNCE_BODY,
         'max_length_digits' => 4,
     ];
+
+    private const TIMEOUT_STREAK_LIMIT = 2;
+    private static $timeoutStreaks = [];
+
+    public static function resetCycle()
+    {
+        self::$timeoutStreaks = [];
+    }
+
+    public static function configureProbe(Snoopy $client)
+    {
+        $client->onTransportOutcome = Closure::fromCallable([self::class, 'recordTransportOutcome']);
+        $client->redirectAdmission = static function ($host) {
+            return !self::suppressedForCycle($host);
+        };
+    }
 
     // The per-host announce budget -- a windowed probe count (window_start +
     // window_count) plus the 403 cooldown -- lives entirely in the
@@ -186,6 +205,9 @@ class RuTrackerAnnounce
     public static function probeDecision($host, $now, $cap, $window)
     {
         $host = UrlHost::normalize($host);
+        if (self::suppressedForCycle($host)) {
+            return 'timeout-streak';
+        }
         $window = max((int) $window, self::MIN_WINDOW);
         $readable = true;
         $state = RuTrackerState::load('announce', $readable);
@@ -203,11 +225,14 @@ class RuTrackerAnnounce
     // asks HERE, and the answer it returns is also what names the refusing
     // budget in trackers/rutracker.php's log line.
     //
-    // @return 'allow' (slot taken), 'cap', 'cooldown' (nothing taken), or
+    // @return 'allow' (slot taken), 'cap', 'cooldown', 'timeout-streak' (nothing taken), or
     //         'unstorable' (the slot could not be recorded -- see below)
     public static function reserveProbe($host, $now, $cap, $window)
     {
         $host = UrlHost::normalize($host);
+        if (self::suppressedForCycle($host)) {
+            return 'timeout-streak';
+        }
         $window = max((int) $window, self::MIN_WINDOW);
         $decision = 'allow';
         $failure = null;
@@ -300,13 +325,12 @@ class RuTrackerAnnounce
     }
 
     // What the probe answered. The slot is already spent by reserveProbe();
-    // this only moves the 403 cooldown.
+    // this records only the durable 403 cooldown for the original probe host.
     //
     // The third argument is the HTTP status, not a "was it a 403" boolean.
-    // The reset below asserts that the host is serving us again, and only a
-    // real 200 says that: a 429, a 5xx, or the negative status Snoopy reports
-    // for a connect/read failure are not refusals worth doubling a cooldown
-    // for, but they are no evidence the refusal has lifted either. Read as
+    // Only a real 200 can reset the cooldown: a 429, a 5xx, or a transport
+    // failure are not refusals worth doubling a cooldown for, but they are no
+    // evidence the refusal has lifted either. Read as
     // successes they wiped cooldown_length, so the next genuine 403 started
     // the backoff over at one hour instead of continuing to double.
     public static function recordOutcome($host, $now, $status)
@@ -437,6 +461,27 @@ class RuTrackerAnnounce
         }
 
         return self::hasValidSuccessSchema($root) ? 'registered' : 'uncertain';
+    }
+
+    private static function suppressedForCycle($host)
+    {
+        return (self::$timeoutStreaks[$host] ?? 0) >= self::TIMEOUT_STREAK_LIMIT;
+    }
+
+    private static function recordTransportOutcome($host, $timedOut)
+    {
+        if (!RuTrackerDetector::isTrackerHost($host) || self::suppressedForCycle($host)) {
+            return;
+        }
+        if (!$timedOut) {
+            unset(self::$timeoutStreaks[$host]);
+            return;
+        }
+        self::$timeoutStreaks[$host] = (self::$timeoutStreaks[$host] ?? 0) + 1;
+        if (self::suppressedForCycle($host) && class_exists('ruTrackerChecker', false)) {
+            ruTrackerChecker::logUnrepairable('announce: host=' . $host
+                . ' reason=timeout-streak; layer 2 probes suspended for this cycle');
+        }
     }
 
     // The host's four budget fields through the one canonical parser, or null

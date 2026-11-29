@@ -364,10 +364,11 @@ class rTorrentSettings
     // versions are daemon strings in the daemon's own bytes, so they travel
     // as JSON::jsValue() literals: a quote or a backslash in them must not
     // end the literal it sits in.
-    public function systemInfoScript()
+    public function systemInfoScript($trackerStatusCommands = [])
     {
         return("theWebUI.systemInfo.rTorrent = { started: true, iVersion : " . $this->iVersion . ", version : "
             . JSON::jsValue($this->version) . ", libVersion : " . JSON::jsValue($this->libVersion) . ", apiVersion : " . intval($this->apiVersion)
+            . ", trackerStatusCommands : " . JSON::jsValue($trackerStatusCommands)
             . ", socketAllocBudget : " . $this->socketAllocBudget
             . ", socketHttpAllocMax : " . $this->socketHttpAllocMax
             . ", socketFilesAllocMax : " . $this->socketFilesAllocMax
@@ -425,6 +426,22 @@ class rTorrentSettings
         $cmd->addParameters($args);
         return($cmd);
     }
+    public static function getTrackerStatusCommands($version, $methods)
+    {
+        $counters = ['t.success_counter', 't.failed_counter', 't.success_time_last', 't.failed_time_last'];
+        if (!is_array($methods) || array_diff($counters, $methods)) {
+            return [];
+        }
+        if ($version >= 0x101d) {
+            foreach (['t.error_message', 't.warning_message'] as $getter) {
+                if (in_array($getter, $methods, true)) {
+                    $counters[] = $getter;
+                }
+            }
+        }
+        return $counters;
+    }
+
     /**
      * Whether the daemon reports its socket allocation limits at all.
      *

@@ -29,6 +29,7 @@
  				  "superseded":	"La version actuelle de ce sujet est déjà dans rTorrent : %s",
  				  "deleting":	"Sujet absent de la liste du forum ; cycle de confirmation %s",
  				  "topic-status": "Statut du sujet %s : fermé, non approuvé ou en doublon",
+				  "successor-missing": "Le torrent de remplacement %s est introuvable. La vérification des mises à jour sera relancée",
  				  "fuse":	"Le tracker %s semble indisponible ; la vérification est reportée"
  				  };
 

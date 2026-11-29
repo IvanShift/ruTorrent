@@ -11,6 +11,6 @@
  theUILang.datadirDlgCaption	= "Torrent data map";
  theUILang.datadirDirNotFound	= "DataDir plugin: Ongeldige map";
  theUILang.datadirSetDirFail	= "DataDir plugin: Operatie mislukt";
- theUILang.datadirStoppedAfterCheck	= "DataDir plugin: the directory was changed, but rTorrent stopped the download because its hash check did not find the complete data there";
+ theUILang.datadirStoppedAfterCheck	= "DataDir-plug-in: de map is gewijzigd, maar rTorrent heeft de download gestopt omdat bij de hashcontrole niet alle gegevens in die map zijn gevonden";
 
 thePlugins.get("datadir").langLoaded();

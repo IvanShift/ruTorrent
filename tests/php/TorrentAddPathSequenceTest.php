@@ -173,15 +173,14 @@ class TorrentAddPathSequenceTest extends TestCase
             'and it still carries its info dictionary',
         );
         $this->assertTrue(
-            (string) $torrent !== $fixture,
-            'the half-built resume key is left behind, which is why the caller drops the result',
+            (string) $torrent === $fixture,
+            'a missing file leaves the metadata and progress unchanged',
         );
     }
 
     /**
      * The torrent rtorrent saved already carries resume data. fastResume()
-     * overwrites the entry for every file it stats and leaves the dictionary
-     * otherwise as it found it.
+     * rebuilds the resume dictionary from the files it stats.
      */
     public function testFastResumeOverwritesTheResumeDataASessionTorrentCameWith()
     {

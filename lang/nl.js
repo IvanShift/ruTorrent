@@ -200,7 +200,7 @@ var theUILang =
  PCRENotFound			: "PHP module 'PCRE' is niet geinstalleerd. ruTorrent zal niet werken.",
  addTorrentSuccess		: "Torrent is succesvol verstuurd naar rTorrent.",
  addTorrentFailed		: "Fout: Torrent is niet verstuurd naar rTorrent.",
- addTorrentPending		: "Sent to rTorrent; confirmation pending.",
+ addTorrentPending		: "Verzonden naar rTorrent. Wacht op bevestiging.",
  pnlViews			: "Views",
  NewView			: "New View",
  MoveView			: {base: "Move view", top: "To top", up: "Up", down: "Down", bottom: "To bottom"},
@@ -275,6 +275,10 @@ var theUILang =
  updateTracker			: "Update Trackers",
  scrapeUpdate			: "Laatst geupdate",
  trkInterval			: "Interval",
+ trkWarning			: "Waarschuwing",
+ trkWorking			: "Werkt",
+ trkNotAnnounced			: "Nog niet benaderd",
+ trkFailedSummary			: "%1 van de %2 trackers geven een fout",
  logAutoSwitch			: "Autoswitch to 'Log' tab",
  showStateLabelSize		: "Show label size in State panel",
  showLabelSize			: "Show label size in Labels panel",
@@ -337,5 +341,7 @@ var theUILang =
  copyToClipboardFailed		: "The copy function isn't working in your browser.\nPlease copy this content manually:\n\n",
  copyToClipboardSuccess		: "Copied to clipboard successfully!",
  normalizeTorrentName		: "Sort using normalized torrent name and recognize name label",
+ Rate_limit_not_sent: "De snelheidslimiet kon niet naar rTorrent worden verzonden. Controleer het logboek.",
+ Rate_limit_not_saved: "rTorrent heeft een snelheidslimiet toegepast, maar ruTorrent kon die niet opslaan. Controleer het logboek.",
  Settings_save_indeterminate	: "Settings outcome is unknown. Save remains locked; reload manually only after rTorrent responds."
 };

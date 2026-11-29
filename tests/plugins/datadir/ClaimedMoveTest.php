@@ -380,6 +380,8 @@ $suite->test('job receipt exists before daemon claim and user Stop before claim 
 $suite->test('only a start the claim itself restored is reported for an outcome check', function () {
     foreach ([
         ['started', 1, 1, 1, false, true],
+        ['started but not active', 1, 1, 0, false, true],
+        ['started but not active and stopped later', 1, 1, 0, true, false],
         ['stopped later by the user', 1, 1, 1, true, false],
         ['stopped and open', 0, 1, 0, false, false],
         ['closed', 0, 0, 0, false, false],

@@ -14,9 +14,9 @@
  theUILang.cantFindTorrent		= "Källfil (.torrent) för denna nedladdning kunde inte hittas."
 
 // English fallback until these recovery notices are translated.
- theUILang.editPreflightFailed		= "Edit refused before erasing the torrent";
- theUILang.editEraseFailed		= "rTorrent reported an erase error; edited recovery copy retained";
- theUILang.editEraseUnknown		= "Erase outcome unknown; edited recovery copy retained";
- theUILang.editReloadPending		= "Reload confirmation pending; edited recovery copy retained";
+ theUILang.editPreflightFailed		= "Ändringen avvisades innan torrenten togs bort";
+ theUILang.editEraseFailed		= "rTorrent rapporterade ett fel vid borttagningen. Återställningskopian med ändringarna har sparats";
+ theUILang.editEraseUnknown		= "Resultatet av borttagningen är okänt. Återställningskopian med ändringarna har sparats";
+ theUILang.editReloadPending		= "Väntar på bekräftelse på att torrenten har lästs in på nytt. Återställningskopian med ändringarna har sparats";
 
 thePlugins.get("edit").langLoaded();

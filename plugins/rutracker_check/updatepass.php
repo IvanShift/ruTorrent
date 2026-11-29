@@ -633,6 +633,7 @@ class RuTrackerUpdatePass
     {
         global $rutrackerFuseShare, $rutrackerFuseFloor, $rutrackerForeignMaxRest;
         // Endpoint refusals protect this pass, then retry on the next one.
+        RuTrackerAnnounce::resetCycle();
         if (class_exists('KinozalCheckImpl', false)) KinozalCheckImpl::resetCycle();
         $now = time();
         $foreignMaxRest = RuTrackerRpcValue::canonicalNonnegativeInteger($rutrackerForeignMaxRest ?? null);

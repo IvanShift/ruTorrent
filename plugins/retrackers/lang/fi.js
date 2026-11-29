@@ -11,6 +11,7 @@
  theUILang.retrackersDel	= "Remove Announce URLs";
  theUILang.dontAddToPrivate	= "Don't touch private torrents";
  theUILang.addToBegin		= "Add announce URLs to the beginning of the trackers list";
- theUILang.retrackersTerminalJobs	= "Retrackers: queued jobs that used up their retries: %s. They are no longer retried automatically. After fixing the cause, run %s on the server to list them, then rerun it with a listed hash and --apply to reset one.";
+ theUILang.retrackersEnqueueRefusals	= "Retrackers: istuntotallennus esti %s torrentin lisäämisen jonoon. Korjaa istuntotallennus, tarkista sitten ehdokkaat suorittamalla palvelimella %s ja suorita komento uudelleen valitsimella --apply. Nykyisten torrentien metatiedot säilyvät.";
+ theUILang.retrackersTerminalJobs	= "Retrackers: Jonossa olevia tehtäviä, joiden yrityskerrat on käytetty loppuun: %s. Niitä ei enää yritetä suorittaa automaattisesti. Korjaa syy ja suorita sitten palvelimella %s nähdäksesi luettelon. Nollaa yksittäinen tehtävä suorittamalla komento uudelleen käyttäen luettelossa olevaa tiivistettä ja valitsinta --apply.";
 
 thePlugins.get("retrackers").langLoaded();

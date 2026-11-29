@@ -11,6 +11,7 @@
  theUILang.retrackersDel	= "Fjern Announce-URL-ar";
  theUILang.dontAddToPrivate	= "Ikkje rør private torrentar";
  theUILang.addToBegin		= "Legg til announce-URL-ar til byrjinga av tracker-lista";
- theUILang.retrackersTerminalJobs	= "Retrackers: queued jobs that used up their retries: %s. They are no longer retried automatically. After fixing the cause, run %s on the server to list them, then rerun it with a listed hash and --apply to reset one.";
+ theUILang.retrackersEnqueueRefusals	= "Retrackerar: øktlageret avviste å leggje %s torrentar i kø. Reparer øktlageret, køyr så %s på tenaren for å sjå kva torrentar som kan leggjast til, og køyr kommandoen på nytt med --apply. Metadataa til eksisterande torrentar vert tekne vare på.";
+ theUILang.retrackersTerminalJobs	= "Retrackerar: Talet på oppgåver i køen som har brukt opp forsøka sine: %s. Dei vert ikkje køyrde på nytt automatisk. Rett årsaka og køyr så %s på tenaren for å sjå lista. Køyr kommandoen på nytt med ein hash frå lista og --apply for å nullstille den oppgåva.";
 
 thePlugins.get("retrackers").langLoaded();

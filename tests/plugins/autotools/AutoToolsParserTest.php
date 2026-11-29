@@ -172,13 +172,13 @@ class AutoToolsParserTest extends TestCase
             . ' $s->iVersion = 0x1019; $s->aliases = array(); $s->linkExist = true;'
             . ' $s->directory = ' . var_export($settings['directory'], true) . ';'
             . ' $s->session = ' . var_export($settings['session'], true) . ';'
-            . ' $p = $r->getProperty("theSettings"); $p->setAccessible(true); $p->setValue(null, $s);' . "\n"
+            . ' $p = $r->getProperty("theSettings"); if(PHP_VERSION_ID < 80100) $p->setAccessible(true); $p->setValue(null, $s);' . "\n"
             . '$scgi_host = "127.0.0.1"; $scgi_port = ' . $this->daemon->port() . ';'
                 . ' $rpcTimeOut = 10; $rpcLogCalls = false;' . "\n"
             . 'require_once(' . var_export($this->repoRoot() . '/php/xmlrpc.php', true) . ");\n"
             . $body);
         $out = [];
-        exec(escapeshellarg(PHP_BINARY) . ' -d error_reporting=0 ' . escapeshellarg($driver) . ' 2>&1', $out);
+        exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($driver) . ' 2>&1', $out);
         $printed = implode("\n", $out);
         $answer = json_decode($printed, true);
         if (!is_array($answer)) {

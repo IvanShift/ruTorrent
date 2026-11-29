@@ -8,6 +8,8 @@
 
  theUILang.tskCommand		= "Running...";
  theUILang.tskCommandDone	= "Done.";
+ theUILang.tskKillRefused	= "Отказивање је одбијено. Погледајте дијагностику задатка.";
+ theUILang.tskKillUnknown	= "Исход отказивања није познат. Проверите дијагностику задатка.";
  theUILang.tskConsole		= "Console";
  theUILang.tskErrors		= "Diagnostics";
  theUILang.tskBackground	= "Hide";

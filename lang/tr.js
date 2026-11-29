@@ -208,7 +208,7 @@ var theUILang =
  PCRENotFound			: "PHP PCRE modülü yüklü değil. ruTorrent çalışmayacaktır.",
  addTorrentSuccess		: "Torrent başarıyla eklendi.",
  addTorrentFailed		: "Torrent eklenemedi.",
- addTorrentPending		: "Sent to rTorrent; confirmation pending.",
+ addTorrentPending		: "rTorrent’e gönderildi. Onay bekleniyor.",
  pnlState			: "Durum",
  newLabel			: "Yeni etiket",
  enterLabel			: "Etiket Girin",
@@ -275,6 +275,10 @@ var theUILang =
  updateTracker			: "İzleyicileri güncelle",
  scrapeUpdate			: "Son Güncelleme",
  trkInterval			: "Sıklık",
+ trkWarning			: "Uyarı",
+ trkWorking			: "Çalışıyor",
+ trkNotAnnounced			: "Henüz bağlantı kurulmadı",
+ trkFailedSummary			: "%2 izleyiciden %1 tanesinde hata var",
  logAutoSwitch			: "Otomatik olarak 'Günlük' sekmesine geç",
  showStateLabelSize		: "Durum boyutunu göster",
  showLabelSize			: "Etiket boyutunu göster",
@@ -337,5 +341,7 @@ var theUILang =
  copyToClipboardFailed : "Tarayıcınızda kopyalama işlevi çalışmıyor.\nLütfen bunu kendiniz kopyalayın:\n\n",
  copyToClipboardSuccess : "Panoya başarıyla kopyalandı.",
  normalizeTorrentName		: "Sort using normalized torrent name and recognize name label",
+ Rate_limit_not_sent: "Hız sınırı rTorrent'e gönderilemedi. Günlüğü kontrol edin.",
+ Rate_limit_not_saved: "rTorrent bir hız sınırı uyguladı ancak ruTorrent bunu kaydedemedi. Günlüğü kontrol edin.",
  Settings_save_indeterminate	: "Settings outcome is unknown. Save remains locked; reload manually only after rTorrent responds."
 };

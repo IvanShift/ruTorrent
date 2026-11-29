@@ -18,8 +18,8 @@
  theUILang.rssCantLoadTorrent		= "Σφάλμα φόρτωσης torrent.";
  theUILang.rssStatus			= "RSS";
  theUILang.rssStatusLoaded		= "Έχει ήδη φορτωθεί";
- theUILang.rssStatusPending		= "Confirmation pending";
- theUILang.rssStatusConflict	= "Torrent already exists";
+ theUILang.rssStatusPending		= "Εκκρεμεί επιβεβαίωση";
+ theUILang.rssStatusConflict	= "Το torrent υπάρχει ήδη";
  theUILang.rssMenuLoad			= "Φόρτωση";
  theUILang.rssMenuOpen			= "Άνοιγμα στο πρόγραμμα περιήγησης";
  theUILang.rssMenuClearHistory		= "Εκκαθάριση Ιστορικού";

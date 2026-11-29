@@ -142,7 +142,7 @@ plugin.onLangLoaded = function() {
 			$("<div>").addClass("row").append(
 				$("<div>").addClass("col-12").append(
 					$("<input>").attr({type:"checkbox", id:`${name}_lmclear_password`}),
-					$("<label>").attr({for:`${name}_lmclear_password`}).text(theUILang.accClearPassword || "Clear saved password"),
+					$("<label>").attr({for:`${name}_lmclear_password`}).text(theUILang.accClearPassword),
 				),
 			),
 		);
@@ -161,7 +161,7 @@ plugin.onLangLoaded = function() {
 		if(acct.configurationRequired)
 		{
 			const warning = $("<div>").addClass("alert alert-warning").attr("role", "alert")
-				.text(theUILang.accOriginRequired || "Set $yggTorrentOrigin in conf/config.php, plugins/loginmgr/conf.local.php, or conf/users/<user>/plugins/loginmgr/conf.php to a trusted HTTPS origin. Session downloads and automatic login are disabled.");
+				.text(theUILang.accOriginRequired);
 			warning.toggle(acct.enabled == 1);
 			fieldset.append(warning);
 			fieldset.find(`#${name}_lmenabled`).on("change", function() { warning.toggle(this.checked); });

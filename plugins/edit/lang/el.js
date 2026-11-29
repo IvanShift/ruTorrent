@@ -14,9 +14,9 @@
  theUILang.cantFindTorrent		= "Το πηγαίο αρχείο torrent για αυτή τη λήψη δεν βρέθηκε."
 
 // English fallback until these recovery notices are translated.
- theUILang.editPreflightFailed		= "Edit refused before erasing the torrent";
- theUILang.editEraseFailed		= "rTorrent reported an erase error; edited recovery copy retained";
- theUILang.editEraseUnknown		= "Erase outcome unknown; edited recovery copy retained";
- theUILang.editReloadPending		= "Reload confirmation pending; edited recovery copy retained";
+ theUILang.editPreflightFailed		= "Η επεξεργασία απορρίφθηκε πριν από την αφαίρεση του torrent";
+ theUILang.editEraseFailed		= "Το rTorrent ανέφερε σφάλμα κατά την αφαίρεση. Το αντίγραφο ανάκτησης με τις αλλαγές διατηρήθηκε";
+ theUILang.editEraseUnknown		= "Το αποτέλεσμα της αφαίρεσης είναι άγνωστο. Το αντίγραφο ανάκτησης με τις αλλαγές διατηρήθηκε";
+ theUILang.editReloadPending		= "Εκκρεμεί η επιβεβαίωση της εκ νέου φόρτωσης. Το αντίγραφο ανάκτησης με τις αλλαγές διατηρήθηκε";
 
 thePlugins.get("edit").langLoaded();

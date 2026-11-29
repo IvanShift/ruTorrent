@@ -11,6 +11,7 @@
  theUILang.retrackersDel	= "Retirer des URL d'annonces";
  theUILang.dontAddToPrivate	= "Ne pas toucher aux torrents privés";
  theUILang.addToBegin		= "Ajouter les URL d'annonces au début de la liste";
- theUILang.retrackersTerminalJobs	= "Retrackers: queued jobs that used up their retries: %s. They are no longer retried automatically. After fixing the cause, run %s on the server to list them, then rerun it with a listed hash and --apply to reset one.";
+ theUILang.retrackersEnqueueRefusals	= "Retrackers : le stockage de session a refusé de mettre en file d’attente %s torrent(s). Réparez le stockage de session, puis exécutez %s sur le serveur pour examiner les torrents concernés et relancez la commande avec --apply. Les métadonnées des torrents existants sont conservées.";
+ theUILang.retrackersTerminalJobs	= "Retrackers : nombre de tâches en file d’attente ayant épuisé leurs tentatives : %s. Elles ne seront plus relancées automatiquement. Après avoir corrigé la cause du problème, exécutez %s sur le serveur pour les lister. Pour réinitialiser une tâche, relancez la commande avec une empreinte de la liste et l’option --apply.";
 
 thePlugins.get("retrackers").langLoaded();

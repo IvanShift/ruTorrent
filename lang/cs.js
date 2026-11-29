@@ -200,7 +200,7 @@ var theUILang =
  PCRENotFound			: "PHP PCRE module is not installed. ruTorrent will not work.",
  addTorrentSuccess		: "Torrent was added successfully.",
  addTorrentFailed		: "Failed to add torrent.",
- addTorrentPending		: "Sent to rTorrent; confirmation pending.",
+ addTorrentPending		: "Odesláno do rTorrentu, čeká se na potvrzení.",
  pnlViews			: "Views",
  NewView			: "New View",
  MoveView			: {base: "Move view", top: "To top", up: "Up", down: "Down", bottom: "To bottom"},
@@ -275,6 +275,10 @@ var theUILang =
  updateTracker			: "Update Trackers",
  scrapeUpdate			: "Last Updated",
  trkInterval			: "Interval",
+ trkWarning			: "Varování",
+ trkWorking			: "Funguje",
+ trkNotAnnounced			: "Dosud nekontaktován",
+ trkFailedSummary			: "Chyba u %1 z %2 trackerů",
  logAutoSwitch			: "Autoswitch to 'Log' tab",
  showStateLabelSize		: "Show label size in State panel",
  showLabelSize			: "Show label size in Labels panel",
@@ -337,5 +341,7 @@ var theUILang =
  copyToClipboardFailed		: "The copy function isn't working in your browser.\nPlease copy this content manually:\n\n",
  copyToClipboardSuccess		: "Copied to clipboard successfully!",
  normalizeTorrentName		: "Sort using normalized torrent name and recognize name label",
+ Rate_limit_not_sent: "Omezení rychlosti se nepodařilo odeslat do rTorrentu. Zkontrolujte protokol.",
+ Rate_limit_not_saved: "rTorrent nastavil omezení rychlosti, ale ruTorrent je nemohl uložit. Zkontrolujte protokol.",
  Settings_save_indeterminate	: "Settings outcome is unknown. Save remains locked; reload manually only after rTorrent responds."
 };

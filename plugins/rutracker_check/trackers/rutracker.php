@@ -142,7 +142,7 @@ class RuTrackerCheckImpl
         // consequence of that fall-through is worth naming: an uncertain
         // announce can now reach queueTopic(), which it could not before. It
         // is bounded the same way every other caller is -- spawnCrawl() by
-        // sweepAllowed(), the store by the miss window -- and five other
+        // sweepAllowed(), the store by the miss window -- and the other
         // probeDecision values already reached it.
         //
         // These paths cannot use the earlier verdict's stored token.
@@ -172,9 +172,10 @@ class RuTrackerCheckImpl
         // cannot void the cap.
         $announceWindow = (int) $updateInterval * 60;
         $trackerConfirmed = false;
-        // Named skip reasons, all of them logged: a cycle that concluded
-        // nothing must say whether layer 2 was off, out of budget, or cooling
-        // down after a 403 -- the three are indistinguishable from the verdict
+        // Named skip reasons, all of them logged (a timeout pause once per
+        // host and cycle): a cycle that concluded nothing must say whether
+        // layer 2 was off, out of budget, cooling down after a 403 or paused
+        // after timeouts -- these are indistinguishable from the verdict
         // alone, and guessing between them is exactly what this log removes.
         $probeDecision = 'skipped';
         if (empty($rutrackerLayer2Enabled)) {
@@ -212,15 +213,16 @@ class RuTrackerCheckImpl
                 $skip = 'the per-host announce cap for ' . $host . ' is exhausted';
             } elseif ($probeDecision === 'cooldown') {
                 $skip = 'the 403 cooldown for ' . $host . ' is still active';
+            } elseif ($probeDecision === 'allow' || $probeDecision === 'timeout-streak') {
+                // Suspension is reported when the streak reaches its limit.
+                $skip = null;
             }
             // Anything that is not an explicit 'allow' skips, rather than the
             // other way round: a reservation that could not be recorded (see
             // reserveProbe()) must not buy a request, and neither must any
             // answer added later that this branch has not been taught yet.
-            elseif ($probeDecision !== 'allow') {
+            else {
                 $skip = 'the announce budget for ' . $host . ' could not be reserved';
-            } else {
-                $skip = null;
             }
         }
         if ($skip !== null) {
@@ -259,6 +261,7 @@ class RuTrackerCheckImpl
                     "",
                     "",
                     RuTrackerAnnounce::PROBE_USER_AGENT,
+                    [RuTrackerAnnounce::class, 'configureProbe'],
                 );
                 RuTrackerAnnounce::recordOutcome($host, time(), $client->status);
                 $answer = RuTrackerAnnounce::classify($client->status, $client->results);
@@ -407,7 +410,8 @@ class RuTrackerCheckImpl
                 // Enumerating 'cap' and 'cooldown' would silently exclude the
                 // rest -- layer 2 disabled, no announce host, a foreign host,
                 // a budget that could not be recorded, an announce row that
-                // could not become a probe URL, and now 'inconclusive' too.
+                // could not become a probe URL, 'inconclusive', and a host
+                // paused after timeouts ('timeout-streak').
                 // Same rule, same reason, as the skip gate above.
                 //
                 // With 'unbuildable' and 'inconclusive' both named, no path

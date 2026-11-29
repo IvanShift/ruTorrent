@@ -7,9 +7,9 @@
  */
 
  theUILang.checkTorrent		= "Check for Update";
- theUILang.checkTorrentRejected	= "Invalid update check request";
- theUILang.checkTorrentRefused	= "Could not start the update check";
- theUILang.checkTorrentUnexpected	= "Unexpected update check response";
+ theUILang.checkTorrentRejected	= "Неважећи захтев за проверу ажурирања";
+ theUILang.checkTorrentRefused	= "Провера ажурирања није могла да се покрене";
+ theUILang.checkTorrentUnexpected	= "Неочекиван одговор при провери ажурирања";
  theUILang.chkHdr		= "Torrent Update Check";
  theUILang.checkedAt		= "Last Checked";
  theUILang.checkedResult	= "Result";
@@ -29,6 +29,7 @@
  				  "superseded":	"Тренутна верзија ове теме је већ у клијенту: %s",
  				  "deleting":	"Теме нема на листи форума; циклус потврђивања %s",
  				  "topic-status": "Статус теме %s: затворена, неодобрена или дупликат",
+				  "successor-missing": "Заменски торент %s недостаје. Провера ажурирања ће се поновити",
  				  "fuse":	"Изгледа да је трекер %s недоступан; провера је одложена"
  				  };
 

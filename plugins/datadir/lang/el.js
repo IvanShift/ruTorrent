@@ -11,6 +11,6 @@
  theUILang.datadirDlgCaption	= "Φάκελος δεδομένων torrent";
  theUILang.datadirDirNotFound	= "Πρόσθετο DataDir: Μη έγκυρος φάκελος";
  theUILang.datadirSetDirFail	= "Πρόσθετο DataDir: Η λειτουργία απέτυχε";
- theUILang.datadirStoppedAfterCheck	= "DataDir plugin: the directory was changed, but rTorrent stopped the download because its hash check did not find the complete data there";
+ theUILang.datadirStoppedAfterCheck	= "Πρόσθετο DataDir: Ο κατάλογος άλλαξε, αλλά το rTorrent σταμάτησε τη λήψη επειδή ο έλεγχος των hash δεν βρήκε όλα τα δεδομένα εκεί";
 
 thePlugins.get("datadir").langLoaded();

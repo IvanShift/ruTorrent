@@ -11,6 +11,6 @@
  theUILang.datadirDlgCaption	= "Torrent-datamappe";
  theUILang.datadirDirNotFound	= "DataDir-utviding: Ugyldig mappe";
  theUILang.datadirSetDirFail	= "DataDir-utviding: Operasjonsfeil";
- theUILang.datadirStoppedAfterCheck	= "DataDir plugin: the directory was changed, but rTorrent stopped the download because its hash check did not find the complete data there";
+ theUILang.datadirStoppedAfterCheck	= "DataDir-tillegg: Mappa vart endra, men rTorrent stoppa nedlastinga fordi kontrollen av hashverdiane ikkje fann alle dataa der";
 
 thePlugins.get("datadir").langLoaded();

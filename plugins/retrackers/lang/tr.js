@@ -12,7 +12,8 @@
  theUILang.retrackersDel = "Duyuru URL'lerini kaldır";
  theUILang.dontAddToPrivate = "Özel torrent'lara dokunma";
  theUILang.addToBegin = "Duyuru URL'lerini izleyici listesinin başına ekleyin";
- theUILang.retrackersTerminalJobs	= "Retrackers: queued jobs that used up their retries: %s. They are no longer retried automatically. After fixing the cause, run %s on the server to list them, then rerun it with a listed hash and --apply to reset one.";
+ theUILang.retrackersEnqueueRefusals	= "Retracker'lar: Oturum deposu %s torrentin kuyruğa eklenmesini reddetti. Oturum deposunu onarın, ardından adayları incelemek için sunucuda %s komutunu çalıştırın ve komutu --apply seçeneğiyle yeniden çalıştırın. Mevcut torrentlerin üst verileri korunur.";
+ theUILang.retrackersTerminalJobs	= "Retracker'lar: Kuyrukta yeniden deneme hakkı tükenen görev sayısı: %s. Bu görevler artık otomatik olarak yeniden denenmez. Sorunun nedenini giderdikten sonra listeyi görmek için sunucuda %s komutunu çalıştırın. Bir görevi sıfırlamak için komutu listedeki ilgili karma değeri ve --apply seçeneğiyle yeniden çalıştırın.";
 
 
 thePlugins.get("retrackers").langLoaded();

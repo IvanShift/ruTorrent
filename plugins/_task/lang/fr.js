@@ -8,6 +8,8 @@
 
  theUILang.tskCommand		= "Commande en cours...";
  theUILang.tskCommandDone	= "Commande terminée.";
+ theUILang.tskKillRefused	= "L’annulation a été refusée. Consultez le diagnostic de la tâche.";
+ theUILang.tskKillUnknown	= "Le résultat de l’annulation est inconnu. Vérifiez le diagnostic de la tâche.";
  theUILang.tskConsole		= "Console";
  theUILang.tskErrors		= "Diagnostics";
  theUILang.tskBackground	= "Cacher";

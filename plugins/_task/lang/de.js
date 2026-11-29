@@ -8,6 +8,8 @@
 
  theUILang.tskCommand		= "Läuft...";
  theUILang.tskCommandDone	= "Fertig.";
+ theUILang.tskKillRefused	= "Der Abbruch wurde abgelehnt. Details stehen in der Task-Diagnose.";
+ theUILang.tskKillUnknown	= "Das Ergebnis des Abbruchs ist unbekannt. Prüfen Sie die Task-Diagnose.";
  theUILang.tskConsole		= "Konsole";
  theUILang.tskErrors		= "Diagnose";
  theUILang.tskBackground	= "Verstecken";

@@ -2,6 +2,8 @@
 
 require_once __DIR__ . '/../rutracker_check/TestLib.php';
 require_once __DIR__ . '/../../php/FakeRtorrentDaemon.php';
+require_once __DIR__ . '/../../php/ExpectedDiagnostics.php';
+require_once __DIR__ . '/../../php/PhpProcess.php';
 require_once __DIR__ . '/MoveDaemonReplies.php';
 
 function moveWorkerFixture($multi = false, $run = [1,1,1], $suffix = '')
@@ -36,7 +38,7 @@ function moveWorkerFixture($multi = false, $run = [1,1,1], $suffix = '')
         'lease' => 'absent', 'queued' => true, 'mode' => 'S', 'open' => $run[1], 'active' => $run[2]];
 }
 
-function moveWorkerRun($state, $actor = 'worker')
+function moveWorkerRun($state, $actor = 'worker', array $expectedDiagnostics = [])
 {
     $root = $state['root'];
     $repo = testFindRepoRoot();
@@ -148,11 +150,7 @@ function moveWorkerRun($state, $actor = 'worker')
         $source = substr($source, 0, strpos($source, '$argv=array("move_worker.php"'));
         $source .= 'AutoToolsMoveJob::recoverCompleted();';
     }
-    $driverArgs = [PHP_BINARY, '-d', 'display_errors=1'];
-    if (in_array($actor, ['prepare', 'upstream-check'], true)) {
-        // These callers inspect the child's diagnostic output.
-        array_push($driverArgs, '-d', 'error_log=/dev/stderr');
-    }
+    $driverArgs = array_merge(PhpProcess::sameIni(), ['-d', 'display_errors=1']);
     if (isset($state['disabledFunctions'])) {
         $driverArgs[] = '-d';
         $driverArgs[] = 'disable_functions=' . $state['disabledFunctions'];
@@ -169,35 +167,27 @@ function moveWorkerRun($state, $actor = 'worker')
         $driverArgs[] = isset($state['toolUser']) ? $state['toolUser'] : 'tester';
     }
     file_put_contents($driver, $source);
-    $proc = proc_open($driverArgs, [0 => ['file','/dev/null','r'],1 => ['pipe','w'],2 => ['pipe','w']], $pipes);
-    $out = stream_get_contents($pipes[1]);
-    fclose($pipes[1]);
-    $err = stream_get_contents($pipes[2]);
-    fclose($pipes[2]);
-    $exit = proc_close($proc);
-    if (in_array($actor, ['prepare', 'upstream-check'], true)) {
-        foreach (preg_split('/\r?\n/', $err) as $line) {
-            if (preg_match('/^(?:\[[^]]*\] )?(?:PHP )?(?:Warning|Notice|Deprecated|Fatal error|Parse error):/', $line)
-                && !($actor === 'prepare' && array_key_exists('filePathsReply', $state)
-                    && preg_match('/^(?:\[[^]]*\] )?PHP Fatal error: +Uncaught RuntimeException: (?:file-list-unconfirmed|file-list-malformed|manifest-path-invalid) in /', $line))) {
-                throw new RuntimeException('unexpected PHP diagnostic: ' . $line);
-            }
+    try {
+        $run = ExpectedDiagnostics::expect($expectedDiagnostics, function () use ($driverArgs) {
+            return PhpProcess::run($driverArgs);
+        });
+        if ($actor === 'notify') {
+            $deadline = microtime(true) + 5;
+            do {
+                $calls = $daemon->calls();
+                if (in_array('d.save_full_session', $calls, true)) {
+                    break;
+                }
+                usleep(20000);
+            } while (microtime(true) < $deadline);
         }
+        $calls = $daemon->calls();
+        $bodies = $daemon->bodies();
+    } finally {
+        $daemon->stop();
     }
-    if ($actor === 'notify') {
-        $deadline = microtime(true) + 5;
-        do {
-            $calls = $daemon->calls();
-            if (in_array('d.save_full_session', $calls, true)) {
-                break;
-            } usleep(20000);
-        } while (microtime(true) < $deadline);
-    }
-    $calls = $daemon->calls();
-    $bodies = $daemon->bodies();
-    $daemon->stop();
-    return [$exit, (is_file($root . '/native.json') ? JSON::decodeBytes(file_get_contents($root . '/native.json')) : $state),
-        $calls, $out . $err, $bodies, $out, $err];
+    return [$run['code'], (is_file($root . '/native.json') ? JSON::decodeBytes(file_get_contents($root . '/native.json')) : $state),
+        $calls, $run['out'] . $run['err'], $bodies, $run['out'], $run['err']];
 }
 
 function moveWorkerSeed(&$state, $phase, $lease, $moved = false)

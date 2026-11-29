@@ -198,7 +198,7 @@ var theUILang =
  PCRENotFound			: "PHP PCRE 모듈이 설치되지 않았습니다. ruTorrent가 동작할 수 없습니다.",
  addTorrentSuccess		: "토렌트를 성공적으로 추가했습니다.",
  addTorrentFailed		: "토렌트를 추가하지 못했습니다.",
- addTorrentPending		: "Sent to rTorrent; confirmation pending.",
+ addTorrentPending		: "rTorrent로 전송했습니다. 확인을 기다리는 중입니다.",
  pnlViews			: "Views",
  NewView			: "New View",
  MoveView			: {base: "Move view", top: "To top", up: "Up", down: "Down", bottom: "To bottom"},
@@ -273,6 +273,10 @@ var theUILang =
  updateTracker			: "트래커 업데이트",
  scrapeUpdate			: "최종 업데이트",
  trkInterval			: "간격",
+ trkWarning			: "경고",
+ trkWorking			: "정상",
+ trkNotAnnounced			: "아직 알리지 않음",
+ trkFailedSummary			: "트래커 %2개 중 %1개 실패",
  logAutoSwitch			: "'로그' 탭으로 알아서 전환",
  showStateLabelSize		: "Show label size in State panel",
  showLabelSize			: "라벨 크기 표시",
@@ -335,5 +339,7 @@ var theUILang =
  copyToClipboardFailed		: "The copy function isn't working in your browser.\nPlease copy this content manually:\n\n",
  copyToClipboardSuccess		: "Copied to clipboard successfully!",
  normalizeTorrentName		: "Sort using normalized torrent name and recognize name label",
+ Rate_limit_not_sent: "속도 제한을 rTorrent로 보내지 못했습니다. 로그를 확인하세요.",
+ Rate_limit_not_saved: "rTorrent에서 속도 제한을 적용했지만 ruTorrent에서 저장하지 못했습니다. 로그를 확인하세요.",
  Settings_save_indeterminate	: "Settings outcome is unknown. Save remains locked; reload manually only after rTorrent responds."
 };

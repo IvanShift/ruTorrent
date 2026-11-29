@@ -136,7 +136,7 @@ class ThrottleChannelNameTest extends TestCase
             . 'require_once(' . var_export($root . '/plugins/throttle/throttle.php', true) . ");\n"
             . 'echo json_encode(rThrottle::load()->correct());' . "\n");
         $output = [];
-        exec(escapeshellarg(PHP_BINARY) . ' -d error_reporting=0 ' . escapeshellarg($driver) . ' 2>&1', $output);
+        exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($driver) . ' 2>&1', $output);
         return implode("\n", $output);
     }
 

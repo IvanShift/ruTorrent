@@ -280,8 +280,8 @@ plugin.showKillRefusal = function(taskNo, attempt, uncertain)
 	this.foreground.options = this.foreground.options || {};
 	this.foreground.options.noclose = true;
 	noty(uncertain
-		? (theUILang.tskKillUnknown || "Cancellation outcome is unknown; check task diagnostics.")
-		: (theUILang.tskKillRefused || "Cancellation was refused; see task diagnostics."), "error");
+		? theUILang.tskKillUnknown
+		: theUILang.tskKillRefused, "error");
 	theWebUI.requestWithoutTimeout("?action=taskcheck&hash="+taskNo,[function(data) {
 		if(this.foreground.no !== taskNo || this.killAttempt !== attempt
 			|| !data || typeof data !== "object")

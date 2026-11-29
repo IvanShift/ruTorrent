@@ -14,9 +14,9 @@
  theUILang.cantFindTorrent		= "본 다운로드에 해당하는 원본 토렌트 파일을 찾지 못했습니다."
 
 // English fallback until these recovery notices are translated.
- theUILang.editPreflightFailed		= "Edit refused before erasing the torrent";
- theUILang.editEraseFailed		= "rTorrent reported an erase error; edited recovery copy retained";
- theUILang.editEraseUnknown		= "Erase outcome unknown; edited recovery copy retained";
- theUILang.editReloadPending		= "Reload confirmation pending; edited recovery copy retained";
+ theUILang.editPreflightFailed		= "토렌트를 제거하기 전에 편집 요청이 거부되었습니다";
+ theUILang.editEraseFailed		= "rTorrent가 제거 오류를 보고했습니다. 변경 사항이 담긴 복구용 사본을 보관했습니다";
+ theUILang.editEraseUnknown		= "제거 결과를 알 수 없습니다. 변경 사항이 담긴 복구용 사본을 보관했습니다";
+ theUILang.editReloadPending		= "다시 불러오기가 완료되었는지 확인하는 중입니다. 변경 사항이 담긴 복구용 사본을 보관했습니다";
 
 thePlugins.get("edit").langLoaded();

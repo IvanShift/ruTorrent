@@ -15,6 +15,8 @@ define('KINOZAL_LOGIN_PAUSE', 0);
 // TestLib's Snoopy stub sends nothing, so the pace between Kinozal requests
 // never applies here; tests/php/KinozalRequestPacingTest.php drives it.
 require_once(__DIR__ . '/TestLib.php');
+require_once(__DIR__ . '/../../php/ExpectedDiagnostics.php');
+require_once(__DIR__ . '/../../php/PhpProcess.php');
 require_once(testFindRepoRoot() . '/plugins/rutracker_check/trackers/kinozal.php');
 
 // Most cases here pin what one door does with an answer, so they run with a
@@ -3469,19 +3471,29 @@ class ruTrackerChecker { public static function registerTracker() {} }
 require $argv[1] . '/plugins/rutracker_check/trackers/kinozal.php';
 $client = new class { public function observedThrottleUntil() { return 2000000000.0; } };
 $reader = new ReflectionMethod('KinozalCheckImpl', 'observedPauseContext');
-$reader->setAccessible(true);
+if (PHP_VERSION_ID < 80100) {
+    $reader->setAccessible(true);
+}
 echo $reader->invoke(null, $client), "\n";
 PHP,
         );
+        $root = testFindRepoRoot();
+        $warningSite = preg_quote($root . '/plugins/rutracker_check/trackers/kinozal.php', '~');
         foreach (['method_exists', 'is_float', 'is_finite', 'microtime', 'gmdate', 'ceil', 'is_string'] as $disabled) {
-            $output = [];
-            exec(escapeshellarg(PHP_BINARY) . ' -n -d display_errors=0 -d log_errors=0 -d disable_functions='
-                . escapeshellarg($disabled) . ' ' . escapeshellarg($script) . ' '
-                . escapeshellarg(testFindRepoRoot()) . ' 2>&1', $output, $status);
-            strictAssertSame(0, $status, $disabled . ' unavailable: ' . implode(' | ', $output));
+            $arguments = array_merge(PhpProcess::sameIni(), [
+                '-d', 'xdebug.mode=off', '-d', 'display_errors=stderr',
+                '-d', 'disable_functions=' . $disabled, $script, $root,
+            ]);
+            $warnings = PHP_VERSION_ID < 80000 ? [
+                '~\AWarning: ' . $disabled . '\(\) has been disabled for security reasons in ' . $warningSite . ' on line [0-9]+\z~',
+            ] : [];
+            $child = ExpectedDiagnostics::expect($warnings, static function () use ($arguments) {
+                return PhpProcess::run($arguments);
+            });
+            strictAssertSame(0, $child['code'], $disabled . ' unavailable: ' . $child['err']);
             strictAssertSame(
                 ' pause_until=unknown pause_remaining_s=unknown',
-                implode("\n", $output),
+                rtrim($child['out'], "\r\n"),
                 $disabled . ' unavailable cannot invent a deadline',
             );
         }

@@ -929,6 +929,36 @@ class TelegramTest extends TestCase
         }, 'is invalid');
     }
 
+    public function testRemovalUsesUnknownReasonWhenPhpDidNotKeepTheUnlinkError()
+    {
+        global $log_file;
+        $queue = new rTelegramQueue();
+        $directory = $queue->getDirectory();
+        mkdir($directory, 0700, true);
+        $previousLog = $log_file;
+        $log_file = dirname($directory) . '/unlink.log';
+        $remove = self::makeAccessible(new ReflectionMethod(rTelegramQueue::class, 'removeItem'));
+        @trigger_error('an unrelated prior diagnostic', E_USER_WARNING);
+        set_error_handler(function ($number, $message) {
+            return $number === E_WARNING && strpos($message, 'unlink(') === 0;
+        });
+        try {
+            $this->assertSame(false, $remove->invoke($queue, $directory, 'was sent'));
+            $log = file_get_contents($log_file);
+            $this->assertTrue(
+                strpos($log, $directory . ' was sent but could not be removed: unknown error; delete it') !== false,
+                'an unlink failure intercepted by the error handler does not use a stale diagnostic',
+            );
+        } finally {
+            restore_error_handler();
+            $createdLog = $log_file;
+            $log_file = $previousLog;
+            if (is_file($createdLog)) {
+                unlink($createdLog);
+            }
+        }
+    }
+
     public function testARecordOfATurnedOffEventThatCannotBeRemovedIsSkippedAndLoggedOnce()
     {
         $this->assertUnremovableRecordIsSkipped(function ($queue, $config) {
@@ -976,7 +1006,7 @@ class TelegramTest extends TestCase
             $this->assertEquals(3, $queue->getPendingCount(), 'after the drain they are all pending again, for the next run');
             $log = TelegramBoundedLog::$text;
             $this->assertEquals(1, substr_count($log, $files[1]), 'the record that cannot be discarded is logged once: ' . $log);
-            $this->assertTrue(strpos($log, $files[1] . ' ' . $reason . ' but could not be removed; delete it') !== false, 'the log names the record, what it is and why it stays: ' . $log);
+            $this->assertTrue(strpos($log, $files[1] . ' ' . $reason . ' but could not be removed: Permission denied; delete it') !== false, 'the log names the record, what it is and why it stays: ' . $log);
             $this->assertEquals(1, substr_count($log, $files[0] . ' was sent but could not be removed'), 'a sent record that cannot be removed is logged once: ' . $log);
             $this->assertEquals(1, substr_count($log, $files[2] . ' was sent but could not be removed'), 'and so is the other one: ' . $log);
         } finally {

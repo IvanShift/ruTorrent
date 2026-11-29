@@ -11,6 +11,7 @@
  theUILang.retrackersDel	= "Announces löschen";
  theUILang.dontAddToPrivate	= "Private Torrents ausschließen";
  theUILang.addToBegin		= "Announces zum Anfang der Trackers-Liste hinzufügen";
- theUILang.retrackersTerminalJobs	= "Retrackers: queued jobs that used up their retries: %s. They are no longer retried automatically. After fixing the cause, run %s on the server to list them, then rerun it with a listed hash and --apply to reset one.";
+ theUILang.retrackersEnqueueRefusals	= "Retrackers: Der Sitzungsspeicher hat die Aufnahme in die Warteschlange für %s Torrents abgelehnt. Reparieren Sie den Sitzungsspeicher. Führen Sie auf dem Server %s aus, um die infrage kommenden Torrents zu prüfen, und wiederholen Sie den Befehl mit --apply. Die vorhandenen Torrent-Metadaten bleiben erhalten.";
+ theUILang.retrackersTerminalJobs	= "Retrackers: Anzahl der Aufgaben in der Warteschlange, deren Wiederholungsversuche ausgeschöpft sind: %s. Sie werden nicht mehr automatisch ausgeführt. Beheben Sie die Ursache, und führen Sie dann auf dem Server %s aus, um die Aufgaben aufzulisten. Führen Sie den Befehl mit einem Hash aus der Liste und --apply erneut aus, um die betreffende Aufgabe zurückzusetzen.";
 
 thePlugins.get("retrackers").langLoaded();

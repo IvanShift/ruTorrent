@@ -51,12 +51,10 @@ function leafEntries(value, prefix = "", out = new Map()) {
 }
 
 /**
- * A blank translation is worse than an untranslated one: the element is set
- * to the empty string and shows nothing, with no hint of which string is
- * gone. en.js has one deliberately blank value of its own -- the notification
- * tip for the state where the browser has already granted permission and
- * there is nothing to say -- so blankness is only a fault where English has
- * text.
+ * A nonblank English string needs a nonblank string in each translation.
+ * A blank string or null can leave the interface without visible text.
+ * en.js deliberately leaves the notification tip blank when the browser
+ * has already granted permission and there is nothing to say.
  */
 function shortfall(en, theirs, label, out) {
   for (const [key, english] of en) {
@@ -64,9 +62,11 @@ function shortfall(en, theirs, label, out) {
       out.push(`${label}: ${key}`);
       continue;
     }
+    if (typeof english !== "string" || english.trim() === "") continue;
     const translated = theirs.get(key);
-    if (typeof english === "string" && english.trim() !== "" &&
-        typeof translated === "string" && translated.trim() === "")
+    if (typeof translated !== "string")
+      out.push(`${label}: ${key} is not a string`);
+    else if (translated.trim() === "")
       out.push(`${label}: ${key} is blank`);
   }
 }
@@ -186,7 +186,7 @@ describe("localization", () => {
     expect(checked).toBeGreaterThan(0);
   });
 
-  it("defines every plugin key or tests its explicit fallback", () => {
+  it("defines every key of plugin en.js in every language of that plugin", () => {
     const missing = [];
     let checked = 0;
     for (const file of pluginEn) {
@@ -196,19 +196,7 @@ describe("localization", () => {
         if (!name.endsWith(".js") || name === "en.js") continue;
         checked++;
         const theirs = leafEntries(keysOf([path.join(dir, name)]));
-        const langDir = path.relative(ROOT, dir);
-        // These call sites provide an English fallback; Russian supplies
-        // a translation and must keep it. Their behavior is covered by
-        // loginmgr-warning.spec.js, task-kill-refusal.spec.js and
-        // retrackers-terminal-notice.spec.js. Only their absence is
-        // exempt: a fallback key a translation does define is checked
-        // like any other.
-        const explicitFallback = (key) => name !== "ru.js" && (
-          (langDir === "plugins/loginmgr/lang" && (key === "accOriginRequired" || key === "accClearPassword")) ||
-          (langDir === "plugins/_task/lang" && (key === "tskKillRefused" || key === "tskKillUnknown")) ||
-          (langDir === "plugins/retrackers/lang" && key === "retrackersEnqueueRefusals"));
-        const required = new Map([...en].filter(([key]) => theirs.has(key) || !explicitFallback(key)));
-        shortfall(required, theirs, `${langDir}/${name}`, missing);
+        shortfall(en, theirs, path.relative(ROOT, path.join(dir, name)), missing);
       }
     }
     expect(missing).toEqual([]);
@@ -216,33 +204,66 @@ describe("localization", () => {
     expect(checked).toBeGreaterThan(0);
   });
 
-  it("defines enqueue-storage recovery text in English and Russian with two value slots", () => {
+  it("keeps both value slots and the apply flag in every enqueue-storage recovery translation", () => {
     const dir = path.join(ROOT, "plugins", "retrackers", "lang");
-    for (const locale of ["en", "ru"]) {
-      const value = keysOf([path.join(dir, locale + ".js")]).retrackersEnqueueRefusals;
-      expect(typeof value).toBe("string");
-      expect(value.trim()).not.toBe("");
-      expect(value.match(/%s/g)).toHaveLength(2);
-      expect(value).toContain("--apply");
-      expect(value).not.toContain("retry-reset");
+    const invalid = [];
+    for (const name of fs.readdirSync(dir)) {
+      if (!name.endsWith(".js")) continue;
+      const value = keysOf([path.join(dir, name)]).retrackersEnqueueRefusals;
+      if (typeof value !== "string" || [...value.matchAll(/%s/g)].length !== 2 ||
+          !value.includes("--apply") || value.includes("retry-reset"))
+        invalid.push(name);
     }
+    expect(invalid).toEqual([]);
   });
 
-  it("keeps Ygg origin guidance localized where it is supplied", () => {
+  it("translates the fork's queue, recovery and cancellation notices", () => {
+    const groups = {
+      lang: ["addTorrentPending"],
+      "plugins/_task/lang": ["tskKillRefused", "tskKillUnknown"],
+      "plugins/datadir/lang": ["datadirStoppedAfterCheck"],
+      "plugins/edit/lang": ["editPreflightFailed", "editEraseFailed", "editEraseUnknown", "editReloadPending"],
+      "plugins/retrackers/lang": ["retrackersTerminalJobs"],
+      "plugins/rss/lang": ["rssStatusPending", "rssStatusConflict"],
+    };
+    const invalid = [];
+    for (const [directory, keys] of Object.entries(groups)) {
+      const dir = path.join(ROOT, directory);
+      const english = keysOf([path.join(dir, "en.js")]);
+      const languages = fs.readdirSync(dir).filter((name) => name.endsWith(".js") && name !== "langs.js");
+      expect(languages.length).toBeGreaterThan(1);
+      for (const name of languages) {
+        const language = keysOf([path.join(dir, name)]);
+        for (const key of keys) {
+          const value = language[key];
+          if (typeof value !== "string" || value.trim() === "" || (name !== "en.js" && value === english[key])) {
+            invalid.push(`${directory}/${name}: ${key}`);
+          } else if (key === "retrackersTerminalJobs" &&
+              ([...value.matchAll(/%s/g)].length !== 2 || !value.includes("--apply"))) {
+            invalid.push(`${directory}/${name}: ${key} recovery arguments`);
+          }
+        }
+      }
+    }
+    expect(invalid).toEqual([]);
+  });
+
+  it("keeps the setting and its file paths in every translated Ygg origin warning", () => {
     const dir = path.join(ROOT, "plugins", "loginmgr", "lang");
+    const tokens = [
+      "$yggTorrentOrigin",
+      "conf/config.php",
+      "plugins/loginmgr/conf.local.php",
+      "conf/users/<user>/plugins/loginmgr/conf.php",
+    ];
     const english = keysOf([path.join(dir, "en.js")]).accOriginRequired;
     const invalid = [];
     for (const name of fs.readdirSync(dir)) {
-      if (!name.endsWith(".js") || name === "en.js") continue;
-      const locale = keysOf([path.join(dir, name)]);
-      const value = locale.accOriginRequired;
-      if (name === "ru.js" && (typeof value !== "string" || value.trim() === "")) {
-        invalid.push(`${name}: missing Russian guidance`);
-      }
-      if (value !== undefined && (typeof value !== "string" || value.trim() === ""
-          || value === english || value.includes("(or a loginmgr override)"))) {
-        invalid.push(`${name}: stale English guidance`);
-      }
+      if (!name.endsWith(".js")) continue;
+      const value = keysOf([path.join(dir, name)]).accOriginRequired;
+      if (typeof value !== "string" || tokens.some((token) => !value.includes(token)) ||
+          (name !== "en.js" && value === english))
+        invalid.push(name);
     }
     expect(invalid).toEqual([]);
   });
@@ -283,12 +304,7 @@ describe("localization", () => {
         if (!name.endsWith(".js") || name === "en.js") continue;
         for (const key of leafEntries(keysOf([path.join(dir, name)])).keys()) {
           checked++;
-          // rutracker_check/init.js carries the English sentence for this
-          // token itself, so en.js leaves it out while ru.js translates it;
-          // tests/plugins/rutracker_check/init.spec.js pins both halves.
-          const codeFallback = path.relative(ROOT, dir) === "plugins/rutracker_check/lang" &&
-            key === "chkMessages.successor-missing";
-          if (!english.has(key) && !codeFallback) {
+          if (!english.has(key)) {
             unknown.push(path.relative(ROOT, path.join(dir, name)) + " -> " + key);
           }
         }

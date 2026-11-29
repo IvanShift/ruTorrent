@@ -8,6 +8,8 @@
 
  theUILang.tskCommand		= "Çalışıyor...";
  theUILang.tskCommandDone	= "Bitti.";
+ theUILang.tskKillRefused	= "İptal isteği reddedildi. Görev tanılamasına bakın.";
+ theUILang.tskKillUnknown	= "İptalin sonucu bilinmiyor. Görev tanılamasını kontrol edin.";
  theUILang.tskConsole		= "Konsol";
  theUILang.tskErrors		= "Tanılama";
  theUILang.tskBackground	= "Gizle";

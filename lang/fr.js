@@ -200,7 +200,7 @@ var theUILang =
  PCRENotFound			: "Le module PCRE de PHP n’est pas installé. ruTorrent ne fonctionnera pas.",
  addTorrentSuccess		: "Torrent ajouté à rTorrent avec succès.",
  addTorrentFailed		: "Erreur: le torrent n’a pas pu être ajouté à rTorrent.",
- addTorrentPending		: "Sent to rTorrent; confirmation pending.",
+ addTorrentPending		: "Envoyé à rTorrent. En attente de confirmation.",
  pnlViews			: "Vues",
  NewView			: "Nouvelle vue",
  MoveView			: {base: "Déplacer la vue", top: "Vers le haut", up: "En haut", down: "En bas", bottom: "Vers le bas"},
@@ -275,6 +275,10 @@ var theUILang =
  updateTracker			: "MàJ du tracker",
  scrapeUpdate			: "A été mis à jour",
  trkInterval			: "Intervalle",
+ trkWarning			: "Avertissement",
+ trkWorking			: "Fonctionne",
+ trkNotAnnounced			: "Pas encore contacté",
+ trkFailedSummary			: "Échec de %1 traqueur(s) sur %2",
  logAutoSwitch			: "Montrer automatiquement l’onglet 'Journal'",
  showStateLabelSize		: "Afficher la taille dans 'État'",
  showLabelSize			: "Afficher la taille dans 'Étiquettes' et 'Trackers'",
@@ -337,5 +341,7 @@ var theUILang =
  copyToClipboardFailed		: "La fonction copier ne fonctionne pas dans votre navigateur.\nVeuillez copier ce contenu manuellement :\n\n",
  copyToClipboardSuccess		: "Copié dans le presse-papier avec succès !",
  normalizeTorrentName		: "Trier selon le nom de torrent normalisé et reconnaître l’étiquette dans le nom",
+ Rate_limit_not_sent: "Impossible d’envoyer la limite de débit à rTorrent. Consultez le journal.",
+ Rate_limit_not_saved: "rTorrent a appliqué une limite de débit, mais ruTorrent n’a pas pu l’enregistrer. Consultez le journal.",
  Settings_save_indeterminate	: "Le résultat de l’enregistrement des paramètres est inconnu. L’enregistrement reste bloqué ; ne rechargez la page qu’après la réponse de rTorrent."
 };

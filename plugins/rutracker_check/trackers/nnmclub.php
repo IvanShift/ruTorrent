@@ -326,7 +326,9 @@ class NNMClubCheckImpl
         // and re-encoding it only to have it decoded again would parse the
         // same metainfo a second time.
         $replaceResult = ruTrackerChecker::createTorrent($guestTorrent, $hash, $old_torrent);
-        self::log("createTorrent result for {$hash}: " . var_export($replaceResult, true));
+        if ($replaceResult === ruTrackerChecker::STE_ERROR) {
+            self::log('replacement-error old=' . $hash);
+        }
         return $replaceResult;
     }
 

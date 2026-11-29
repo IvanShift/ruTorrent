@@ -7,9 +7,9 @@
  */
 
  theUILang.checkTorrent		= "Check for Update";
- theUILang.checkTorrentRejected	= "Invalid update check request";
- theUILang.checkTorrentRefused	= "Could not start the update check";
- theUILang.checkTorrentUnexpected	= "Unexpected update check response";
+ theUILang.checkTorrentRejected	= "Neplatná požiadavka na kontrolu aktualizácie";
+ theUILang.checkTorrentRefused	= "Kontrolu aktualizácie sa nepodarilo spustiť";
+ theUILang.checkTorrentUnexpected	= "Neočakávaná odpoveď pri kontrole aktualizácie";
  theUILang.chkHdr		= "Torrent Update Check";
  theUILang.checkedAt		= "Last Checked";
  theUILang.checkedResult	= "Result";
@@ -29,6 +29,7 @@
  				  "superseded":	"Aktuálna verzia tejto témy je už v kliente: %s",
  				  "deleting":	"Téma chýba v zozname fóra; potvrdzovací cyklus %s",
  				  "topic-status": "Stav témy %s: zatvorená, neschválená alebo duplikát",
+				  "successor-missing": "Náhradný torrent %s chýba. Kontrola aktualizácie sa zopakuje",
  				  "fuse":	"Tracker %s sa zdá nedostupný; kontrola je odložená"
  				  };
 

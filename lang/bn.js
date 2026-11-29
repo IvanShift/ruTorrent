@@ -275,6 +275,10 @@ var theUILang =
  updateTracker			: "ট্র্যাকার আপডেট করুন",
  scrapeUpdate			: "সর্বশেষ আপডেট করা হয়েছে",
  trkInterval			: "মধ্যবর্তী সময়",
+ trkWarning			: "সতর্কতা",
+ trkWorking			: "কাজ করছে",
+ trkNotAnnounced			: "এখনও ঘোষণা করা হয়নি",
+ trkFailedSummary			: "%2টি ট্র্যাকারের মধ্যে %1টি ব্যর্থ",
  logAutoSwitch			: "'লগ' ট্যাবে স্বয়ংক্রিয়ভাবে স্যুইচ করুন",
  showStateLabelSize		: "স্টেট সাইজ দেখুন",
  showLabelSize			: "লেবেল সাইজ দেখুন",
@@ -337,5 +341,7 @@ var theUILang =
  copyToClipboardFailed		: "কপি ফাংশন আপনার ব্রাউজারে কাজ করছে না।\nদয়া করে এই কন্টেন্টটি ম্যানুয়ালি কপি করুন:\n\n",
  copyToClipboardSuccess		: "সফলভাবে ক্লিপবোর্ডে কপি করা হয়েছে!",
  normalizeTorrentName		: "Sort using normalized torrent name and recognize name label",
+ Rate_limit_not_sent: "গতি সীমা rTorrent-এ পাঠানো যায়নি। লগ দেখুন।",
+ Rate_limit_not_saved: "rTorrent গতি সীমা প্রয়োগ করেছে, তবে ruTorrent তা সংরক্ষণ করতে পারেনি। লগ দেখুন।",
  Settings_save_indeterminate	: "সেটিংস সংরক্ষিত হয়েছে কি না জানা যায়নি। সংরক্ষণ এখনও বন্ধ আছে; rTorrent আবার সাড়া দেওয়ার পরেই পৃষ্ঠাটি নিজে পুনরায় লোড করুন।"
 };

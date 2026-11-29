@@ -18,8 +18,8 @@
  theUILang.rssCantLoadTorrent		= "Feil ved lasting av torrent.";
  theUILang.rssStatus			= "RSS";
  theUILang.rssStatusLoaded		= "Allereie innlasta";
- theUILang.rssStatusPending		= "Confirmation pending";
- theUILang.rssStatusConflict	= "Torrent already exists";
+ theUILang.rssStatusPending		= "Ventar på stadfesting";
+ theUILang.rssStatusConflict	= "Torrenten finst allereie";
  theUILang.rssMenuLoad			= "Last inn";
  theUILang.rssMenuOpen			= "Åpne i nettlesar";
  theUILang.rssMenuClearHistory		= "Slett logg";

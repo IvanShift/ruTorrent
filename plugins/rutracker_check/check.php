@@ -1795,13 +1795,22 @@ class ruTrackerChecker
     // RuTrackerAnnounce::PROBE_USER_AGENT for the measurements and for what
     // that silently cost. One default cannot be right for all three callers,
     // so the one that differs says so at the call site.
-    public static function makeClient($url, $method = "GET", $content_type = "", $body = "", $agent = self::USER_AGENT)
-    {
+    public static function makeClient(
+        $url,
+        $method = "GET",
+        $content_type = "",
+        $body = "",
+        $agent = self::USER_AGENT,
+        ?callable $configure = null
+    ) {
         $client = new Snoopy();
         $client->read_timeout = 5;
         $client->_fp_timeout = 5;
 
         $client->agent = (string) $agent;
+        if ($configure !== null) {
+            $configure($client);
+        }
 
         @$client->fetchComplex($url, $method, $content_type, $body);
 

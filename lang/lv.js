@@ -200,7 +200,7 @@ var theUILang =
  PCRENotFound			: "PHP PCRE module is not installed. ruTorrent will not work.",
  addTorrentSuccess		: "Torrent was added successfully.",
  addTorrentFailed		: "Failed to add torrent.",
- addTorrentPending		: "Sent to rTorrent; confirmation pending.",
+ addTorrentPending		: "Nosūtīts uz rTorrent. Tiek gaidīts apstiprinājums.",
  pnlViews			: "Views",
  NewView			: "New View",
  MoveView			: {base: "Move view", top: "To top", up: "Up", down: "Down", bottom: "To bottom"},
@@ -275,6 +275,10 @@ var theUILang =
  updateTracker			: "Update Trackers",
  scrapeUpdate			: "Last Updated",
  trkInterval			: "Interval",
+ trkWarning			: "Brīdinājums",
+ trkWorking			: "Darbojas",
+ trkNotAnnounced			: "Vēl nav sazinājies",
+ trkFailedSummary			: "Kļūda %1 no %2 trakeriem",
  logAutoSwitch			: "Autoswitch to 'Log' tab",
  showStateLabelSize		: "Show label size in State panel",
  showLabelSize			: "Show label size in Labels panel",
@@ -337,5 +341,7 @@ var theUILang =
  copyToClipboardFailed		: "The copy function isn't working in your browser.\nPlease copy this content manually:\n\n",
  copyToClipboardSuccess		: "Copied to clipboard successfully!",
  normalizeTorrentName		: "Sort using normalized torrent name and recognize name label",
+ Rate_limit_not_sent: "Neizdevās nosūtīt ātruma ierobežojumu uz rTorrent. Pārbaudiet žurnālu.",
+ Rate_limit_not_saved: "rTorrent piemēroja ātruma ierobežojumu, taču ruTorrent to nevarēja saglabāt. Pārbaudiet žurnālu.",
  Settings_save_indeterminate	: "Settings outcome is unknown. Save remains locked; reload manually only after rTorrent responds."
 };

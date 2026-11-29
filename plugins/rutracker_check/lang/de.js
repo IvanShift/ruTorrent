@@ -29,6 +29,7 @@
  				  "superseded":	"Die aktuelle Version dieses Themas ist bereits im Client: %s",
  				  "deleting":	"Das Thema fehlt in der Forumsliste; Bestätigungszyklus %s",
  				  "topic-status": "Themenstatus %s: geschlossen, nicht freigegeben oder ein Duplikat",
+				  "successor-missing": "Der Ersatztorrent %s fehlt. Die Updateprüfung wird wiederholt",
  				  "fuse":	"Tracker %s ist offenbar nicht erreichbar; die Prüfung wird verschoben"
  				  };
 

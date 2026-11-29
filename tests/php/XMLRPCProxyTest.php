@@ -188,7 +188,7 @@ class XMLRPCProxyTest extends TestCase
             'a reviewed 0.16 release is recognized',
         );
         $this->assertEquals(0x101C, XMLRPCProxy::daemonVersionFromReply($reply('0.16.28')), 'reviewed 0.16.28 is supported');
-        foreach (['0.16.29', '0.9.7', '0.16.22evil', '0.16.999'] as $value) {
+        foreach (['0.16.30', '0.9.7', '0.16.22evil', '0.16.999'] as $value) {
             $this->assertTrue(
                 XMLRPCProxy::daemonVersionFromReply($reply($value)) === null,
                 'unreviewed version ' . $value . ' fails closed',
@@ -1681,11 +1681,11 @@ class XMLRPCProxyTest extends TestCase
 
     public function testSanitizeMethodsList()
     {
-        $ref = new ReflectionProperty('XMLRPCProxy', 'sanitizeMethods');
+        $ref = new ReflectionProperty('XMLRPCProxy', 'loadMethods');
         if (PHP_VERSION_ID < 80100) {
             $ref->setAccessible(true);
         }
-        $methods = $ref->getValue();
+        $methods = array_keys($ref->getValue());
         $this->assertTrue(in_array('load.start', $methods), 'load.start in sanitize list');
         $this->assertTrue(in_array('load.raw_start', $methods), 'load.raw_start in sanitize list');
         $this->assertTrue(!in_array('execute', $methods), 'execute NOT in sanitize list');
@@ -2058,6 +2058,44 @@ class XMLRPCProxyTest extends TestCase
         );
     }
 
+
+    public function testTrackerStatusGettersUseTheNativeReadPolicy()
+    {
+        $target = [str_repeat('A', 40), ''];
+        $counters = ['t.url=', 't.success_counter=', 't.failed_counter=', 't.success_time_last=', 't.failed_time_last='];
+        $messages = ['t.error_message=', 't.warning_message='];
+
+        foreach ([0x0908, 0x101c, 0x101d] as $version) {
+            $options = ['rtorrentVersion' => $version];
+            $getters = $version === 0x101d ? array_merge($counters, $messages) : $counters;
+            $decision = XMLRPCProxy::decide(
+                $this->methodCallXml('t.multicall', array_merge($target, $getters)),
+                'sanitize',
+                [],
+                false,
+                $options,
+            );
+            $this->assertTrue($decision['action'] === 'send' && $decision['trusted']);
+            $canonicalGetters = array_map(static function ($getter) {
+                return $getter . '""';
+            }, $getters);
+            $expected = $this->methodCallXml('t.multicall', array_merge($target, $canonicalGetters));
+            $this->assertSame(strstr($expected, '<methodCall>'), strstr($decision['payload'], '<methodCall>'));
+
+            if ($version < 0x101d) {
+                foreach ($messages as $getter) {
+                    $unavailable = XMLRPCProxy::decide(
+                        $this->methodCallXml('t.multicall', array_merge($target, [$getter])),
+                        'sanitize',
+                        [],
+                        false,
+                        $options,
+                    );
+                    $this->assertEquals('reject', $unavailable['action']);
+                }
+            }
+        }
+    }
 
     // The listing request every remote client makes. It names no setter, so
     // before the read list it matched nothing in $safeParams and took the
@@ -4406,9 +4444,9 @@ class XMLRPCProxyTest extends TestCase
         }
     }
 
-    public function testReviewedDaemons1626Through1628KeepNativeListingStopLabelAndSettingsRead()
+    public function testReviewedDaemons1626Through1629KeepNativeListingStopLabelAndSettingsRead()
     {
-        foreach ([0x101A => '0.16.26', 0x101B => '0.16.27', 0x101C => '0.16.28'] as $version => $release) {
+        foreach ([0x101A => '0.16.26', 0x101B => '0.16.27', 0x101C => '0.16.28', 0x101D => '0.16.29'] as $version => $release) {
             $this->assertReviewedDaemonKeepsNativeListingStopLabelAndSettingsRead($version, $release);
         }
     }
@@ -4506,12 +4544,40 @@ class XMLRPCProxyTest extends TestCase
             if ((($mask >> 28) & 1) !== (($mask >> 29) & 1)) {
                 $changed[] = $name;
             }
-            if ($mask >= (1 << 30)) {
+            if (PHP_INT_SIZE > 4 && $mask >= (1 << 31)) {
                 $beyond[] = $name;
             }
         }
         $this->assertEquals([], $changed, 'no name differs between the 0.16.26, 0.16.27 and 0.16.28 columns');
-        $this->assertEquals([], $beyond, 'no name claims a release after 0.16.28');
+        $this->assertEquals([], $beyond, 'no name claims a release after 0.16.29');
+    }
+
+    public function testNative1629AddsTheRegisteredEditedLoadsAndTrackerGetters()
+    {
+        $native = require(__DIR__ . '/../../php/xmlrpc_proxy_native.php');
+        $added = [];
+        $removed = [];
+        $premature = [];
+        foreach ($native as $name => $mask) {
+            $prior = ($mask >> 29) & 1;
+            $current = ($mask >> 30) & 1;
+            if ($prior > $current) {
+                $removed[] = $name;
+            } elseif ($prior < $current) {
+                $added[] = $name;
+                if ($mask !== (1 << 30)) {
+                    $premature[] = $name;
+                }
+            }
+        }
+        $this->assertEquals([], $removed, '0.16.29 retains the native registrations of 0.16.28');
+        $this->assertEquals([], $premature, 'the new methods are native only from 0.16.29');
+        sort($added, SORT_STRING);
+        $this->assertEquals([
+            'load.edited', 'load.raw_edited', 'load.raw_start_edited', 'load.raw_start_verbose_edited',
+            'load.raw_verbose_edited', 'load.start_edited', 'load.start_verbose_edited', 'load.verbose_edited',
+            't.error_message', 't.warning_message',
+        ], $added);
     }
 
     /**
@@ -4532,9 +4598,9 @@ class XMLRPCProxyTest extends TestCase
             }
         }
         $this->assertEquals(
-            range(0, 28),
+            range(0, 29),
             array_keys($accepted),
-            'the parser accepts exactly 0.16.0 through 0.16.28',
+            'the parser accepts exactly 0.16.0 through 0.16.29',
         );
         $failures = [];
         foreach ($accepted as $minor => $version) {
@@ -4570,9 +4636,9 @@ class XMLRPCProxyTest extends TestCase
             $failures,
             'every accepted 0.16 release passes each proxy ceiling and has a native column',
         );
-        // 0.16.29, then values no parser returns: an API caller's typo must not
+        // 0.16.30, then values no parser returns: an API caller's typo must not
         // select some other release's column.
-        foreach ([0x101D, 0x0907, 0x0FFF, 0x001A, 0, '0.16.26', (float) 0x101A] as $unsupported) {
+        foreach ([0x101E, 0x0907, 0x0FFF, 0x001A, 0, '0.16.26', (float) 0x101A] as $unsupported) {
             $next = XMLRPCProxy::decide(
                 $listing,
                 'sanitize',
@@ -4622,10 +4688,10 @@ class XMLRPCProxyTest extends TestCase
             if (!mkdir($tree, 0700) || !copy(__DIR__ . '/../../php/xmlrpc_proxy.php', $tree . '/xmlrpc_proxy.php')) {
                 throw new Exception('could not create the synthetic native table tree');
             }
-            $every = (2 << 29) - 1;
+            $every = 0x7FFFFFFF;
             file_put_contents($tree . '/xmlrpc_proxy_native.php', '<?php return ' . var_export([
                 'every.release' => $every,
-                'not.newest' => $every & ~(1 << 29),
+                'not.newest' => $every & ~(1 << 30),
                 'not.legacy' => $every & ~1,
             ], true) . ';');
             $script = 'require $argv[1];'
@@ -4651,7 +4717,7 @@ class XMLRPCProxyTest extends TestCase
             $this->assertEquals(
                 'every.release=true;not.newest=false;not.legacy=false;',
                 $output,
-                'an omitted version admits only a name native on 0.9.8 and on 0.16.0 through 0.16.28',
+                'an omitted version admits only a name native on 0.9.8 and on 0.16.0 through 0.16.29',
             );
         } finally {
             foreach (['xmlrpc_proxy.php', 'xmlrpc_proxy_native.php'] as $file) {
@@ -4685,7 +4751,7 @@ class XMLRPCProxyTest extends TestCase
             && $native->invoke(null, 'network.port_open', 0x0908) === true,
             'the reviewed columns still answer for themselves',
         );
-        foreach ([0x101D, 0x103E, 0x103F, 0x1040, 0x10FF, 0x1100, 0x1FFF, PHP_INT_MAX] as $version) {
+        foreach ([0x101E, 0x103E, 0x103F, 0x1040, 0x10FF, 0x1100, 0x1FFF, PHP_INT_MAX] as $version) {
             foreach (['d.name', 'network.port_open', 'session.umask', 'no.such.command'] as $name) {
                 $this->assertTrue(
                     $native->invoke(null, $name, $version) === false,
@@ -4693,7 +4759,7 @@ class XMLRPCProxyTest extends TestCase
                 );
             }
         }
-        foreach ([0x101D, 0x103F, 0x1100] as $version) {
+        foreach ([0x101E, 0x103F, 0x1100] as $version) {
             $this->assertTrue(
                 XMLRPCProxy::sanitizeHttprpcCommandParameter(
                     'd.name=',
@@ -4714,15 +4780,15 @@ class XMLRPCProxyTest extends TestCase
                 . htmlspecialchars($value, ENT_NOQUOTES, 'UTF-8')
                 . '</string></value></param></params></methodResponse>';
         };
-        $supported = ' is not a supported version (supported: 0.9.8 and 0.16.0 to 0.16.28)';
-        foreach (['0.16.29', '0.16.29-rc1', '0.16.999', '0.17.0', '1.0.0', '0.9.7'] as $value) {
+        $supported = ' is not a supported version (supported: 0.9.8 and 0.16.0 to 0.16.29)';
+        foreach (['0.16.30', '0.16.30-rc1', '0.16.999', '0.17.0', '1.0.0', '0.9.7'] as $value) {
             $this->assertEquals(
                 'rTorrent ' . $value . $supported,
                 XMLRPCProxy::daemonVersionRefusal($reply($value)),
                 'the unreviewed release ' . $value . ' is named with the supported range',
             );
         }
-        foreach (['0.16.28', '0.16.27', '0.16.26', '0.16.25', '0.9.8'] as $value) {
+        foreach (['0.16.29', '0.16.28', '0.16.27', '0.16.26', '0.16.25', '0.9.8'] as $value) {
             $this->assertTrue(
                 XMLRPCProxy::daemonVersionRefusal($reply($value)) === null,
                 'a supported release ' . $value . ' has nothing to refuse',
@@ -4730,7 +4796,7 @@ class XMLRPCProxyTest extends TestCase
         }
         // The bounds of the repeated text: three runs of at most three digits
         // and a suffix of at most 32 characters.
-        foreach (['999.999.999', '0.16.29-' . str_repeat('a', 32), '0.16.29+build.7_x-y'] as $value) {
+        foreach (['999.999.999', '0.16.30-' . str_repeat('a', 32), '0.16.30+build.7_x-y'] as $value) {
             $this->assertEquals(
                 'rTorrent ' . $value . $supported,
                 XMLRPCProxy::daemonVersionRefusal($reply($value)),

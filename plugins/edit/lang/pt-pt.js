@@ -14,9 +14,9 @@
  theUILang.cantFindTorrent		= "Ficheiro torrent fonte para esta descarga não encontrado."
 
 // English fallback until these recovery notices are translated.
- theUILang.editPreflightFailed		= "Edit refused before erasing the torrent";
- theUILang.editEraseFailed		= "rTorrent reported an erase error; edited recovery copy retained";
- theUILang.editEraseUnknown		= "Erase outcome unknown; edited recovery copy retained";
- theUILang.editReloadPending		= "Reload confirmation pending; edited recovery copy retained";
+ theUILang.editPreflightFailed		= "A edição foi recusada antes de o torrent ser removido";
+ theUILang.editEraseFailed		= "O rTorrent comunicou um erro ao remover o torrent. A cópia de recuperação com as alterações foi guardada";
+ theUILang.editEraseUnknown		= "O resultado da remoção é desconhecido. A cópia de recuperação com as alterações foi guardada";
+ theUILang.editReloadPending		= "A aguardar confirmação de que o torrent voltou a ser carregado. A cópia de recuperação com as alterações foi guardada";
 
 thePlugins.get("edit").langLoaded();

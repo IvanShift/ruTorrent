@@ -20,6 +20,7 @@
  */
 
 require __DIR__ . '/TestLib.php';
+require_once __DIR__ . '/../../php/ExpectedDiagnostics.php';
 
 // The dispatch helper, when the tree has one. Loading it conditionally keeps
 // every other case in this file runnable against a tree that does not, so the
@@ -213,7 +214,12 @@ class ManualEntrypointsTest
             $body = $this->hashBody($hashes);
             strictAssertTrue(strlen($body) > 1000000, 'the oversized body really is oversized');
 
-            $response = $this->postToAction($tree, $body, ['expect_child' => false]);
+            $response = ExpectedDiagnostics::expect(
+                ['/^Warning: (?:PHP Request Startup: |Unknown: )?Input variables exceeded 1000\./'],
+                function () use ($tree, $body) {
+                    return $this->postToAction($tree, $body, ['expect_child' => false]);
+                },
+            );
 
             $decoded = $this->decode($response);
             strictAssertTrue(isset($decoded['status']), 'the oversized answer carries a status');
@@ -695,7 +701,7 @@ class ManualEntrypointsTest
 
         $before = count($this->recordedLaunches($tree));
         $port = $this->reservePort();
-        $environment = array_merge($_ENV, [
+        $environment = array_merge(getenv(), [
             'MANUAL_TEST_TEMPDIR' => $tempdir,
             'MANUAL_TEST_LOG' => $tree . '/log.txt',
             'MANUAL_TEST_PHP' => $php,
@@ -707,7 +713,7 @@ class ManualEntrypointsTest
         // without this that process is /bin/sh: the shell dies, the server it
         // spawned is reparented to init and keeps its port and its memory.
         $command = 'exec ' . escapeshellarg(PHP_BINARY)
-            . ' -d display_errors=0 -d error_reporting=0'
+            . ' -d display_errors=0 -d max_input_vars=1000'
             . ' -S 127.0.0.1:' . $port . ' -t ' . escapeshellarg($tree);
         $process = proc_open($command, [
             0 => ['pipe', 'r'],
@@ -828,14 +834,14 @@ class ManualEntrypointsTest
 
         $checked = $tree . '/checked.txt';
         @unlink($checked);
-        $environment = array_merge($_ENV, [
+        $environment = array_merge(getenv(), [
             'MANUAL_TEST_CHECKED' => $checked,
             'MANUAL_TEST_THROW' => ($throwOn === null) ? '' : $throwOn,
             'MANUAL_TEST_LOG' => $tree . '/log.txt',
             'PATH' => getenv('PATH'),
         ]);
         $command = escapeshellarg(PHP_BINARY)
-            . ' -d display_errors=0 -d error_reporting=0 -f '
+            . ' -d display_errors=0 -f '
             . escapeshellarg($tree . '/plugins/rutracker_check/batch_check.php')
             . ' ' . escapeshellarg($handover) . ' ' . escapeshellarg('tester');
         $process = proc_open($command, [

@@ -18,8 +18,8 @@
  theUILang.rssCantLoadTorrent		= "Error loading torrent.";
  theUILang.rssStatus			= "RSS";
  theUILang.rssStatusLoaded		= "Already loaded";
- theUILang.rssStatusPending		= "Confirmation pending";
- theUILang.rssStatusConflict	= "Torrent already exists";
+ theUILang.rssStatusPending		= "Gaida apstiprinājumu";
+ theUILang.rssStatusConflict	= "Torrents jau pastāv";
  theUILang.rssMenuLoad			= "Load";
  theUILang.rssMenuOpen			= "Open in Browser";
  theUILang.rssMenuClearHistory		= "Clear History";

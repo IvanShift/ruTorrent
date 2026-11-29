@@ -7,9 +7,9 @@
  */
 
  theUILang.checkTorrent		= "Check for Update";
- theUILang.checkTorrentRejected	= "Invalid update check request";
- theUILang.checkTorrentRefused	= "Could not start the update check";
- theUILang.checkTorrentUnexpected	= "Unexpected update check response";
+ theUILang.checkTorrentRejected	= "Nederīgs atjauninājumu pārbaudes pieprasījums";
+ theUILang.checkTorrentRefused	= "Neizdevās sākt atjauninājumu pārbaudi";
+ theUILang.checkTorrentUnexpected	= "Negaidīta atbilde atjauninājumu pārbaudes laikā";
  theUILang.chkHdr		= "Torrent Update Check";
  theUILang.checkedAt		= "Last Checked";
  theUILang.checkedResult	= "Result";
@@ -29,6 +29,7 @@
  				  "superseded":	"Šīs tēmas pašreizējā versija jau ir klientā: %s",
  				  "deleting":	"Tēmas nav foruma sarakstā; apstiprinājuma cikls %s",
  				  "topic-status": "Tēmas statuss %s: slēgta, neapstiprināta vai dublikāts",
+				  "successor-missing": "Aizstājošais torrents %s nav atrodams. Atjauninājumu pārbaude tiks atkārtota",
  				  "fuse":	"Trakeris %s, šķiet, nav pieejams; pārbaude atlikta"
  				  };
 

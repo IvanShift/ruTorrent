@@ -11,6 +11,6 @@
  theUILang.datadirDlgCaption	= "Директоријум података за торент";
  theUILang.datadirDirNotFound	= "Додатак DataDir: Погрешан директоријум";
  theUILang.datadirSetDirFail	= "Додатак DataDir: rXMLRPCRequest() није успео";
- theUILang.datadirStoppedAfterCheck	= "DataDir plugin: the directory was changed, but rTorrent stopped the download because its hash check did not find the complete data there";
+ theUILang.datadirStoppedAfterCheck	= "Додатак DataDir: директоријум је промењен, али је rTorrent зауставио преузимање јер провера хешева у њему није пронашла све податке";
 
 thePlugins.get("datadir").langLoaded();

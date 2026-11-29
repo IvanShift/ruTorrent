@@ -201,7 +201,7 @@ var theUILang =
  PCRENotFound			: "Moduł PHP:PCRE nie jest zainstalowany. ruTorrent nie będzie działać.",
  addTorrentSuccess		: "Torrent został dodany pomyślnie.",
  addTorrentFailed		: "Torrent nie został dodany.",
- addTorrentPending		: "Sent to rTorrent; confirmation pending.",
+ addTorrentPending		: "Wysłano do rTorrent. Oczekiwanie na potwierdzenie.",
  pnlViews			: "Widoki",
  NewView			: "Nowy widok",
  MoveView			: {base: "Przenieś widok", top: "Początek", up: "Wyżej", down: "Niżej", bottom: "Koniec"},
@@ -276,6 +276,10 @@ var theUILang =
  updateTracker			: "Aktualizuj trackery",
  scrapeUpdate			: "Zaktualizowany",
  trkInterval			: "Aktualizuj co",
+ trkWarning			: "Ostrzeżenie",
+ trkWorking			: "Działa",
+ trkNotAnnounced			: "Brak prób połączenia",
+ trkFailedSummary			: "Błąd w %1 z %2 trackerów",
  logAutoSwitch			: "Automatycznie przechodź do zakładki 'Dziennik'",
  showStateLabelSize		: "Pokaż rozmiar etykiety w panelu Stan",
  showLabelSize			: "Pokaż rozmiar etykiety w panelu Etykiety",
@@ -338,5 +342,7 @@ var theUILang =
  copyToClipboardFailed		: "Funkcja kopiowania nie działa w Twojej przeglądarce.\nSkopiuj tę zawartość ręcznie:\n\n",
  copyToClipboardSuccess		: "Pomyślnie skopiowano do schowka!",
  normalizeTorrentName		: "Sortuj według ujednoliconej nazwy torrenta i rozpoznawaj etykietę w nazwie",
+ Rate_limit_not_sent: "Nie udało się wysłać limitu prędkości do rTorrent. Sprawdź dziennik.",
+ Rate_limit_not_saved: "rTorrent zastosował limit prędkości, ale ruTorrent nie mógł go zapisać. Sprawdź dziennik.",
  Settings_save_indeterminate	: "Nie można ustalić, czy ustawienia zostały zapisane. Zapis pozostaje zablokowany; odśwież stronę dopiero po odpowiedzi rTorrent."
 };

@@ -11,6 +11,7 @@
  theUILang.retrackersDel	= "Rimuovi URL Announce";
  theUILang.dontAddToPrivate	= "Non modificare torrent privati";
  theUILang.addToBegin		= "Aggiungi URL Announce all'inizio della lista dei tracker";
- theUILang.retrackersTerminalJobs	= "Retrackers: queued jobs that used up their retries: %s. They are no longer retried automatically. After fixing the cause, run %s on the server to list them, then rerun it with a listed hash and --apply to reset one.";
+ theUILang.retrackersEnqueueRefusals	= "Retracker: l’archivio di sessione ha rifiutato di accodare %s torrent. Ripara l’archivio di sessione, poi esegui %s sul server per esaminare i torrent candidati e ripeti il comando con --apply. I metadati dei torrent esistenti vengono conservati.";
+ theUILang.retrackersTerminalJobs	= "Retracker: attività in coda che hanno esaurito i tentativi: %s. Non verranno più eseguite automaticamente. Una volta risolta la causa, esegui %s sul server per elencarle. Per reimpostare un’attività, esegui di nuovo il comando con un hash dell’elenco e l’opzione --apply.";
 
 thePlugins.get("retrackers").langLoaded();

@@ -11,6 +11,7 @@
  theUILang.retrackersDel	= "Remove Announce URLs";
  theUILang.dontAddToPrivate	= "Don't touch private torrents";
  theUILang.addToBegin		= "Add announce URLs to the beginning of the trackers list";
- theUILang.retrackersTerminalJobs	= "Retrackers: queued jobs that used up their retries: %s. They are no longer retried automatically. After fixing the cause, run %s on the server to list them, then rerun it with a listed hash and --apply to reset one.";
+ theUILang.retrackersEnqueueRefusals	= "Retrackers: úložisko relácie odmietlo pridať do frontu torrenty v počte %s. Opravte úložisko relácie, potom na serveri spustite %s, skontrolujte kandidátov a príkaz spustite znova s voľbou --apply. Metadáta existujúcich torrentov zostanú zachované.";
+ theUILang.retrackersTerminalJobs	= "Retrackers: počet úloh vo fronte, ktoré vyčerpali všetky pokusy: %s. Už sa automaticky nezopakujú. Po odstránení príčiny spustite na serveri %s a zobrazte zoznam úloh. Ak chcete obnoviť jednu úlohu, príkaz spustite znova s jej hashom zo zoznamu a voľbou --apply.";
 
 thePlugins.get("retrackers").langLoaded();

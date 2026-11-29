@@ -191,7 +191,8 @@ class SnoopyRedirectProbe extends Snoopy
         $this->_redirectaddr = $reply[1];
         $this->headers = $reply[2];
         $this->status = $reply[3];
-        $this->results = '';
+        $this->timed_out = $reply[4] ?? false;
+        $this->results = $reply[5] ?? '';
         return $reply[0];
     }
 }
@@ -1760,6 +1761,34 @@ $tests = [
         testAssertSame([], $client->cookies, 'source cookie is not imported into the flat jar');
         testAssertSame(true, $client->fetch('https://other.test/independent'), 'later independent request works');
         testAssertSame([], $client->requests[2][1], 'new session never imported into flat jar');
+    },
+    'redirect admission sees the canonical target and discards an incomplete response' => function () {
+        $client = new SnoopyRedirectProbe();
+        $target = 'https://TARGET.TEST./next';
+        $client->replies = [
+            [true, $target, [], 302],
+            [false, false, [], -100, true],
+            [true, $target, [], 200, false, 'source body'],
+        ];
+        $outcomes = [];
+        $client->onTransportOutcome = function ($host, $timedOut) use (&$outcomes) {
+            $outcomes[] = [$host, $timedOut];
+        };
+        $client->redirectAdmission = function ($host) use (&$outcomes) {
+            return !in_array([$host, true], $outcomes, true);
+        };
+
+        testAssertSame(false, $client->fetch('https://origin.test/first'), 'The eligible first redirect reaches the target and times out');
+        testAssertSame(-100, $client->status, 'The original transport status is still visible');
+        testAssertSame(false, $client->fetch('https://origin.test/second'), 'A refused redirect leaves the chain incomplete');
+        testAssertSame(Snoopy::RESPONSE_BODY_FAILED, $client->status, 'The partial HTTP status is discarded');
+        testAssertSame('', $client->results, 'The partial HTTP body is discarded');
+        testAssertSame(
+            [['origin.test', false], ['target.test', true], ['origin.test', false]],
+            $outcomes,
+            'Each attempted transport reports its own normalized host and timeout outcome',
+        );
+        testAssertSame(3, count($client->requests), 'The second redirect was not sent');
     },
     'anonymous redirects keep conditional validators on their own origin' => function () {
         $client = new SnoopyRedirectProbe();

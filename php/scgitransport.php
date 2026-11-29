@@ -44,6 +44,12 @@ class rSCGITransport
         return ['hrtime', 'microtime'];
     }
 
+    public static function address($host, $port)
+    {
+        // Only a positive port is appended, retaining any transport prefix.
+        return ($port > 0) ? $host . ':' . (int) $port : $host;
+    }
+
     /**
      * One exchange with the configured daemon. $options override the
      * configuration; see send() for their names.
@@ -111,9 +117,7 @@ class rSCGITransport
             $options['transferTimeout'] ?? null,
         );
 
-        // fsockopen()'s rule, which both callers relied on: only a positive port
-        // is appended, and any transport prefix in the host is kept as written.
-        $address = ($port > 0) ? $host . ':' . (int) $port : $host;
+        $address = static::address($host, $port);
         $socket = static::openSocket($address, $errno, $connectError, $connectTimeout);
         if (!is_resource($socket)) {
             return self::fail($failure, 'connect-failed');

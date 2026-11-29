@@ -91,8 +91,7 @@ class ThrottleApplySessionSaveTest extends TestCase
             . 'chdir(' . var_export($root . '/plugins/throttle', true) . ");\n"
             . 'require(' . var_export($root . '/plugins/throttle/action.php', true) . ");\n");
         $output = [];
-        exec(escapeshellarg(PHP_BINARY) . ' -d error_reporting=0 '
-            . escapeshellarg($driver) . ' 2>&1', $output);
+        exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($driver) . ' 2>&1', $output);
         return implode("\n", $output);
     }
 

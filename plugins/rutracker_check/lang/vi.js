@@ -29,6 +29,7 @@
  				  "superseded":	"Phiên bản hiện tại của chủ đề này đã có trong chương trình: %s",
  				  "deleting":	"Không thấy chủ đề trong danh sách diễn đàn; chu kỳ xác nhận %s",
  				  "topic-status": "Trạng thái chủ đề %s: đã đóng, chưa được duyệt hoặc trùng lặp",
+				  "successor-missing": "Không tìm thấy torrent thay thế %s. Hệ thống sẽ kiểm tra lại xem có cập nhật hay không",
  				  "fuse":	"Máy theo dõi %s có vẻ không truy cập được; đã hoãn kiểm tra"
  				  };
 

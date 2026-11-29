@@ -193,7 +193,8 @@ class rTorrent
         $addition = null,
         &$failure = null,
         $beforeDispatch = null,
-        $directoryIsReported = false
+        $directoryIsReported = false,
+        $sourceResumeFingerprint = null
     ) {
         self::$directoryRefused = false;
         $failure = 'invalid-load';
@@ -212,9 +213,11 @@ class rTorrent
             $failure = 'invalid-directory';
             return false;
         }
+        $resumed = false;
         if ($isFast && ($resume = self::fastResume($torrent, $directory, $isAddPath))) {
             $torrent = $resume;
             $mustSave = true;
+            $resumed = true;
         } elseif ($isNew && isset($torrent->{'libtorrent_resume'})) {
             unset($torrent->{'libtorrent_resume'});
             $mustSave = true;
@@ -223,17 +226,30 @@ class rTorrent
             unset($torrent->{'rtorrent'});
             $mustSave = true;
         }
-        $rawValue = base64_encode($torrent->__toString());
+        $metainfo = $torrent->__toString();
+        $rawValue = base64_encode($metainfo);
         $rawLoad = strlen($rawValue) < self::RTORRENT_PACKET_LIMIT;
         if (!$rawLoad && !User::isLocalMode()) {
             $failure = 'remote-filesystem';
             return false;
         }
+        $resumeFingerprint = null;
+        if (($resumed || (is_string($sourceResumeFingerprint) && isset($torrent->libtorrent_resume)))
+            && User::isLocalMode() && function_exists('hash')) {
+            // Edit can reuse its preparation only for the same bytes and directory.
+            $metainfoHash = hash('sha256', $metainfo);
+            $resumeFingerprint = hash('sha256', $metainfoHash . ($isAddPath ? '1' : '0') . $directory);
+            if (!$resumed && ($resumeFingerprint !== $sourceResumeFingerprint
+                || (!$rawLoad && !$mustSave && (!function_exists('hash_file')
+                    || @hash_file('sha256', $fname) !== $metainfoHash)))) {
+                $resumeFingerprint = null;
+            }
+        }
         $failure = null;
         return ['torrent' => $torrent, 'directory' => $directory,
             'filename' => is_object($fname) ? $torrent->getFileName() : $fname,
             'must_save' => $mustSave, 'raw_value' => $rawValue, 'raw_load' => $rawLoad,
-            'directory_reported' => $directoryIsReported];
+            'directory_reported' => $directoryIsReported, 'resume_fingerprint' => $resumeFingerprint];
     }
 
     /**
@@ -243,7 +259,7 @@ class rTorrent
      *                          prove the deferred load was rejected. The receipt's
      *                          raw flag allows source cleanup after dispatch.
      */
-    public static function sendTorrent($fname, $isStart, $isAddPath, $directory, $label, $saveTorrent, $isFast, $isNew = true, $addition = null, &$pendingReceipt = null, $beforeDispatch = null, $directoryIsReported = false)
+    public static function sendTorrent($fname, $isStart, $isAddPath, $directory, $label, $saveTorrent, $isFast, $isNew = true, $addition = null, &$pendingReceipt = null, $beforeDispatch = null, $directoryIsReported = false, $sourceResumeFingerprint = null)
     {
         $pendingReceipt = null;
         $prepared = self::preflightTorrentLoad(
@@ -256,6 +272,7 @@ class rTorrent
             $failure,
             $beforeDispatch,
             $directoryIsReported,
+            $sourceResumeFingerprint,
         );
         if ($prepared === false) {
             return false;
@@ -322,6 +339,12 @@ class rTorrent
                 $cmd->addParameter($prm, 'string');
             }
         }
+        $edited = $prepared['resume_fingerprint'] === null ? null : self::editedLoadCommand($cmd);
+        $dispatch = $req;
+        if ($edited !== null) {
+            $dispatch = clone $req;
+            $dispatch->addCommand($edited);
+        }
         $req->addCommand($cmd);
         $hash = $torrent->hash_info();
         $loadReceipt = ['hash' => $hash, 'key' => $proofKey, 'raw' => $rawLoad];
@@ -333,7 +356,11 @@ class rTorrent
             // The transport reply can be lost after the daemon accepts the load.
             $pendingReceipt = $loadReceipt;
         }
-        if ($req->run() && !$req->fault) {
+        $accepted = $dispatch->run() && !$dispatch->fault;
+        if (!$accepted && $edited !== null && self::loadMethodMissing($dispatch, $edited->command)) {
+            $accepted = $req->run() && !$req->fault;
+        }
+        if ($accepted) {
             $status = self::waitForLoad($hash, $proofKey);
             if ($status === 'ours') {
                 if ($rawLoad && !is_null($filename) && !$saveTorrent) {
@@ -745,22 +772,18 @@ class rTorrent
                 $tsize = floatval($info['length']);
                 $files[] = $info['name'];
             }
-            $chunks = intval(($tsize + $psize - 1) / $psize);
-            $torrent->{'libtorrent_resume'}['bitfield'] = intval($chunks);
-            if (!isset($torrent->{'libtorrent_resume'}['files'])) {
-                $torrent->{'libtorrent_resume'}['files'] = [];
-            }
-            foreach ($files as $key => $file) {
+            $resumeFiles = [];
+            foreach ($files as $file) {
                 $ss = LFS::stat($base . $file);
                 if ($ss === false) {
                     return(false);
                 }
-                if (count($torrent->{'libtorrent_resume'}['files']) < $key) {
-                    $torrent->{'libtorrent_resume'}['files'][$key]['mtime'] = $ss["mtime"];
-                } else {
-                    $torrent->{'libtorrent_resume'}['files'][$key] = [ "priority" => 2, "mtime" => $ss["mtime"] ];
-                }
+                $resumeFiles[] = ['priority' => 2, 'mtime' => $ss['mtime']];
             }
+            $torrent->libtorrent_resume = [
+                'bitfield' => intval(($tsize + $psize - 1) / $psize),
+                'files' => $resumeFiles,
+            ];
             return($torrent);
         }
         return(false);
@@ -891,6 +914,37 @@ class rTorrent
             $directory = rTorrentSettings::get()->directory;
         }
         return($directory);
+    }
+
+    private static function editedLoadCommand(rXMLRPCCommand $plain)
+    {
+        $edited = [
+            'load.normal' => 'load.edited',
+            'load.start' => 'load.start_edited',
+            'load.raw' => 'load.raw_edited',
+            'load.raw_start' => 'load.raw_start_edited',
+        ][$plain->command] ?? null;
+        if ($edited === null || rpcMethodCapability([$edited]) !== 'available') {
+            return null;
+        }
+        $command = clone $plain;
+        $command->command = $edited;
+        return $command;
+    }
+
+    /** Only the daemon's exact unknown-method answer proves that no load ran. */
+    private static function loadMethodMissing(rXMLRPCRequest $request, $method)
+    {
+        if (!$request->fault || $request->transportFailure !== null
+            || !in_array($request->rawFaultString, ["method '$method' not defined", "Method '$method' not defined"], true)) {
+            return false;
+        }
+        $fault = end($request->responseValues);
+        if (is_array($fault) && isset($fault[0])) {
+            $fault = end($fault);
+        }
+        return is_array($fault) && ($fault['faultCode'] ?? null) === '-506'
+            && ($fault['faultString'] ?? null) === $request->rawFaultString;
     }
 
     // libtorrent freezes a download's paths when it opens its files, each

@@ -8,6 +8,8 @@
 
  theUILang.tskCommand		= "Kjører...";
  theUILang.tskCommandDone	= "Ferdig.";
+ theUILang.tskKillRefused	= "Avbruddet ble avvist. Se diagnostikken for oppgaven.";
+ theUILang.tskKillUnknown	= "Utfallet av avbruddet er ukjent. Sjekk diagnostikken for oppgaven.";
  theUILang.tskConsole		= "Konsoll";
  theUILang.tskErrors		= "Diagnostikk";
  theUILang.tskBackground	= "Skjul";

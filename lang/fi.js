@@ -200,7 +200,7 @@ var theUILang =
  PCRENotFound			: "PHP PCRE module is not installed. ruTorrent will not work.",
  addTorrentSuccess		: "Torrent was added successfully.",
  addTorrentFailed		: "Failed to add torrent.",
- addTorrentPending		: "Sent to rTorrent; confirmation pending.",
+ addTorrentPending		: "Lähetetty rTorrentille. Vahvistusta odotetaan.",
  pnlViews			: "Views",
  NewView			: "New View",
  MoveView			: {base: "Move view", top: "To top", up: "Up", down: "Down", bottom: "To bottom"},
@@ -275,6 +275,10 @@ var theUILang =
  updateTracker			: "Update Trackers",
  scrapeUpdate			: "Last Updated",
  trkInterval			: "Interval",
+ trkWarning			: "Varoitus",
+ trkWorking			: "Toimii",
+ trkNotAnnounced			: "Ei vielä yhteydenottoa",
+ trkFailedSummary			: "Virhe %1/%2 seurantapalvelimessa",
  logAutoSwitch			: "Autoswitch to 'Log' tab",
  showStateLabelSize		: "Show label size in State panel",
  showLabelSize			: "Show label size in Labels panel",
@@ -337,5 +341,7 @@ var theUILang =
  copyToClipboardFailed		: "The copy function isn't working in your browser.\nPlease copy this content manually:\n\n",
  copyToClipboardSuccess		: "Copied to clipboard successfully!",
  normalizeTorrentName		: "Sort using normalized torrent name and recognize name label",
+ Rate_limit_not_sent: "Nopeusrajaa ei voitu lähettää rTorrentille. Tarkista loki.",
+ Rate_limit_not_saved: "rTorrent otti nopeusrajan käyttöön, mutta ruTorrent ei voinut tallentaa sitä. Tarkista loki.",
  Settings_save_indeterminate	: "Settings outcome is unknown. Save remains locked; reload manually only after rTorrent responds."
 };

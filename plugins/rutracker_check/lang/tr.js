@@ -30,6 +30,7 @@
  				  "superseded":	"Bu konunun güncel sürümü zaten istemcide mevcut: %s",
  				  "deleting":	"Konu forum listesinde yok; doğrulama döngüsü %s",
  				  "topic-status": "Konu durumu %s: kapalı, onaylanmamış veya yinelenen",
+				  "successor-missing": "Yerine geçecek %s torrenti bulunamadı. Güncelleme kontrolü yeniden yapılacak",
  				  "fuse":	"%s izleyicisi erişilemez görünüyor; kontrol ertelendi"
  				  };
 

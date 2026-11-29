@@ -193,7 +193,10 @@ if ($handle = opendir('../plugins')) {
             if ($theSettings->idNotFound) {
                 $jResult .= "noty(theUILang.idNotFound,'error');";
             }
-            $jResult .= $theSettings->systemInfoScript();
+            rpcMethodCapability([], $methods);
+            $jResult .= $theSettings->systemInfoScript(
+                rTorrentSettings::getTrackerStatusCommands($theSettings->iVersion, $methods),
+            );
             if ($do_diagnostic) {
                 // The version is the daemon's own string; like systemInfoScript(),
                 // carry it as a JSON::jsValue() literal.
@@ -471,8 +474,10 @@ if ($handle = opendir('../plugins')) {
             $jResult .= $jEnd;
             $jResult .= "\n})();";
         }
-        require_once(__DIR__ . '/ratelimits.php');
-        RateLimits::restore($theSettings->linkExist, isset($schd) && $schd->enabled);
+        if (!isset($schd) || !$schd->enabled) {
+            require_once(__DIR__ . '/ratelimits.php');
+            RateLimits::restore($theSettings->linkExist, false);
+        }
         $jResult .= testRemoteRequests($remoteRequests);
         $theSettings->store();
         WhichInstance::save();

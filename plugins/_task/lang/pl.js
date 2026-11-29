@@ -8,6 +8,8 @@
 
  theUILang.tskCommand		= "Uruchomione...";
  theUILang.tskCommandDone	= "Gotowe.";
+ theUILang.tskKillRefused	= "Anulowanie zostało odrzucone. Szczegóły znajdują się w diagnostyce zadania.";
+ theUILang.tskKillUnknown	= "Wynik anulowania jest nieznany. Sprawdź diagnostykę zadania.";
  theUILang.tskConsole		= "Konsola";
  theUILang.tskErrors		= "Diagnostyka";
  theUILang.tskBackground	= "Ukryj";

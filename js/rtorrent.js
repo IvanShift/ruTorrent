@@ -306,6 +306,14 @@ rTorrentStub.prototype.getpeers = function()
 	this.commands.push( cmd );
 }
 
+rTorrentStub.prototype.getTrackerStatusCommands = function()
+{
+	// The optional getters follow the existing plugin fields in both gateways.
+	this.trackerStatusOffset = theRequestManager.trk.commands.length;
+	this.trackerStatusCommands = theWebUI.systemInfo?.rTorrent?.trackerStatusCommands ?? [];
+	return this.trackerStatusCommands.map((name) => name + "=");
+}
+
 rTorrentStub.prototype.gettrackers = function()
 {
 	var cmd = new rXMLRPCCommand("t.multicall");
@@ -313,6 +321,8 @@ rTorrentStub.prototype.gettrackers = function()
 	cmd.addParameter("string","");
 	for( var i in theRequestManager.trk.commands )
 		cmd.addParameter("string",theRequestManager.map("trk",i));
+	for(const command of this.getTrackerStatusCommands())
+		cmd.addParameter("string", command);
 	this.commands.push( cmd );
 }
 
@@ -421,8 +431,8 @@ rTorrentStub.prototype.setsettings = function()
 		if(this.ss[i] === "sdirectory" || this.ss[i] === "sdownload_rate" || this.ss[i] === "supload_rate" ||
 			theRequestManager.getSocketAllocCategory(this.ss[i])!==null)
 		{
-			// The server preserves byte paths and restores staged socket bounds
-			// if adjust_alloc refuses. Raw /RPC2 has no safe restore route.
+			// The server preserves byte paths, remembers accepted rates and
+			// restores staged socket bounds if adjust_alloc refuses.
 			postHttprpcMode(this, "setsettings");
 			return;
 		}
@@ -1200,6 +1210,24 @@ rTorrentStub.prototype.gettrackersResponse = function(values)
 		trk.interval = data[7];
 		trk.last = data[8];
 
+		const commands = this.trackerStatusCommands;
+		if (commands?.length && data.length >= this.trackerStatusOffset + commands.length) {
+			const status = Object.fromEntries(commands.map((command, i) => [command, data[this.trackerStatusOffset + i]]));
+			const error = status["t.error_message"];
+			const warning = status["t.warning_message"];
+
+			if (iv(trk.enabled) === 0)
+				trk.status = theUILang.Disabled;
+			else if (!iv(status["t.success_counter"]) && !iv(status["t.failed_counter"]))
+				trk.status = theUILang.trkNotAnnounced;
+			else if (iv(status["t.failed_time_last"]) > iv(status["t.success_time_last"])) {
+				trk.failed = true;
+				trk.status = error ? theUILang.Error + ": " + error : theUILang.Error;
+			}
+			else
+				trk.status = warning ? theUILang.trkWarning + ": " + warning : theUILang.trkWorking;
+		}
+
 		theRequestManager.onResponse('trk', data, hash, trk);
 
 		ret[hash].push(trk);
@@ -1637,6 +1665,11 @@ function Ajax(URI, isASync, onComplete, onTimeout, onError, reqTimeout, partialD
 				response = errorThrown;
 			else
 				response = getXMLRPCFaultString(response);
+			const rateWrite = jqXHR.getResponseHeader && jqXHR.getResponseHeader("X-rTorrent-Rate-Write");
+			if(rateWrite === "not-sent")
+				response = theUILang.Rate_limit_not_sent;
+			else if(rateWrite === "not-saved")
+				response = theUILang.Rate_limit_not_saved;
 			reportError(jqXHR, status, textStatus, response);
 		}
 		stub.finishSetsettingsFailure();

@@ -68,7 +68,7 @@ class ErasedataNativeIntentTest extends TestCase
             . 'if(method_exists("ErasedataFilesystemOps","holdDeletionLease"))'
             . ' ErasedataFilesystemOps::holdDeletionLease($lease);'
             . '$method=new ReflectionMethod("ErasedataFilesystemOps","runRenameHelper");'
-            . '@$method->setAccessible(true);'
+            . 'if(PHP_VERSION_ID<80100)$method->setAccessible(true);'
             . '$method->invoke(null,array(PHP_BINARY,$argv[1],$argv[2],$argv[3]),$argv[2]);');
         file_put_contents($lockPath, '');
         $descriptors = [0 => ['file', '/dev/null', 'r'],

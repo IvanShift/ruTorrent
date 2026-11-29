@@ -8,6 +8,8 @@
 
  theUILang.tskCommand		= "실행 중...";
  theUILang.tskCommandDone	= "완료.";
+ theUILang.tskKillRefused	= "취소가 거부되었습니다. 작업 진단 정보를 확인하세요.";
+ theUILang.tskKillUnknown	= "취소 결과를 알 수 없습니다. 작업 진단 정보를 확인하세요.";
  theUILang.tskConsole		= "콘솔";
  theUILang.tskErrors		= "진단";
  theUILang.tskBackground	= "숨기기";

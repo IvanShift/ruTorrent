@@ -8,6 +8,8 @@
 
  theUILang.tskCommand		= "Running...";
  theUILang.tskCommandDone	= "Done.";
+ theUILang.tskKillRefused	= "取消要求已遭拒絕。請查看工作診斷資訊。";
+ theUILang.tskKillUnknown	= "無法確認取消結果。請檢查工作診斷資訊。";
  theUILang.tskConsole		= "Console";
  theUILang.tskErrors		= "Diagnostics";
  theUILang.tskBackground	= "Hide";

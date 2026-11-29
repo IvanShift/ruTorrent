@@ -27,8 +27,11 @@ class RtorrentCompatibilityTest extends TestCase
         $this->assertTrue(is_array($getters) && count($getters) > 0, 'the proxy carries a read list');
         $this->assertEquals(count($getters), count(array_unique($getters)), 'the read list has no duplicates');
 
-        $registered = $this->stockDaemonMethods();
-        $reads = array_flip($this->stockDaemonReadCommands());
+        // Bare upstream rTorrent 0.16.29 (d6161bc5) lists these tracker
+        // readers in addition to those captured from 0.16.22.
+        $methods = array_merge($this->stockDaemonMethodList(), ['t.error_message', 't.warning_message']);
+        $registered = array_flip($methods);
+        $reads = array_flip($this->stockDaemonReadCommands($methods));
         $aliases = $this->makeSettings(0x1014)->aliases;
         $legacyOf = [];
         foreach ($aliases as $old => $entry) {
@@ -511,7 +514,7 @@ class RtorrentCompatibilityTest extends TestCase
      * name without '=' is refused, so d.custom.keys and d.custom.items, which
      * take none, fault the whole listing whichever way they are spelled.
      */
-    private function stockDaemonReadCommands()
+    private function stockDaemonReadCommands($methods)
     {
         $mutating = '/^(set|erase|disconnect|enable|disable|start|stop|open|close|pause|resume|'
             . 'check_hash|delete|push_back|insert|remove|unset|update|create|save|try|initialize|'
@@ -521,7 +524,7 @@ class RtorrentCompatibilityTest extends TestCase
             'd.custom.keys' => true, 'd.custom.items' => true,
         ];
         $reads = [];
-        foreach ($this->stockDaemonMethodList() as $name) {
+        foreach ($methods as $name) {
             if (!preg_match('/^[dtfp]\./', $name) || isset($byHand[$name])) {
                 continue;
             }
@@ -563,8 +566,8 @@ class RtorrentCompatibilityTest extends TestCase
      * that a target is not refuted by 0.16.22 -- releases add names and, as
      * 0.16.18 shows, remove them too, so a target present here may still be
      * absent further down, and one absent here may have existed.
-     * A name a later release adds is not on the read list until this snapshot is
-     * refreshed from that daemon.
+     * The proxy's read-surface test adds observations from newer releases
+     * alongside this unchanged 0.16.22 snapshot.
      */
     private function stockDaemonMethodList()
     {

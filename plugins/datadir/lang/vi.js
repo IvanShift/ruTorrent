@@ -11,6 +11,6 @@
  theUILang.datadirDlgCaption	= "Thư mục chứa dữ liệu Torrent";
  theUILang.datadirDirNotFound	= "Gói bổ sung DataDir: Thư mục không hợp lệ";
  theUILang.datadirSetDirFail	= "Gói bổ sung DataDir: Quá trình thực hiện thất bại";
- theUILang.datadirStoppedAfterCheck	= "DataDir plugin: the directory was changed, but rTorrent stopped the download because its hash check did not find the complete data there";
+ theUILang.datadirStoppedAfterCheck	= "Phần bổ trợ DataDir: Đã đổi thư mục, nhưng rTorrent dừng tải xuống vì kiểm tra mã băm không tìm thấy đầy đủ dữ liệu trong thư mục đó";
 
 thePlugins.get("datadir").langLoaded();

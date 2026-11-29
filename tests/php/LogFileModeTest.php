@@ -767,6 +767,37 @@ echo (int)((microtime(true) - $start) * 1000);';
         );
     }
 
+    public function testLogFilePathSuppliesAFilesystemTargetForShellWriters()
+    {
+        $hadLog = array_key_exists('log_file', $GLOBALS);
+        $previous = $GLOBALS['log_file'] ?? null;
+        $path = '/var/log/rutorrent.log';
+        try {
+            unset($GLOBALS['log_file']);
+            $this->assertSame(null, FileUtil::logFilePath(), 'an unset log has no filesystem target');
+            foreach ([
+                '' => null,
+                'relative.log' => null,
+                'php://stderr' => null,
+                $path => $path,
+                'file://' . $path => $path,
+                'file://LOCALHOST' . $path => $path,
+                'file://server' . $path => DIRECTORY_SEPARATOR === '\\'
+                    ? '\\\\server' . str_replace('/', '\\', $path) : null,
+                'file://' . $path . '?query' => null,
+            ] as $configured => $expected) {
+                $GLOBALS['log_file'] = $configured;
+                $this->assertSame($expected, FileUtil::logFilePath(), 'filesystem path for ' . $configured);
+            }
+        } finally {
+            if ($hadLog) {
+                $GLOBALS['log_file'] = $previous;
+            } else {
+                unset($GLOBALS['log_file']);
+            }
+        }
+    }
+
     public function testAWindowsPathIsRelativeOnUnix()
     {
         if (DIRECTORY_SEPARATOR === '\\') {

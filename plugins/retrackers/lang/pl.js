@@ -11,6 +11,7 @@
  theUILang.retrackersDel	= "Usuń adresy trackerów";
  theUILang.dontAddToPrivate	= "Nie modyfikuj prywatnych torrentów";
  theUILang.addToBegin		= "Dodaj adresy na początku listy";
- theUILang.retrackersTerminalJobs	= "Retrackers: queued jobs that used up their retries: %s. They are no longer retried automatically. After fixing the cause, run %s on the server to list them, then rerun it with a listed hash and --apply to reset one.";
+ theUILang.retrackersEnqueueRefusals	= "Retrackers: magazyn sesji odmówił dodania do kolejki torrentów w liczbie %s. Napraw magazyn sesji, następnie uruchom %s na serwerze, aby przejrzeć kwalifikujące się torrenty, i ponownie uruchom polecenie z opcją --apply. Metadane istniejących torrentów zostają zachowane.";
+ theUILang.retrackersTerminalJobs	= "Retrackers: liczba zadań w kolejce, dla których wyczerpano limit ponowień: %s. Zadania te nie będą już ponawiane automatycznie. Po usunięciu przyczyny uruchom na serwerze %s, aby wyświetlić listę. Aby zresetować wybrane zadanie, uruchom polecenie ponownie z jego hashem z listy i opcją --apply.";
 
 thePlugins.get("retrackers").langLoaded();

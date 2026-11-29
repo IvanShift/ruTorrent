@@ -38,11 +38,12 @@ class rCache
     // A loaded object's exact file version, without retaining the object itself.
     protected static $loadedStates = [];
 
-    public function __construct($name = '', $create = true)
+    public function __construct($name = '', $create = true, $user = null)
     {
         $create = $create && !FileUtil::settingsReadOnlyContext();
         global $profileMask;
-        $settings = $create ? FileUtil::getSettingsPath() : FileUtil::getProfilePathEx(null, false) . '/settings';
+        $settings = $create && $user === null
+            ? FileUtil::getSettingsPath() : FileUtil::getProfilePathEx($user, $create) . '/settings';
         if ($create) {
             FileUtil::makeDirectory(
                 $settings,

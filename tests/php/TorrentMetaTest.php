@@ -224,11 +224,7 @@ class TorrentMetaTest extends TestCase
     }
 
     /**
-     * rTorrent::sendTorrent() unsets 'libtorrent_resume' and
-     * rTorrent::fastResume() then builds it again one array offset at a time,
-     * i.e. it writes into a key that is not there. If that write does not
-     * reach the torrent, every fast-resume load silently loses its resume
-     * data.
+     * A caller can recreate an unset resume dictionary through an offset write.
      */
     public function testACallerCanBuildAKeyThatIsNotThereYet()
     {

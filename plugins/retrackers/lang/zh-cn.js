@@ -11,6 +11,7 @@
  theUILang.retrackersDel	= "移除 Announce URLs";
  theUILang.dontAddToPrivate	= "不要修改私有的 torrents";
  theUILang.addToBegin		= "将 announce URLs 添加到 trackers 列表的开头";
- theUILang.retrackersTerminalJobs	= "Retrackers: queued jobs that used up their retries: %s. They are no longer retried automatically. After fixing the cause, run %s on the server to list them, then rerun it with a listed hash and --apply to reset one.";
+ theUILang.retrackersEnqueueRefusals	= "Retrackers：会话存储拒绝将 %s 个种子加入队列。请修复会话存储，然后在服务器上运行 %s 查看候选种子，再加上 --apply 重新运行该命令。现有种子的元数据会保留。";
+ theUILang.retrackersTerminalJobs	= "Retrackers：队列中已有 %s 个任务用完重试次数。这些任务不会再自动重试。解决问题后，请在服务器上运行 %s 查看列表。要重置某个任务，请带上列表中对应的哈希值和 --apply 选项再次运行该命令。";
 
 thePlugins.get("retrackers").langLoaded();

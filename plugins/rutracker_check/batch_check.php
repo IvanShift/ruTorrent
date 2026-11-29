@@ -47,6 +47,9 @@ class ruTrackerBatchCheck
         try {
             if (is_array($hashes)) {
                 // One manual selection is one cycle, even in a reused worker.
+                if (class_exists('RuTrackerAnnounce', false)) {
+                    RuTrackerAnnounce::resetCycle();
+                }
                 if (class_exists('KinozalCheckImpl', false)) {
                     KinozalCheckImpl::resetCycle();
                 }

@@ -8,6 +8,8 @@
 
  theUILang.tskCommand		= "Running...";
  theUILang.tskCommandDone	= "Done.";
+ theUILang.tskKillRefused	= "Yêu cầu hủy bị từ chối. Xem thông tin chẩn đoán của tác vụ.";
+ theUILang.tskKillUnknown	= "Chưa rõ kết quả hủy. Hãy kiểm tra thông tin chẩn đoán của tác vụ.";
  theUILang.tskConsole		= "Console";
  theUILang.tskErrors		= "Diagnostics";
  theUILang.tskBackground	= "Hide";

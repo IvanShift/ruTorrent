@@ -3350,6 +3350,25 @@ class CheckerTest
         );
     }
 
+    public function testMakeClientAppliesPerRequestConfigurationBeforeFetching()
+    {
+        $this->resetFakes();
+        $statusBeforeFetch = null;
+        $client = ruTrackerChecker::makeClient(
+            'http://bt4.t-ru.org/ann',
+            'GET',
+            '',
+            '',
+            ruTrackerChecker::USER_AGENT,
+            static function (Snoopy $client) use (&$statusBeforeFetch) {
+                $statusBeforeFetch = $client->status;
+            },
+        );
+
+        strictAssertSame(0, $statusBeforeFetch, 'Configuration precedes the first fetch');
+        strictAssertSame(200, $client->status, 'The configured client completed the fetch');
+    }
+
     public function testCurlExitCodeStatusIsLoggedAsTransportFailure()
     {
         $this->resetFakes();

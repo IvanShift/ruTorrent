@@ -248,19 +248,32 @@ $suite->test('scrape miss downloads guest torrent and patches real passkey', fun
     $guestHash = $guestTorrent->hash_info();
     strictAssertTrue($guestHash !== $oldHash, 'Guest fixture must represent an update');
 
-    Snoopy::queue(
-        nnmStaticScrapeUrl('bt.searchtor.to', $realPasskey, $oldHash),
-        200,
-        strictScrapePayload($oldHash, false),
-    );
-    Snoopy::queue(nnmTopicUrl(42), 200, '<a href="download.php?id=7">download</a>');
-    Snoopy::queue(nnmDownloadUrl(7), 200, $guestRaw);
-    nnmQueueGuestParse($guestRaw);
-    ruTrackerChecker::queueResult('createTorrent', null);
+    foreach ([ruTrackerChecker::STE_ERROR, null] as $expected) {
+        nnmReset();
+        Snoopy::queue(
+            nnmStaticScrapeUrl('bt.searchtor.to', $realPasskey, $oldHash),
+            200,
+            strictScrapePayload($oldHash, false),
+        );
+        Snoopy::queue(nnmTopicUrl(42), 200, '<a href="download.php?id=7">download</a>');
+        Snoopy::queue(nnmDownloadUrl(7), 200, $guestRaw);
+        nnmQueueGuestParse($guestRaw);
+        ruTrackerChecker::queueResult('createTorrent', $expected);
 
-    $result = NNMClubCheckImpl::download_torrent(nnmTopicUrl(42), $oldHash, $oldTorrent);
+        $result = NNMClubCheckImpl::download_torrent(nnmTopicUrl(42), $oldHash, $oldTorrent);
 
-    strictAssertSame(null, $result, 'Successful replacement propagates createTorrent result');
+        strictAssertSame($expected, $result, 'The handler propagates the replacement result.');
+        strictAssertSame(
+            [],
+            strictLogsMatching(ruTrackerChecker::$logs, 'createTorrent result for '),
+            'The handler omits the raw return-value log.',
+        );
+        strictAssertSame(
+            $expected === null ? [] : ['[NNMClub] replacement-error old=' . $oldHash],
+            strictLogsMatching(ruTrackerChecker::$logs, 'replacement-error '),
+            'A failed replacement keeps its debug diagnostic.',
+        );
+    }
     // The downloaded bytes become metainfo in the one place that owns that --
     // the same route kinozal.php takes -- and not a second time here. This is
     // the assertion that fails if the three checks ever move back inline: the

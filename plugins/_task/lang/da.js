@@ -8,6 +8,8 @@
 
  theUILang.tskCommand		= "Running...";
  theUILang.tskCommandDone	= "Done.";
+ theUILang.tskKillRefused	= "Annulleringen blev afvist. Se opgavens diagnostik.";
+ theUILang.tskKillUnknown	= "Resultatet af annulleringen er ukendt. Kontrollér opgavens diagnostik.";
  theUILang.tskConsole		= "Console";
  theUILang.tskErrors		= "Diagnostics";
  theUILang.tskBackground	= "Hide";

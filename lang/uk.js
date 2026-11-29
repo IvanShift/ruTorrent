@@ -275,6 +275,10 @@ var theUILang =
  updateTracker			: "Оновити трекери",
  scrapeUpdate			: "Оновлено",
  trkInterval			: "Інтервал",
+ trkWarning			: "Попередження",
+ trkWorking			: "Працює",
+ trkNotAnnounced			: "Не опитувався",
+ trkFailedSummary			: "Помилка у %1 з %2 трекерів",
  logAutoSwitch			: "Автоперемикання на вкладку «Журнал»",
  showStateLabelSize		: "Show label size in State panel",
  showLabelSize			: "Показувати розмір файлів для міток",
@@ -337,5 +341,7 @@ var theUILang =
  copyToClipboardFailed		: "The copy function isn't working in your browser.\nPlease copy this content manually:\n\n",
  copyToClipboardSuccess		: "Copied to clipboard successfully!",
  normalizeTorrentName		: "Sort using normalized torrent name and recognize name label",
+ Rate_limit_not_sent: "Не вдалося надіслати обмеження швидкості до rTorrent. Перевірте журнал.",
+ Rate_limit_not_saved: "rTorrent застосував обмеження швидкості, але ruTorrent не зміг його зберегти. Перевірте журнал.",
  Settings_save_indeterminate	: "Результат збереження невідомий. Збереження заблоковано; перезавантажте сторінку вручну лише після відновлення відповіді rTorrent."
 };

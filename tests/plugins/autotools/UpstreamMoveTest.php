@@ -321,11 +321,14 @@ foreach ([false,true] as $multi) {
         $state = moveWorkerFixture($multi);
         $state['autoFilter'] = ['invalid-regex-type'];
         try {
+            $log = getenv('PHP_TEST_ERROR_LOG');
+            $before = $log ? file_get_contents($log) : '';
             list($exit, $after, $calls, $output) = moveWorkerRun($state, 'upstream-check');
             strictAssertSame(1, $exit, 'unexpected bootstrap failure is visible');
             $source = $multi ? rtrim($state['source'], '/') : dirname($state['source']);
             strictAssertSame(0, strpos($output, $source), 'the stdout fallback names the captured source, not the prepended hash');
-            strictAssertTrue(strpos($output, 'bootstrap-or-operation-failed') !== false, 'the bootstrap error is classified');
+            $diagnostic = $log ? file_get_contents($log, false, null, strlen($before)) : $output;
+            strictAssertTrue(strpos($diagnostic, 'bootstrap-or-operation-failed') !== false, 'the bootstrap error is classified');
             strictAssertSame([], $calls, 'the bootstrap refusal performs no RPC');
             strictAssertSame('payload', file_get_contents($multi ? $state['source'] . '/item' : $state['source']), 'payload remains untouched');
         } finally {

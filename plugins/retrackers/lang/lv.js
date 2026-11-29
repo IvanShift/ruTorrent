@@ -11,6 +11,7 @@
  theUILang.retrackersDel	= "Remove Announce URLs";
  theUILang.dontAddToPrivate	= "Don't touch private torrents";
  theUILang.addToBegin		= "Add announce URLs to the beginning of the trackers list";
- theUILang.retrackersTerminalJobs	= "Retrackers: queued jobs that used up their retries: %s. They are no longer retried automatically. After fixing the cause, run %s on the server to list them, then rerun it with a listed hash and --apply to reset one.";
+ theUILang.retrackersEnqueueRefusals	= "Retrackers: sesijas krātuve atteicās ievietot rindā %s torrentus. Salabojiet sesijas krātuvi, pēc tam serverī izpildiet %s, lai pārskatītu kandidātus, un vēlreiz izpildiet komandu ar --apply. Esošo torrentu metadati tiek saglabāti.";
+ theUILang.retrackersTerminalJobs	= "Retrackers: rindā esošo uzdevumu skaits, kuriem vairs nav atlikušu mēģinājumu: %s. Tos vairs nemēģinās izpildīt automātiski. Novērsiet cēloni un pēc tam serverī izpildiet %s, lai skatītu sarakstu. Lai atiestatītu vienu uzdevumu, izpildiet komandu vēlreiz ar tā kontrolsummu no saraksta un opciju --apply.";
 
 thePlugins.get("retrackers").langLoaded();

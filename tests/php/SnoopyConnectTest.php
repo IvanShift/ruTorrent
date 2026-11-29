@@ -5,6 +5,9 @@ namespace SnoopyConnectFixture {
     function fsockopen($host, $port, &$errno, &$error, $timeout)
     {
         $GLOBALS['snoopyConnectCall'] = 'fsockopen';
+        if ($GLOBALS['snoopyConnectErrno'] === null) {
+            return fopen('php://memory', 'r+');
+        }
         $errno = $GLOBALS['snoopyConnectErrno'];
         $error = $GLOBALS['snoopyConnectError'] ?? 'Controlled socket failure';
         return false;
@@ -39,8 +42,10 @@ namespace {
 
     $tests = [
         'positive socket errno cannot become an HTTP status or another transport failure' => function () {
+            $timeoutErrno = defined('SOCKET_ETIMEDOUT') ? SOCKET_ETIMEDOUT : (PHP_OS_FAMILY === 'Linux' ? 110 : null);
+            $errnos = array_unique(array_filter([$timeoutErrno, 110, 111, 100, 101, 10061]));
             foreach (['' => 'fsockopen', '127.0.0.1' => 'stream_socket_client'] as $bind => $call) {
-                foreach ([110, 111, 100, 101, 10061] as $errno) {
+                foreach ($errnos as $errno) {
                     $GLOBALS['snoopyConnectErrno'] = $errno;
                     $GLOBALS['snoopyConnectCall'] = null;
                     $client = new \SnoopyConnectFixture\Snoopy();
@@ -52,6 +57,11 @@ namespace {
                     $client->_redirectaddr = 'http://previous.test/redirect';
                     testAssertSame(false, $client->connect(), 'The socket connection failed');
                     testAssertSame($call, $GLOBALS['snoopyConnectCall'], 'The selected system call ran');
+                    testAssertSame(
+                        $errno === $timeoutErrno,
+                        $client->timed_out,
+                        'Only the socket timeout errno marks a positive connect failure as timed out',
+                    );
                     testAssertSame(-102, $client->status, 'A positive errno replaces a stale HTTP status');
                     testAssertSame('', $client->results, 'Direct failed connect clears the previous body');
                     testAssertSame([], $client->headers, 'Direct failed connect clears the previous headers');
@@ -75,6 +85,15 @@ namespace {
                 }
             }
         },
+        'a successful new socket connection clears a stale transport timeout' => function () {
+            $GLOBALS['snoopyConnectErrno'] = null;
+            $client = new \SnoopyConnectFixture\Snoopy();
+            $client->timed_out = true;
+            $socket = $client->connect();
+            testAssertSame(true, is_resource($socket), 'The new socket connection succeeded');
+            fclose($socket);
+            testAssertSame(false, $client->timed_out, 'The fresh connection does not carry the previous timeout');
+        },
         'zero and legacy negative socket statuses retain their diagnostic contract' => function () {
             foreach (['' => 'fsockopen', '127.0.0.1' => 'stream_socket_client'] as $bind => $call) {
                 foreach ([
@@ -89,8 +108,10 @@ namespace {
                     $client = new \SnoopyConnectFixture\Snoopy();
                     $client->IP = $bind === '' ? null : $bind;
                     $client->status = 200;
+                    $client->timed_out = true;
                     testAssertSame(false, $client->connect(), 'The socket connection failed');
                     testAssertSame($call, $GLOBALS['snoopyConnectCall'], 'The selected system call ran');
+                    testAssertSame(false, $client->timed_out, 'A non-timeout connect failure clears the previous timeout');
                     testAssertSame($errno, $client->status, 'Existing nonpositive statuses are preserved');
                     testAssertSame(
                         $detail,

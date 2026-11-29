@@ -198,7 +198,7 @@ var theUILang =
  PCRENotFound			: "Το πρόσθετο PCRE της PHP δεν είναι εγκατεστημένο. Το ruTorrent δεν θα λειτουργήσει.",
  addTorrentSuccess		: "Το αρχείο torrent προστέθηκε με επιτυχία.",
  addTorrentFailed		: "Αποτυχία προσθήκης του αρχείου torrent.",
- addTorrentPending		: "Sent to rTorrent; confirmation pending.",
+ addTorrentPending		: "Στάλθηκε στο rTorrent. Εκκρεμεί επιβεβαίωση.",
  pnlViews			: "Προβολές",
  NewView			: "Νέα Προβολή",
  MoveView			: {base: "Μετακίνηση προβολής", top: "Στην κορυφή", up: "Πάνω", down: "Κάτω", bottom: "Στο κάτω μέρος"},
@@ -273,6 +273,10 @@ var theUILang =
  updateTracker			: "Ενημέρωση των Trackers",
  scrapeUpdate			: "Τελευταία ενημέρωση",
  trkInterval			: "Διάστημα",
+ trkWarning			: "Προειδοποίηση",
+ trkWorking			: "Λειτουργεί",
+ trkNotAnnounced			: "Χωρίς επικοινωνία ακόμη",
+ trkFailedSummary			: "Απέτυχαν %1 από %2 trackers",
  logAutoSwitch			: "Αυτόματη μετάβαση στην καρτέλα 'Καταγραφέας'",
  showStateLabelSize		: "Προβολή μεγέθους στην κατάσταση",
  showLabelSize			: "Προβολή συνολικού μεγέθους ανά ετικέτα",
@@ -335,5 +339,7 @@ var theUILang =
  copyToClipboardFailed		: "Η λειτουργία αντιγραφής δεν λειτουργεί στον περιηγητή σας.\nΠαρακαλώ αντιγράψτε αυτό το περιεχόμενο χειροκίνητα:\n\n",
  copyToClipboardSuccess		: "Αντιγράφηκε με επιτυχία στο πρόχειρο!",
  normalizeTorrentName		: "Ταξινόμηση με χρήση κανονικοποιημένου ονόματος torrent και αναγνώριση ετικέτας ονόματος",
+ Rate_limit_not_sent: "Δεν ήταν δυνατή η αποστολή του ορίου ταχύτητας στο rTorrent. Ελέγξτε το αρχείο καταγραφής.",
+ Rate_limit_not_saved: "Το rTorrent εφάρμοσε ένα όριο ταχύτητας, αλλά το ruTorrent δεν μπόρεσε να το αποθηκεύσει. Ελέγξτε το αρχείο καταγραφής.",
  Settings_save_indeterminate	: "Το αποτέλεσμα των ρυθμίσεων είναι άγνωστο. Η αποθήκευση παραμένει κλειδωμένη. Επαναφορτώστε χειροκίνητα μόνο αφού αποκριθεί το rTorrent."
 };

@@ -200,7 +200,7 @@ var theUILang =
  PCRENotFound			: "PHP PCRE-modul er ikke installert. ruTorrent vil ikke fungere.",
  addTorrentSuccess		: "Torrent ble lagt til.",
  addTorrentFailed		: "En feil skjedde, torrent ble ikke lagt til.",
- addTorrentPending		: "Sent to rTorrent; confirmation pending.",
+ addTorrentPending		: "Sendt til rTorrent. Venter på bekreftelse.",
  pnlViews			: "Visning",
  NewView			: "Ny visning",
  MoveView			: {base: "Flytt visning", top: "Til toppen", up: "Opp", down: "Ned", bottom: "Til bunnen"},
@@ -275,6 +275,10 @@ var theUILang =
  updateTracker			: "Oppdater tracker",
  scrapeUpdate			: "Sist oppdatert",
  trkInterval			: "Intervall",
+ trkWarning			: "Advarsel",
+ trkWorking			: "Virker",
+ trkNotAnnounced			: "Ikke kontaktet ennå",
+ trkFailedSummary			: "Feil hos %1 av %2 sporere",
  logAutoSwitch			: "Bytt automatisk til Logg-fane",
  showStateLabelSize		: "Vis størrelse på tilstand",
  showLabelSize			: "Vis størrelse på etikett",
@@ -337,5 +341,7 @@ var theUILang =
  copyToClipboardFailed		: "Kopier-funksjonen virker ikke i nettleseren din.\nVennligst kopier dette innholdet manuelt:\n\n",
  copyToClipboardSuccess		: "Kopiert til utklippstavlen!",
  normalizeTorrentName		: "Sorter ved hjelp av normalisert torrentnavn og gjenkjenn navneetiketter",
+ Rate_limit_not_sent: "Kunne ikke sende hastighetsgrensen til rTorrent. Sjekk loggen.",
+ Rate_limit_not_saved: "rTorrent tok i bruk en hastighetsgrense, men ruTorrent kunne ikke lagre den. Sjekk loggen.",
  Settings_save_indeterminate	: "Enkelte innstillinger er ikke lagret. Lagringen er låst; last inn manuelt etter at rTorrent svarer."
 };

@@ -689,7 +689,6 @@ class EditActionReloadTest extends TestCase
 
         $driver = $this->base . '/drive-edit.php';
         file_put_contents($driver, "<?php\n"
-            . '$_ENV[\'RU_TOP_DIR\'] = \'/tmp/\';' . "\n"
             . '$_ENV[\'RU_PROFILE_PATH\'] = ' . var_export($this->base . '/profile', true) . ";\n"
             . 'require_once(' . var_export($root . '/conf/config.php', true) . ");\n"
             . 'require_once(' . var_export($root . '/php/settings.php', true) . ');' . "\n"

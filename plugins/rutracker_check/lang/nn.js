@@ -7,9 +7,9 @@
  */
 
  theUILang.checkTorrent		= "Søk etter oppdateringar";
- theUILang.checkTorrentRejected	= "Invalid update check request";
- theUILang.checkTorrentRefused	= "Could not start the update check";
- theUILang.checkTorrentUnexpected	= "Unexpected update check response";
+ theUILang.checkTorrentRejected	= "Ugyldig førespurnad om å søkje etter oppdateringar";
+ theUILang.checkTorrentRefused	= "Klarte ikkje å starte søket etter oppdateringar";
+ theUILang.checkTorrentUnexpected	= "Uventa svar på søket etter oppdateringar";
  theUILang.chkHdr		= "Torrent-oppdateringssjekk";
  theUILang.checkedAt		= "Sist sjekka";
  theUILang.checkedResult	= "Resultat";
@@ -26,10 +26,11 @@
  				  "Absorbed by another topic — resolve manually"
  				  ];
  theUILang.chkMessages		= {
- 				  "superseded":	"The current version of this topic is already in the client: %s",
- 				  "deleting":	"The topic is missing from the forum list; confirmation cycle %s",
- 				  "topic-status": "Topic status %s: closed, not approved, or a duplicate",
- 				  "fuse":	"Tracker %s looks unavailable; the check is postponed"
+ 				  "superseded":	"Den gjeldande versjonen av dette emnet finst allereie i klienten: %s",
+ 				  "deleting":	"Emnet manglar i forumlista; stadfestingsrunde %s",
+ 				  "topic-status": "Emnestatus %s: lukka, ikkje godkjent eller eit duplikat",
+				  "successor-missing": "Erstatningstorrenten %s manglar. Søket etter oppdateringar vert gjort på nytt",
+ 				  "fuse":	"Trackeren %s ser ut til å vere utilgjengeleg; sjekken er utsett"
  				  };
 
 thePlugins.get("rutracker_check").langLoaded();

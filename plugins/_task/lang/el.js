@@ -8,6 +8,8 @@
 
  theUILang.tskCommand		= "Λειτουργεί...";
  theUILang.tskCommandDone	= "Τελείωσε.";
+ theUILang.tskKillRefused	= "Η ακύρωση απορρίφθηκε. Δείτε τα διαγνωστικά της εργασίας.";
+ theUILang.tskKillUnknown	= "Το αποτέλεσμα της ακύρωσης είναι άγνωστο. Ελέγξτε τα διαγνωστικά της εργασίας.";
  theUILang.tskConsole		= "Κονσόλα";
  theUILang.tskErrors		= "Διαγνωστικά";
  theUILang.tskBackground	= "Απόκρυψη";

@@ -50,6 +50,7 @@ $GLOBALS['tmpState'] = sys_get_temp_dir() . '/chk-handler-' . getmypid();
 function hReset()
 {
     ruTrackerChecker::reset();
+    RuTrackerAnnounce::resetCycle();
     rTorrent::$magnets = [];
     rTorrent::$sendResult = null;
     strictRemoveTree($GLOBALS['tmpState']);
@@ -2263,6 +2264,291 @@ $suite->test('a real 403 answer from the tracker installs the persisted cooldown
         (int) $state['bt.t-ru.org']['cooldown_until'] > time(),
         'and the persisted announce state carries cooldown_until in the future',
     );
+});
+
+function hCheckLayer2($host, $hash, $topicId, $topicUrl, $forumId = '')
+{
+    $torrent = new Torrent(strictTorrentRaw('release name', 'http://' . $host . '/ann?pk=SECRET', $topicUrl));
+    hQueueTopicKnown($topicId);
+    hQueueLayer1([hCandidateRow($host)]);
+    if ($forumId !== null) {
+        hQueueForum($forumId);
+    }
+    return RuTrackerCheckImpl::download_torrent($topicUrl, $hash, $torrent);
+}
+
+$suite->test('two layer 2 timeouts stop further probes to the same canonical host within the cycle', function () use ($hash, $topicId, $topicUrl) {
+    hReset();
+    $GLOBALS['rutrackerLayer2Enabled'] = true;
+
+    $log = testCapturedAppLog(function () use ($hash, $topicId, $topicUrl) {
+        foreach ([['bt.t-ru.org', -102], ['BT.T-RU.ORG.', -100], ['bt.t-ru.org', 28],
+            ['BT.T-RU.ORG', -100], ['bt.t-ru.org', -102]] as [$host, $status]) {
+            Snoopy::queueAny($status, '', [], true);
+
+            strictAssertSame(
+                ruTrackerChecker::STE_CANT_REACH_TRACKER,
+                hCheckLayer2($host, $hash, $topicId, $topicUrl),
+                'A timeout or a skipped probe leaves an unknown forum retryable',
+            );
+        }
+        strictAssertSame(2, count(Snoopy::$requests), 'Only two probes reach the timed-out host this cycle');
+    });
+
+    strictAssertOneLogMatching(
+        explode("\n", $log),
+        'host=bt.t-ru.org reason=timeout-streak',
+        'The canonical host is reported once at the default log level',
+    );
+    strictAssertTrue(strpos($log, 'SECRET') === false, 'The notice contains no announce passkey');
+    strictAssertSame([], array_values(array_filter(ruTrackerChecker::$logs, function ($line) {
+        return strpos($line, 'layer2 skipped:') !== false;
+    })), 'Individual skips add no layer 2 notice even with debug logging');
+    strictAssertSame(
+        'timeout-streak',
+        RuTrackerAnnounce::probeDecision('BT.T-RU.ORG.', time(), 10, 3600),
+        'The read-only probe decision sees the same canonical host suspension',
+    );
+
+    $state = RuTrackerState::load('announce');
+    strictAssertSame(['bt.t-ru.org'], array_keys($state), 'A single host owns the durable window');
+    strictAssertSame(
+        ['cooldown_until', 'window_start', 'window_count', 'cooldown_length'],
+        array_keys($state['bt.t-ru.org']),
+        'Timeouts add no keys to the saved host entry',
+    );
+    strictAssertSame(2, $state['bt.t-ru.org']['window_count'], 'Skipped probes spend no durable slots');
+});
+
+$suite->test('a suspended announce host leaves other hosts and the forum dump available', function () use ($hash, $topicId, $topicUrl) {
+    hReset();
+    $GLOBALS['rutrackerLayer2Enabled'] = true;
+    testCapturedAppLog(function () use ($hash, $topicId, $topicUrl) {
+        foreach ([28, -100] as $status) {
+            Snoopy::queueAny($status, '', [], true);
+            hCheckLayer2('bt.t-ru.org', $hash, $topicId, $topicUrl);
+        }
+        Snoopy::queueAny(200, hRegisteredBody());
+        strictAssertSame(
+            ruTrackerChecker::STE_UPTODATE,
+            hCheckLayer2('bt2.t-ru.org', $hash, $topicId, $topicUrl, null),
+            'A separately keyed announce host can still report a registered torrent',
+        );
+
+        $dumpUrl = RuTrackerForumIndex::DUMP_URL . '1106';
+        Snoopy::queue($dumpUrl, 200, fiDump($topicId, 7, str_repeat('C', 40)));
+        rXMLRPCRequest::queue('d.set_custom', true, false, []);
+        strictAssertSame(
+            ruTrackerChecker::STE_ABSORBED,
+            hCheckLayer2('bt.t-ru.org', $hash, $topicId, $topicUrl, 1106),
+            'Missing announce evidence does not block a conclusive forum verdict',
+        );
+        strictAssertSame(
+            ['bt.t-ru.org', 'bt.t-ru.org', 'bt2.t-ru.org', UrlHost::of($dumpUrl)],
+            array_map(function ($request) {
+                return UrlHost::of($request[1]);
+            }, Snoopy::$requests),
+            'The suppressed host sends no request while the other sources still do',
+        );
+    });
+});
+
+$suite->test('a non-timeout probe outcome breaks a layer 2 timeout streak', function () use ($hash, $topicId, $topicUrl) {
+    foreach ([200 => hRegisteredBody(), -102 => '', -5 => '', -4 => '', 7 => '', 429 => ''] as $status => $body) {
+        hReset();
+        $GLOBALS['rutrackerLayer2Enabled'] = true;
+        $log = testCapturedAppLog(function () use ($hash, $topicId, $topicUrl, $status, $body) {
+            foreach ([[-100, '', true], [$status, $body, false], [28, '', true], [-102, '', true],
+                [200, hRegisteredBody(), false]] as [$answer, $response, $timedOut]) {
+                Snoopy::queueAny($answer, $response, [], $timedOut);
+                hCheckLayer2('bt.t-ru.org', $hash, $topicId, $topicUrl, $answer === 200 ? null : '');
+            }
+        });
+        strictAssertSame(4, count(Snoopy::$requests), 'Intervening status ' . $status . ' breaks the streak');
+        strictAssertOneLogMatching(explode("\n", $log), 'reason=timeout-streak', 'Only the later pair suspends the host');
+    }
+});
+
+$suite->test('a redirect charges timeouts only to the host that timed out', function () use ($hash, $topicId, $topicUrl) {
+    hReset();
+    $GLOBALS['rutrackerLayer2Enabled'] = true;
+    $origin = 'bt.t-ru.org';
+    $destination = 'http://BT2.T-RU.ORG./ann';
+    $target = 'bt2.t-ru.org';
+
+    $log = testCapturedAppLog(function () use ($hash, $topicId, $topicUrl, $origin, $destination, $target) {
+        Snoopy::queueAny(-100, '', [], true);
+        hCheckLayer2($origin, $hash, $topicId, $topicUrl);
+        foreach ([-100, 28] as $status) {
+            Snoopy::queueAny(302, '', [], false, $destination);
+            Snoopy::queueAny($status, '', [], true);
+            hCheckLayer2($origin, $hash, $topicId, $topicUrl);
+        }
+        strictAssertSame(
+            'timeout-streak',
+            RuTrackerAnnounce::probeDecision($target, time(), 10, 3600),
+            'The redirect destination reached the timeout limit',
+        );
+        strictAssertSame(
+            'allow',
+            RuTrackerAnnounce::probeDecision($origin, time(), 10, 3600),
+            'The origin answered the probe and cleared its earlier timeout',
+        );
+
+        strictAssertSame(
+            ruTrackerChecker::STE_CANT_REACH_TRACKER,
+            hCheckLayer2($target, $hash, $topicId, $topicUrl),
+            'A direct probe does not reach the suspended destination',
+        );
+        foreach ([200, 403] as $status) {
+            Snoopy::queueAny($status, hRegisteredBody(), [], false, $destination);
+            strictAssertSame(
+                ruTrackerChecker::STE_CANT_REACH_TRACKER,
+                hCheckLayer2($origin, $hash, $topicId, $topicUrl),
+                'An incomplete redirect chain provides no announce verdict, regardless of the source status',
+            );
+        }
+        strictAssertSame(
+            [$origin, $origin, $target, $origin, $target, $origin, $origin],
+            array_map(function ($request) {
+                return UrlHost::of($request[1]);
+            }, Snoopy::$requests),
+            'Only eligible legs are sent, including after the destination is suspended',
+        );
+        $state = RuTrackerState::load('announce');
+        strictAssertSame([$origin], array_keys($state), 'The durable budget belongs to the original probe host');
+        strictAssertSame(5, $state[$origin]['window_count'], 'Redirect legs use their original probe slot');
+        strictAssertSame(0, $state[$origin]['cooldown_length'], 'The partial 403 cannot install a cooldown');
+    });
+    strictAssertSame(1, substr_count($log, 'reason=timeout-streak'), 'Further redirects do not repeat the notice');
+    strictAssertTrue(
+        strpos($log, 'host=' . $target . ' reason=timeout-streak') !== false,
+        'The notice names the canonical destination',
+    );
+});
+
+$suite->test('non-announce redirect hosts remain eligible and a terminal 403 still charges the original probe', function () use ($hash, $topicId, $topicUrl) {
+    hReset();
+    $GLOBALS['rutrackerLayer2Enabled'] = true;
+    $origin = 'bt.t-ru.org';
+    $other = 'bt.t-ru.org.example';
+    $log = testCapturedAppLog(function () use ($hash, $topicId, $topicUrl, $origin, $other) {
+        foreach ([-100, -100, 403] as $status) {
+            Snoopy::queueAny(302, '', [], false, 'http://' . $other . '/ann');
+            Snoopy::queueAny($status, '', [], $status === -100);
+            strictAssertSame(
+                ruTrackerChecker::STE_CANT_REACH_TRACKER,
+                hCheckLayer2($origin, $hash, $topicId, $topicUrl),
+                'The redirected response supplies no positive announce verdict',
+            );
+        }
+    });
+    strictAssertSame(0, substr_count($log, 'reason=timeout-streak'), 'A foreign host does not accrue an announce timeout streak');
+    strictAssertSame(6, count(Snoopy::$requests), 'All existing redirects to the foreign host were followed');
+    strictAssertSame(
+        'cooldown',
+        RuTrackerAnnounce::probeDecision($origin, time(), 10, 3600),
+        'A terminal 403 still installs the durable cooldown on the original probe host',
+    );
+    strictAssertSame([$origin], array_keys(RuTrackerState::load('announce')), 'Redirects add no durable host entries');
+});
+
+$suite->test('the durable cap and 403 cooldown still gate layer 2 independently of timeouts', function () use ($hash, $topicId, $topicUrl) {
+    hReset();
+    $GLOBALS['rutrackerLayer2Enabled'] = true;
+    $GLOBALS['rutrackerAnnounceCap'] = 1;
+    $host = 'bt.t-ru.org';
+    Snoopy::queueAny(-100, '', [], true);
+    hCheckLayer2($host, $hash, $topicId, $topicUrl);
+    Snoopy::queueAny(403, '');
+    hCheckLayer2($host, $hash, $topicId, $topicUrl);
+    strictAssertSame(1, count(Snoopy::$requests), 'The first actual timeout spends the only budget slot');
+
+    $GLOBALS['rutrackerAnnounceCap'] = 10;
+    hCheckLayer2($host, $hash, $topicId, $topicUrl);
+    strictAssertSame(2, count(Snoopy::$requests), 'Increasing the cap permits the queued 403 probe');
+    hCheckLayer2($host, $hash, $topicId, $topicUrl);
+    strictAssertSame(2, count(Snoopy::$requests), 'The real 403 persists a cooldown and blocks the next probe');
+    $cooldown = RuTrackerState::load('announce')[$host];
+    strictAssertTrue($cooldown['cooldown_until'] > time(), 'The refusal has a durable deadline');
+
+    RuTrackerState::update('announce', function ($state) use ($host) {
+        $state[$host]['cooldown_until'] = time() - 1;
+        return $state;
+    });
+    Snoopy::queueAny(-100, '', [], true);
+    hCheckLayer2($host, $hash, $topicId, $topicUrl);
+    strictAssertSame(
+        'allow',
+        RuTrackerAnnounce::probeDecision($host, time(), 10, 3600),
+        'A 403 broke the previous timeout streak even though it installed a cooldown',
+    );
+    strictAssertSame(
+        $cooldown['cooldown_length'],
+        RuTrackerState::load('announce')[$host]['cooldown_length'],
+        'A timeout leaves the durable backoff length in place',
+    );
+});
+
+$suite->test('the next scheduled pass and manual batch each retry a host without resetting its budget', function () use ($hash, $topicId, $topicUrl) {
+    hReset();
+    $GLOBALS['rutrackerLayer2Enabled'] = true;
+    require_once(testFindRepoRoot() . '/plugins/rutracker_check/updatepass.php');
+    $argv = [__FILE__];
+    require_once(testFindRepoRoot() . '/plugins/rutracker_check/batch_check.php');
+    $host = 'bt.t-ru.org';
+
+    $check = function ($hash) use ($host, $topicId, $topicUrl) {
+        Snoopy::queueAny(-100, '', [], true);
+        hCheckLayer2($host, $hash, $topicId, $topicUrl);
+    };
+    $log = testCapturedAppLog(function () use ($check, $hash, $host) {
+        $check($hash);
+        $check($hash);
+        strictAssertSame(
+            'timeout-streak',
+            RuTrackerAnnounce::probeDecision($host, time(), 10, 3600),
+            'The initial cycle has suspended the host',
+        );
+
+        $budget = RuTrackerState::load('announce');
+        $GLOBALS['rutrackerForeignMaxRest'] = 86400;
+        try {
+            RuTrackerUpdatePass::run([]);
+        } finally {
+            unset($GLOBALS['rutrackerForeignMaxRest']);
+        }
+        strictAssertSame(
+            'allow',
+            RuTrackerAnnounce::probeDecision($host, time(), 10, 3600),
+            'A scheduled pass clears the cycle suspension',
+        );
+        strictAssertSame($budget, RuTrackerState::load('announce'), 'Starting a pass preserves the durable budget');
+        $check($hash);
+        $check($hash);
+        strictAssertSame(
+            'timeout-streak',
+            RuTrackerAnnounce::probeDecision($host, time(), 10, 3600),
+            'The next pair suspends the host again',
+        );
+
+        $handover = tempnam(sys_get_temp_dir(), 'chk-timeouts');
+        try {
+            file_put_contents($handover, serialize([$hash, $hash, $hash]));
+            ruTrackerBatchCheck::runHandover($handover, $check, function () {});
+        } finally {
+            if (is_file($handover)) {
+                unlink($handover);
+            }
+        }
+        strictAssertSame(6, count(Snoopy::$requests), 'The manual batch sends two probes before suspending the host again');
+        strictAssertSame(
+            6,
+            RuTrackerState::load('announce')[$host]['window_count'],
+            'All three cycles share the same durable window',
+        );
+    });
+    strictAssertSame(3, substr_count($log, 'reason=timeout-streak'), 'The host is reported once per cycle');
 });
 
 

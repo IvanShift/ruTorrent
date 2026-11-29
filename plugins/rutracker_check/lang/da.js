@@ -7,9 +7,9 @@
  */
 
  theUILang.checkTorrent		= "Check for Update";
- theUILang.checkTorrentRejected	= "Invalid update check request";
- theUILang.checkTorrentRefused	= "Could not start the update check";
- theUILang.checkTorrentUnexpected	= "Unexpected update check response";
+ theUILang.checkTorrentRejected	= "Ugyldig anmodning om at søge efter opdateringer";
+ theUILang.checkTorrentRefused	= "Søgningen efter opdateringer kunne ikke startes";
+ theUILang.checkTorrentUnexpected	= "Uventet svar ved søgning efter opdateringer";
  theUILang.chkHdr		= "Torrent Update Check";
  theUILang.checkedAt		= "Last Checked";
  theUILang.checkedResult	= "Result";
@@ -29,6 +29,7 @@
  				  "superseded":	"Den aktuelle version af dette emne findes allerede i klienten: %s",
  				  "deleting":	"Emnet mangler i forumlisten; bekræftelsesrunde %s",
  				  "topic-status": "Emnestatus %s: lukket, ikke godkendt eller en dublet",
+				  "successor-missing": "Erstatningstorrenten %s mangler. Der søges efter opdateringer igen",
  				  "fuse":	"Tracker %s ser ikke ud til at være tilgængelig; kontrollen er udskudt"
  				  };
 

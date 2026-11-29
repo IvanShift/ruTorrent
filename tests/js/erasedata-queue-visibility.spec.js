@@ -80,6 +80,19 @@ describe("erasedata queue visibility", () => {
       "Deletion queue status unavailable. Inspect the erasedata queue.", "error");
   });
 
+  test("reports the third gateway failure when the first poll fails", () => {
+    plugin.onRemove();
+    ajax.mockImplementation(options => { options.error({ status: 502 }); options.complete(); });
+    plugin = loadErasedataPlugin();
+    expect(noty).not.toHaveBeenCalled();
+    jest.advanceTimersByTime(60000);
+    expect(noty).not.toHaveBeenCalled();
+    jest.advanceTimersByTime(60000);
+    expect(noty).toHaveBeenCalledTimes(1);
+    expect(noty).toHaveBeenCalledWith(
+      "Deletion queue status unavailable. Inspect the erasedata queue.", "error");
+  });
+
   test("clears the transport retry count after recovery", () => {
     ajax.mockImplementation(options => { options.error({ status: 0 }); options.complete(); });
     jest.advanceTimersByTime(120000);

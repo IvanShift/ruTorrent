@@ -198,7 +198,7 @@ var theUILang =
  PCRENotFound			: "Mô-đun PCRE dành cho PHP chưa cài. ruTorrent sẽ không hoạt động.",
  addTorrentSuccess		: "Torrent đã thêm vào rTorrent thành công.",
  addTorrentFailed		: "Lỗi: torrent chưa vào được rTorrent.",
- addTorrentPending		: "Sent to rTorrent; confirmation pending.",
+ addTorrentPending		: "Đã gửi đến rTorrent. Đang chờ xác nhận.",
  pnlViews			: "Views",
  NewView			: "New View",
  MoveView			: {base: "Move view", top: "To top", up: "Up", down: "Down", bottom: "To bottom"},
@@ -273,6 +273,10 @@ var theUILang =
  updateTracker			: "Cập nhật máy theo dõi",
  scrapeUpdate			: "Cập nhật lần cuối",
  trkInterval			: "mỗi",
+ trkWarning			: "Cảnh báo",
+ trkWorking			: "Hoạt động",
+ trkNotAnnounced			: "Chưa liên hệ",
+ trkFailedSummary			: "%1 trong số %2 trình theo dõi gặp lỗi",
  logAutoSwitch			: "Tự chuyển qua thẻ 'Nhật ký'",
  showStateLabelSize		: "Show label size in State panel",
  showLabelSize			: "Show label size in Labels panel",
@@ -335,5 +339,7 @@ var theUILang =
  copyToClipboardFailed		: "The copy function isn't working in your browser.\nPlease copy this content manually:\n\n",
  copyToClipboardSuccess		: "Copied to clipboard successfully!",
  normalizeTorrentName		: "Sort using normalized torrent name and recognize name label",
+ Rate_limit_not_sent: "Không gửi được giới hạn tốc độ đến rTorrent. Hãy kiểm tra nhật ký.",
+ Rate_limit_not_saved: "rTorrent đã áp dụng giới hạn tốc độ nhưng ruTorrent không thể lưu giới hạn đó. Hãy kiểm tra nhật ký.",
  Settings_save_indeterminate	: "Settings outcome is unknown. Save remains locked; reload manually only after rTorrent responds."
 };

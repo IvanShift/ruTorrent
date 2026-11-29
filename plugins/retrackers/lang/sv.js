@@ -11,6 +11,7 @@
  theUILang.retrackersDel	= "Ta bort meddelanden";
  theUILang.dontAddToPrivate	= "Påverka ej privata torrents";
  theUILang.addToBegin		= "Lägg till meddelanden i början av listan med trackers";
- theUILang.retrackersTerminalJobs	= "Retrackers: queued jobs that used up their retries: %s. They are no longer retried automatically. After fixing the cause, run %s on the server to list them, then rerun it with a listed hash and --apply to reset one.";
+ theUILang.retrackersEnqueueRefusals	= "Retrackers: sessionslagringen nekade köläggning av %s torrenter. Reparera sessionslagringen, kör sedan %s på servern för att granska kandidaterna och kör kommandot igen med --apply. Befintliga torrenters metadata bevaras.";
+ theUILang.retrackersTerminalJobs	= "Retrackers: Antal köade uppgifter som har förbrukat alla sina försök: %s. De körs inte om automatiskt. Åtgärda orsaken och kör sedan %s på servern för att visa listan. Kör kommandot igen med ett hashvärde från listan och --apply för att återställa den uppgiften.";
 
 thePlugins.get("retrackers").langLoaded();

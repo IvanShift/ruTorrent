@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync } from "fs";
+import { readFileSync } from "fs";
 
 window.$ = require("jquery");
 
@@ -33,8 +33,8 @@ function initRetrackers(initOutput, restrictions = thePlugins.restictions.cantCh
 }
 
 // The shipped language file ends with thePlugins.get("retrackers").langLoaded().
-function loadLanguage(lang, edit = (source) => source) {
-  loadScript(edit(readFileSync("../plugins/retrackers/lang/" + lang + ".js", "utf-8")));
+function loadLanguage(lang) {
+  loadScript(readFileSync("../plugins/retrackers/lang/" + lang + ".js", "utf-8"));
 }
 
 function prepareRetrackers() {
@@ -69,22 +69,20 @@ describe("retrackers exhausted queue notice", () => {
     expect(noty).not.toHaveBeenCalled();
   });
 
-  it("shows the English text in a locale that has not translated it", () => {
+  it("shows the localized notice with the count and server command", () => {
     initRetrackers(notice(2));
     loadLanguage("de");
     expect(noty).toHaveBeenCalledTimes(1);
-    expect(noty).toHaveBeenCalledWith(ENGLISH, "error");
+    const [message, status] = noty.mock.calls[0];
+    expect(status).toBe("error");
+    expect(message).toBe(theUILang.retrackersTerminalJobs.replace("%s", "2").replace("%s", COMMAND));
+    expect(message).not.toBe(ENGLISH);
   });
 
-  it("still shows the notice with a language file that predates the string", () => {
-    initRetrackers(notice(2));
-    loadLanguage("de", (source) => {
-      const stripped = source.replace(/\n theUILang\.retrackersTerminalJobs\t= "[^"\n]*";/, "");
-      expect(stripped).not.toContain("retrackersTerminalJobs");
-      return stripped;
-    });
-    expect(noty).toHaveBeenCalledTimes(1);
-    expect(noty).toHaveBeenCalledWith(ENGLISH, "error");
+  it("does not invent a notice when the locale omits it", () => {
+    const plugin = initRetrackers(notice(2));
+    expect(() => plugin.showTerminalJobs()).not.toThrow();
+    expect(noty).not.toHaveBeenCalled();
   });
 
   it("uses the Russian translation with both values", () => {
@@ -132,14 +130,12 @@ describe("retrackers exhausted queue notice", () => {
 
 describe("retrackers enqueue refusal localization", () => {
   const command = "docker exec -u torrent <container> php /rutorrent/app/tools/retrackers-apply-existing.php --user=alice";
-  const english = "Retrackers: session storage refused queue admission for 2 torrent(s). " +
-    "Repair session storage, then run " + command + " on the server to review candidates and rerun with --apply. " +
-    "Existing torrent metadata is preserved.";
 
   beforeEach(prepareRetrackers);
 
-  function enqueueNotice(locale) {
-    const plugin = initRetrackers("plugin.enqueueRefusals = " + JSON.stringify({ count: 2, command }) + ";");
+  function enqueueNotice(locale, recoveryCommand = command) {
+    const plugin = initRetrackers("plugin.enqueueRefusals = " +
+      JSON.stringify({ count: 2, command: recoveryCommand }) + ";");
     loadLanguage(locale);
     expect(noty).toHaveBeenCalledTimes(1);
     plugin.langLoaded();
@@ -156,10 +152,13 @@ describe("retrackers enqueue refusal localization", () => {
     ]);
   });
 
-  const fallbackLocales = readdirSync("../plugins/retrackers/lang")
-    .filter(name => name.endsWith(".js") && name !== "en.js" && name !== "ru.js")
-    .map(name => name.slice(0, -3));
-  it.each(fallbackLocales)("shows the explicit English recovery fallback in %s", locale => {
-    expect(enqueueNotice(locale)).toEqual([english, "error"]);
+  it("shows the German storage repair guidance and inserts the command literally", () => {
+    const recoveryCommand = command.replace("alice", () => "a$&b$'c$1");
+    expect(enqueueNotice("de", recoveryCommand)).toEqual([
+      "Retrackers: Der Sitzungsspeicher hat die Aufnahme in die Warteschlange für 2 Torrents abgelehnt. " +
+      "Reparieren Sie den Sitzungsspeicher. Führen Sie auf dem Server " + recoveryCommand +
+      " aus, um die infrage kommenden Torrents zu prüfen, und wiederholen Sie den Befehl mit --apply. " +
+      "Die vorhandenen Torrent-Metadaten bleiben erhalten.", "error",
+    ]);
   });
 });

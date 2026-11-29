@@ -1,4 +1,5 @@
 import { readFileSync } from "fs";
+import { runInNewContext } from "vm";
 
 window.$ = require("jquery");
 
@@ -104,12 +105,16 @@ test("taskcheck displays the server reason after a refused cancellation", () => 
 });
 
 
-test("an untranslated locale sees the English cancellation refusal", () => {
-  delete theUILang.tskKillRefused;
-  plugin.kill();
-  killReply(0, false);
-  expect(noty).toHaveBeenCalledWith(
-    "Cancellation was refused; see task diagnostics.", "error");
+test("a German locale shows the translated cancellation refusal and unknown outcome", () => {
+  runInNewContext(readFileSync("../plugins/_task/lang/de.js", "utf8"), {
+    theUILang, thePlugins: { get: () => ({ langLoaded() {} }) },
+  });
+  plugin.showKillRefusal("task-1", 1, false);
+  plugin.showKillRefusal("task-1", 2, true);
+  expect(noty.mock.calls).toEqual([
+    ["Der Abbruch wurde abgelehnt. Details stehen in der Task-Diagnose.", "error"],
+    ["Das Ergebnis des Abbruchs ist unbekannt. Prüfen Sie die Task-Diagnose.", "error"],
+  ]);
 });
 
 

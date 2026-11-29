@@ -14,9 +14,9 @@
  theUILang.cantFindTorrent		= "A letöltés forrás torrent fájlja nem található."
 
 // English fallback until these recovery notices are translated.
- theUILang.editPreflightFailed		= "Edit refused before erasing the torrent";
- theUILang.editEraseFailed		= "rTorrent reported an erase error; edited recovery copy retained";
- theUILang.editEraseUnknown		= "Erase outcome unknown; edited recovery copy retained";
- theUILang.editReloadPending		= "Reload confirmation pending; edited recovery copy retained";
+ theUILang.editPreflightFailed		= "A módosítást a torrent eltávolítása előtt elutasították";
+ theUILang.editEraseFailed		= "Az rTorrent hibát jelzett az eltávolítás során. A módosításokat tartalmazó helyreállítási másolat megmaradt";
+ theUILang.editEraseUnknown		= "Az eltávolítás eredménye ismeretlen. A módosításokat tartalmazó helyreállítási másolat megmaradt";
+ theUILang.editReloadPending		= "Az újbóli betöltés megerősítésre vár. A módosításokat tartalmazó helyreállítási másolat megmaradt";
 
 thePlugins.get("edit").langLoaded();

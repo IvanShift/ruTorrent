@@ -29,6 +29,7 @@
  				  "superseded":	"A versão atual deste tópico já está no cliente: %s",
  				  "deleting":	"Tópico ausente da lista do fórum; ciclo de confirmação %s",
  				  "topic-status": "Estado do tópico %s: fechado, não aprovado ou duplicado",
+				  "successor-missing": "O torrent de substituição %s está em falta. A verificação de atualizações será repetida",
  				  "fuse":	"O rastreador %s parece estar indisponível; a verificação foi adiada"
  				  };
 

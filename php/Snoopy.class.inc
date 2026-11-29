@@ -81,6 +81,10 @@ class Snoopy
     public $lastResponseURL = "";			// URL that produced the latest HTTP response
     // Scoped by loginmgr; both HTTPS URLs must belong to the selected account.
     public $redirectTrust = null;
+    // Optional callbacks observe each HTTP transport result (host, timed_out)
+    // and admit a redirect by its target host after the existing trust check.
+    public $onTransportOutcome = null;
+    public $redirectAdmission = null;
     public $passcookies = true;			// pass set cookies back through redirects
 
     public $user = "";			// user for http authentication
@@ -97,7 +101,7 @@ class Snoopy
     public $maxlength = 4194304;		// max return data length (body), see $httpMaxResponseLength
     public $read_timeout = 0;			// timeout on read operations, in seconds
 
-    public $timed_out = false;			// if a read operation timed out
+    public $timed_out = false;			// if the transport timed out
     public $status = 0;			// http request status
 
     // send Accept-encoding: gzip?
@@ -1024,6 +1028,7 @@ class Snoopy
         $this->_redirectaddr = false;
         $this->headers = [];
         $this->status = $return;
+        $this->timed_out = $return === 28;
         $this->response_code = "";
         $this->results = "";
         if ($return) {
@@ -1206,6 +1211,7 @@ class Snoopy
     public function connect()
     {
         $fp = false;
+        $this->timed_out = false;
         if ($this->_isproxy) {
             $host = $this->proxy_host;
             $port = $this->proxy_port;
@@ -1233,6 +1239,10 @@ class Snoopy
             // Positive OS errno values overlap HTTP statuses. Keep the errno in
             // the message and use a distinct transport status, not -100 or -101.
             $this->status = $errno > 0 ? self::SOCKET_CONNECT_FAILED : $errno;
+            // PHP streams return ETIMEDOUT even when ext-sockets is absent.
+            // The Linux builds we ship use errno 110 for ETIMEDOUT.
+            $timeoutErrno = defined('SOCKET_ETIMEDOUT') ? SOCKET_ETIMEDOUT : (PHP_OS_FAMILY === 'Linux' ? 110 : 0);
+            $this->timed_out = $errno > 0 && $errno === $timeoutErrno;
             // PHP's resolver can fail with errno 0. Keep its known category,
             // without copying a hostname or arbitrary system text into logs.
             if ($errno === 0 && strpos((string) $errstr, 'php_network_getaddresses:') === 0) {
@@ -2479,6 +2489,9 @@ class Snoopy
             $this->leaveThrottle($ret);
         }
         $this->finishKinozalAttempt($ret);
+        if ($this->onTransportOutcome !== null && ($parts['scheme'] === 'http' || $parts['scheme'] === 'https')) {
+            ($this->onTransportOutcome)(UrlHost::normalize($parts['host']), $this->timed_out);
+        }
         if ($ret) {
             $this->lastResponseURL = $URI;
             $this->lastResponseAt = time();
@@ -2515,6 +2528,11 @@ class Snoopy
                             // its Set-Cookie without following the refused redirect.
                             return($ret);
                         }
+                    }
+                    if ($this->redirectAdmission !== null && !($this->redirectAdmission)(UrlHost::of($redirect) ?? '')) {
+                        // The source may have sent a status and body alongside Location.
+                        // The caller has no final response when the next hop is withheld.
+                        return $this->refuseRequest();
                     }
                     $this->_redirectdepth++;
                     $previousHeaders = $this->rawheaders;

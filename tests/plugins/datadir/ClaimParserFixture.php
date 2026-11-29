@@ -61,7 +61,7 @@ trait ClaimParserFixture
             . ' require_once(' . var_export($root . '/php/settings.php', true) . ');'
             . ' $r = new ReflectionClass("rTorrentSettings"); $s = $r->newInstanceWithoutConstructor();'
             . ' $s->iVersion = 0x1018; $s->aliases = array(); $s->directory = "/"; $s->linkExist = true;'
-            . ' $p = $r->getProperty("theSettings"); $p->setAccessible(true); $p->setValue(null, $s);'
+            . ' $p = $r->getProperty("theSettings"); if(PHP_VERSION_ID < 80100) $p->setAccessible(true); $p->setValue(null, $s);'
             . ' $scgi_host = "127.0.0.1"; $scgi_port = ' . $this->daemon->port() . '; $rpcTimeOut = 10; $rpcLogCalls = false;'
             . ' require_once(' . var_export($root . '/php/xmlrpc.php', true) . ');'
             . ' require_once(' . var_export($root . '/plugins/erasedata/filesystem.php', true) . ');'
@@ -74,7 +74,7 @@ trait ClaimParserFixture
             . ' if ($seams !== 1) { echo json_encode(array("error" => "seam-moved")); exit; } eval(substr($source, 5));'
             . ' require_once(' . var_export($plugin . '/apply.php', true) . ');' . $body);
         $process = PhpProcess::run(
-            array_merge(PhpProcess::sameIni(), ['-d', 'error_reporting=0', $driver]),
+            array_merge(PhpProcess::sameIni(), [$driver]),
             ['env' => ['LC_ALL' => 'C']],
         );
         $out = $process['out'];

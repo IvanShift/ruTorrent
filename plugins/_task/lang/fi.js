@@ -8,6 +8,8 @@
 
  theUILang.tskCommand		= "Running...";
  theUILang.tskCommandDone	= "Done.";
+ theUILang.tskKillRefused	= "Peruutus hylättiin. Katso tehtävän diagnostiikkatiedot.";
+ theUILang.tskKillUnknown	= "Peruutuksen tulosta ei tiedetä. Tarkista tehtävän diagnostiikkatiedot.";
  theUILang.tskConsole		= "Console";
  theUILang.tskErrors		= "Diagnostics";
  theUILang.tskBackground	= "Hide";

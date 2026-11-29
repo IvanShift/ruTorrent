@@ -9091,6 +9091,22 @@ PHP;
         );
     }
 
+    public function testNativeWorkerFirstCommandSetsTheCapturedMultifileRoot()
+    {
+        $this->installRtorrentQuoteDouble();
+        $snapshot = $this->task4Snapshot();
+        $snapshot['scalar']['directory_base'] = '/data/torrents/multi, file';
+        $failure = null;
+        $commands = RetrackersPostEraseObligation::nativeWorkerCommands($snapshot, $failure);
+
+        $this->assertSame(null, $failure, 'the captured directory is representable');
+        $this->assertSame(
+            'd.directory_base.set="/data/torrents/multi, file"',
+            $commands[0] ?? null,
+            'the first native worker command sets the captured multi-file root directly',
+        );
+    }
+
     public function testTask5OmittingAnyBaselineCreationFieldBreaksExactCandidateAndRollbackPlans()
     {
         $this->installRtorrentQuoteDouble();
@@ -11951,6 +11967,7 @@ PHP;
             'testDecodedRecoveryRowsRemainSortedAtTheDecisionBoundary',
             'testMaximumHistoricalProjectionUsesTwoLazyReadsUnder128M',
             'testProductionWorkerHasNoCallableLegacyMutationOrStandaloneDStart',
+            'testNativeWorkerFirstCommandSetsTheCapturedMultifileRoot',
             'testRunCandidateSuccessUsesOneExactWholeTransactionOrder',
             'testRunNormalizesShippedBinaryTrackerFlagsBeforeProjection',
             'testRunPartialCandidateUsesOneCleanupAndRollbackOrder',

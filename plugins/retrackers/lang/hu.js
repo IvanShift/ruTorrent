@@ -11,6 +11,7 @@
  theUILang.retrackersDel	= "Remove Announce URLs";
  theUILang.dontAddToPrivate	= "Don't touch private torrents";
  theUILang.addToBegin		= "Add announce URLs to the beginning of the trackers list";
- theUILang.retrackersTerminalJobs	= "Retrackers: queued jobs that used up their retries: %s. They are no longer retried automatically. After fixing the cause, run %s on the server to list them, then rerun it with a listed hash and --apply to reset one.";
+ theUILang.retrackersEnqueueRefusals	= "Retrackers: a munkamenet-tároló megtagadta %s torrent várólistára helyezését. Javítsa meg a munkamenet-tárolót, majd futtassa a kiszolgálón a következőt az érintett torrentek ellenőrzéséhez: %s. Ezután futtassa újra a parancsot az --apply kapcsolóval. A meglévő torrentek metaadatai megmaradnak.";
+ theUILang.retrackersTerminalJobs	= "Retrackers: %s várólistán lévő feladat kimerítette az újrapróbálkozási lehetőségeit. Ezek a feladatok nem indulnak újra automatikusan. Hárítsa el a hiba okát, majd a lista megjelenítéséhez futtassa a kiszolgálón ezt a parancsot: %s. Egy feladat visszaállításához futtassa újra a parancsot az érintett feladat listában szereplő hash-értékével és az --apply kapcsolóval.";
 
 thePlugins.get("retrackers").langLoaded();

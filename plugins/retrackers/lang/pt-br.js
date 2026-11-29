@@ -11,6 +11,7 @@
  theUILang.retrackersDel	= "Remover URLs de Anúncio";
  theUILang.dontAddToPrivate	= "Não tocar em torrents privados";
  theUILang.addToBegin		= "Adicionar URLs de anúncio ao início da lista de rastreadores";
- theUILang.retrackersTerminalJobs	= "Retrackers: queued jobs that used up their retries: %s. They are no longer retried automatically. After fixing the cause, run %s on the server to list them, then rerun it with a listed hash and --apply to reset one.";
+ theUILang.retrackersEnqueueRefusals	= "Retrackers: o armazenamento de sessão recusou a inclusão de %s torrent(s) na fila. Repare o armazenamento de sessão, execute %s no servidor para revisar os candidatos e repita o comando com --apply. Os metadados dos torrents existentes são preservados.";
+ theUILang.retrackersTerminalJobs	= "Retrackers: tarefas na fila que esgotaram as tentativas: %s. Elas não serão tentadas novamente de forma automática. Depois de corrigir a causa, execute %s no servidor para listá-las. Para redefinir uma tarefa, execute o comando novamente com o hash correspondente na lista e a opção --apply.";
 
 thePlugins.get("retrackers").langLoaded();

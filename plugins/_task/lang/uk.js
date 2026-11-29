@@ -8,6 +8,8 @@
 
  theUILang.tskCommand		= "Триває виконання команди...";
  theUILang.tskCommandDone	= "Виконання команди завершено.";
+ theUILang.tskKillRefused	= "Скасування відхилено. Подробиці в діагностиці задачі.";
+ theUILang.tskKillUnknown	= "Результат скасування невідомий. Перевірте діагностику задачі.";
  theUILang.tskConsole		= "Консоль";
  theUILang.tskErrors		= "Діагностика";
  theUILang.tskBackground	= "Приховати";

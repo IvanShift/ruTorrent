@@ -11,6 +11,7 @@
  theUILang.retrackersDel	= "Remove Announce URLs";
  theUILang.dontAddToPrivate	= "Don't touch private torrents";
  theUILang.addToBegin		= "Add announce URLs to the beginning of the trackers list";
- theUILang.retrackersTerminalJobs	= "Retrackers: queued jobs that used up their retries: %s. They are no longer retried automatically. After fixing the cause, run %s on the server to list them, then rerun it with a listed hash and --apply to reset one.";
+ theUILang.retrackersEnqueueRefusals	= "Retrackers：工作階段儲存空間拒絕將 %s 個種子加入佇列。請修復工作階段儲存空間，然後在伺服器上執行 %s 檢查候選種子，再加上 --apply 重新執行該命令。現有種子的中繼資料會保留。";
+ theUILang.retrackersTerminalJobs	= "Retrackers：佇列中已有 %s 項工作用完重試次數。這些工作將不再自動重試。排除問題後，請在伺服器上執行 %s 查看清單。若要重設其中一項工作，請加上清單中對應的雜湊值與 --apply 選項，再次執行該指令。";
 
 thePlugins.get("retrackers").langLoaded();

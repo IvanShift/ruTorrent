@@ -29,6 +29,7 @@
  				  "superseded":	"The current version of this topic is already in the client: %s",
  				  "deleting":	"The topic is missing from the forum list; confirmation cycle %s",
  				  "topic-status": "Topic status %s: closed, not approved, or a duplicate",
+				  "successor-missing": "The replacement torrent %s is missing; the update check will retry",
  				  "fuse":	"Tracker %s looks unavailable; the check is postponed"
  				  };
 

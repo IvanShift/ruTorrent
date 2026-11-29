@@ -8,6 +8,8 @@
 
  theUILang.tskCommand		= "Running...";
  theUILang.tskCommandDone	= "Done.";
+ theUILang.tskKillRefused	= "Zrušenie bolo odmietnuté. Pozrite si diagnostiku úlohy.";
+ theUILang.tskKillUnknown	= "Výsledok zrušenia nie je známy. Skontrolujte diagnostiku úlohy.";
  theUILang.tskConsole		= "Console";
  theUILang.tskErrors		= "Diagnostics";
  theUILang.tskBackground	= "Hide";

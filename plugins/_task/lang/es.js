@@ -8,6 +8,8 @@
 
  theUILang.tskCommand		= "Ejecutando...";
  theUILang.tskCommandDone	= "Listo.";
+ theUILang.tskKillRefused	= "Se rechazó la cancelación. Consulte el diagnóstico de la tarea.";
+ theUILang.tskKillUnknown	= "Se desconoce el resultado de la cancelación. Revise el diagnóstico de la tarea.";
  theUILang.tskConsole		= "Consola";
  theUILang.tskErrors		= "Diagnosticos";
  theUILang.tskBackground	= "Hide";

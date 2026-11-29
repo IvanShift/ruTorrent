@@ -200,7 +200,7 @@ var theUILang =
  PCRENotFound			: "PHP PCRE 模块未安装. ruTorrent 将不会工作.",
  addTorrentSuccess		: "添加 torrent 成功.",
  addTorrentFailed		: "添加 torrent 失败.",
- addTorrentPending		: "Sent to rTorrent; confirmation pending.",
+ addTorrentPending		: "已发送到 rTorrent，正在等待确认。",
  pnlViews			: "Views",
  NewView			: "New View",
  MoveView			: {base: "Move view", top: "To top", up: "Up", down: "Down", bottom: "To bottom"},
@@ -275,6 +275,10 @@ var theUILang =
  updateTracker			: "更新 Trackers",
  scrapeUpdate			: "最近更新",
  trkInterval			: "间隔",
+ trkWarning			: "警告",
+ trkWorking			: "正常",
+ trkNotAnnounced			: "尚未通告",
+ trkFailedSummary			: "%2 个 Tracker 中有 %1 个出错",
  logAutoSwitch			: "自动切换到 '日志' 标签",
  showStateLabelSize		: "Show label size in State panel",
  showLabelSize			: "显示标签尺寸",
@@ -337,5 +341,7 @@ var theUILang =
  copyToClipboardFailed		: "The copy function isn't working in your browser.\nPlease copy this content manually:\n\n",
  copyToClipboardSuccess		: "Copied to clipboard successfully!",
  normalizeTorrentName		: "Sort using normalized torrent name and recognize name label",
+ Rate_limit_not_sent: "无法将速度限制发送到 rTorrent。请查看日志。",
+ Rate_limit_not_saved: "rTorrent 已应用速度限制，但 ruTorrent 无法保存该限制。请查看日志。",
  Settings_save_indeterminate	: "Settings outcome is unknown. Save remains locked; reload manually only after rTorrent responds."
 };

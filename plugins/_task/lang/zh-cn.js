@@ -8,6 +8,8 @@
 
  theUILang.tskCommand		= "运行中...";
  theUILang.tskCommandDone	= "已完成.";
+ theUILang.tskKillRefused	= "取消请求已被拒绝。请查看任务诊断信息。";
+ theUILang.tskKillUnknown	= "无法确定取消结果。请检查任务诊断信息。";
  theUILang.tskConsole		= "控制台";
  theUILang.tskErrors		= "诊断";
  theUILang.tskBackground	= "隐藏";

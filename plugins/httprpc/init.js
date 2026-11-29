@@ -51,7 +51,10 @@ rTorrentStub.prototype.getpeers = function()
 plugin.origtrk = rTorrentStub.prototype.gettrackers;
 rTorrentStub.prototype.gettrackers = function()
 {
-        this.getCommon("trk");
+	this.getCommon("trk");
+	if (plugin.enabled)
+		for (const command of this.getTrackerStatusCommands())
+			this.content += "&cmd=" + encodeURIComponent(command);
 }
 
 plugin.origtrkstate = rTorrentStub.prototype.settrackerstate;

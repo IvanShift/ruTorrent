@@ -186,4 +186,6 @@ if ($theSettings->linkExist && ($handle = opendir('../plugins'))) {
     $theSettings->store();
     WhichInstance::save();
 }
-RateLimits::restore($theSettings->linkExist, isset($schd) && $schd->enabled);
+if (!isset($schd) || !$schd->enabled) {
+    RateLimits::restore($theSettings->linkExist, false);
+}

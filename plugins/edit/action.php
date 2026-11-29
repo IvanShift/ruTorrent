@@ -219,6 +219,7 @@ if ($setComment || $setTrackers || $setPrivate) {
                             if ($eReq->run() && !$eReq->fault) {
                                 // The prepared bytes are already saved. A path handover avoids
                                 // rewriting the only recovery copy after the destructive erase.
+                                $loadReceipt = null;
                                 $reloaded = rTorrent::sendTorrent(
                                     $recovery,
                                     $isStart,
@@ -229,6 +230,10 @@ if ($setComment || $setTrackers || $setPrivate) {
                                     false,
                                     false,
                                     $addition,
+                                    $loadReceipt,
+                                    null,
+                                    false,
+                                    $prepared['resume_fingerprint'],
                                 );
                                 if ($reloaded === false) {
                                     $errors[] = ['desc' => "theUILang.errorAddTorrent", 'prm' => $recovery];

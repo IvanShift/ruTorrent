@@ -332,15 +332,18 @@ class rTelegramQueue
      */
     private function removeItem($file, $what)
     {
+        error_clear_last();
         if (@unlink($file)) {
             return true;
         }
+        $error = error_get_last();
         clearstatcache(true, $file);
         if (!file_exists($file) && !is_link($file)) {
             return true;
         }
+        $reason = is_array($error) ? preg_replace('/^unlink\(.*\): /s', '', $error['message']) : 'unknown error';
         $this->skipped[$file] = true;
-        telegramLogMessage('queued notification ' . $file . ' ' . $what . ' but could not be removed; delete it');
+        telegramLogMessage('queued notification ' . $file . ' ' . $what . ' but could not be removed: ' . $reason . '; delete it');
         return false;
     }
 

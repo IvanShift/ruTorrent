@@ -407,7 +407,7 @@ class DataDirRealParserMoveTest extends TestCase
             . 'require_once(' . var_export($root . '/php/settings.php', true) . ");\n"
             . '$r = new ReflectionClass("rTorrentSettings"); $s = $r->newInstanceWithoutConstructor();'
             . ' $s->iVersion = 0x1018; $s->aliases = array(); $s->directory = "/"; $s->linkExist = true;'
-            . ' $p = $r->getProperty("theSettings"); $p->setAccessible(true); $p->setValue(null, $s);' . "\n"
+            . ' $p = $r->getProperty("theSettings"); if(PHP_VERSION_ID < 80100) $p->setAccessible(true); $p->setValue(null, $s);' . "\n"
             . '$scgi_host = "127.0.0.1"; $scgi_port = ' . $this->daemon->port() . ';'
                 . ' $rpcTimeOut = 10; $rpcLogCalls = false;' . "\n"
             . 'require_once(' . var_export($root . '/php/xmlrpc.php', true) . ");\n"
@@ -424,7 +424,7 @@ class DataDirRealParserMoveTest extends TestCase
             . 'eval(substr($source, 5));' . "\n"
             . $body);
         $out = [];
-        exec(escapeshellarg(PHP_BINARY) . ' -d error_reporting=0 ' . escapeshellarg($driver) . ' 2>&1', $out);
+        exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($driver) . ' 2>&1', $out);
         $printed = implode("\n", $out);
         $answer = json_decode($printed, true);
         if (!is_array($answer)) {

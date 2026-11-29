@@ -26,20 +26,29 @@ class XMLRPCProxy
     // xmlrpc_proxy_native.php (bit minor + 1). Every 0.16 ceiling below reads
     // it, so a release past it fails closed until its column is derived from
     // the daemon's source and reviewed; 0.9.8 is the one other release.
-    private const NEWEST_016_MINOR = 28;
+    private const NEWEST_016_MINOR = 29;
     // Methods that need trusted connections but can carry command
     // parameters. We rebuild these from scratch, keeping only safe params.
     //
     // Any unclassifiable, denied, or boundary-refused expression makes the
     // outer request locally terminal with no transport call.
-    private static $sanitizeMethods = [
-        'load.normal', 'load.start', 'load.verbose', 'load.start_verbose',
-        'load.raw', 'load.raw_start', 'load.raw_verbose', 'load.raw_start_verbose',
-    ];
-
-    // Other sanitizeMethods are URI loads, checked against networkUri.
-    private static $rawLoadMethods = [
-        'load.raw', 'load.raw_start', 'load.raw_verbose', 'load.raw_start_verbose',
+    private static $loadMethods = [
+        'load.normal' => ['raw' => false, 'edited' => false],
+        'load.start' => ['raw' => false, 'edited' => false],
+        'load.verbose' => ['raw' => false, 'edited' => false],
+        'load.start_verbose' => ['raw' => false, 'edited' => false],
+        'load.raw' => ['raw' => true, 'edited' => false],
+        'load.raw_start' => ['raw' => true, 'edited' => false],
+        'load.raw_verbose' => ['raw' => true, 'edited' => false],
+        'load.raw_start_verbose' => ['raw' => true, 'edited' => false],
+        'load.edited' => ['raw' => false, 'edited' => true],
+        'load.start_edited' => ['raw' => false, 'edited' => true],
+        'load.verbose_edited' => ['raw' => false, 'edited' => true],
+        'load.start_verbose_edited' => ['raw' => false, 'edited' => true],
+        'load.raw_edited' => ['raw' => true, 'edited' => true],
+        'load.raw_start_edited' => ['raw' => true, 'edited' => true],
+        'load.raw_verbose_edited' => ['raw' => true, 'edited' => true],
+        'load.raw_start_verbose_edited' => ['raw' => true, 'edited' => true],
     ];
 
     private static $evaluatorDenies = [
@@ -325,7 +334,7 @@ class XMLRPCProxy
     // with a volume cannot see it -- which is the failure this fork has just
     // spent a release recovering from.
     //
-    // Derived, not typed: every command rtorrent 0.16.22 registers under d.,
+    // Derived from the registry: every command rtorrent 0.16.22 registers under d.,
     // t., f. and p. that does not change state -- read off the daemon's own
     // registry as frozen in tests/php/RtorrentCompatibilityTest.php, minus the
     // names whose path says they write (set, erase, start, try_...), minus the
@@ -338,11 +347,10 @@ class XMLRPCProxy
     // the whole listing however they are spelled; measured 2026-09-14 on
     // 0.16.22 over SCGI), plus the pre-0.9 spelling of each from the panel's
     // alias table (php/methods-0.9.4.php), because this list is matched
-    // literally and a client may send either. Held to exactly that by
+    // literally and a client may send either. Supplemented with t.error_message
+    // and t.warning_message from rtorrent 0.16.29. Checked by
     // RtorrentCompatibilityTest::testXmlrpcProxyReadListIsTheDaemonsReadSurfaceInBothSpellings,
-    // so a getter the list lacks is a failing test here rather than a refused
-    // client -- for the daemon that snapshot was taken from; a name a later
-    // release adds is not on the list until the snapshot is refreshed.
+    // against the snapshot and both later getters.
     //
     // Why the whole surface and not a hand-picked subset: a list built from
     // what the panel and one logged client happened to ask for refused
@@ -425,7 +433,7 @@ class XMLRPCProxy
         'd.up.choke_heuristics.seed', 'd.up.rate', 'd.up.total', 'd.uploads_max',
         'd.uploads_min', 'd.views', 'd.views.has', 'd.wanted_chunks',
         // trackers
-        't.activity_time_last', 't.activity_time_next', 't.can_scrape',
+        't.activity_time_last', 't.activity_time_next', 't.can_scrape', 't.error_message',
         't.failed_counter', 't.failed_time_last', 't.failed_time_next',
         't.get_group', 't.get_id', 't.get_min_interval', 't.get_normal_interval',
         't.get_scrape_complete', 't.get_scrape_downloaded',
@@ -436,7 +444,7 @@ class XMLRPCProxy
         't.min_interval', 't.normal_interval', 't.scrape_complete',
         't.scrape_counter', 't.scrape_downloaded', 't.scrape_incomplete',
         't.scrape_time_last', 't.success_counter', 't.success_time_last',
-        't.success_time_next', 't.type', 't.url',
+        't.success_time_next', 't.type', 't.url', 't.warning_message',
         // files
         'f.completed_chunks', 'f.frozen_path', 'f.frozen_path.as_binary',
         'f.frozen_path.base64', 'f.frozen_path.hex', 'f.frozen_path.or_as_binary',
@@ -785,7 +793,7 @@ class XMLRPCProxy
         if ($methodName !== 'system.multicall'
             && !self::nativeOnDaemon($methodName, $version)
             && ($version === null || $version < 0x1009
-                || in_array($methodName, self::$sanitizeMethods, true)
+                || isset(self::$loadMethods[$methodName])
                 || in_array($methodName, self::$multicallMethods, true)
                 || isset(self::$elevate[$methodName]))) {
             return self::reject('rejected (method is not native on this rTorrent version): '
@@ -892,7 +900,7 @@ class XMLRPCProxy
             return $decision;
         }
 
-        if (in_array($methodName, self::$sanitizeMethods, true)) {
+        if (isset(self::$loadMethods[$methodName])) {
             if (count($params) < 2) {
                 return self::reject("rejected (malformed load call): "
                     . self::normalizeMethodName($methodName), $methodName);
@@ -904,7 +912,8 @@ class XMLRPCProxy
             }
 
             $targetVal = $params[0]['value'];
-            $isRaw = in_array($methodName, self::$rawLoadMethods, true);
+            $load = self::$loadMethods[$methodName];
+            $isRaw = $load['raw'];
             $dataParam = $params[1];
             $localPath = null;
 
@@ -981,6 +990,13 @@ class XMLRPCProxy
                 }
 
                 $rebuiltCommands[] = $rebuilt;
+            }
+
+            // Rebuilding the command arguments does not establish the source of
+            // an imported torrent's progress. Internal prepared loads use SCGI.
+            if ($load['edited']) {
+                return self::reject('rejected (edited load requires trusted resume): '
+                    . self::normalizeMethodName($methodName), $methodName);
             }
 
             $paramsXml = '<param><value><string>' . htmlspecialchars($targetVal, ENT_NOQUOTES, 'UTF-8') . '</string></value></param>'
@@ -1176,7 +1192,8 @@ class XMLRPCProxy
         // supported daemons: every column, bits 0 .. NEWEST_016_MINOR + 1.
         // It must never admit an rc alias on 0.9.8.
         if ($version === null) {
-            $mask = (2 << (self::NEWEST_016_MINOR + 1)) - 1;
+            $newest = 1 << (self::NEWEST_016_MINOR + 1);
+            $mask = $newest | ($newest - 1);
         }
         if ($version === 0x0908) {
             $mask = 1;
@@ -1824,7 +1841,7 @@ class XMLRPCProxy
         $name = self::commandName($value);
         $note = '';
         if ($name === 'd.directory.base.set'
-            && in_array($method, self::$sanitizeMethods, true)
+            && isset(self::$loadMethods[$method])
             && is_array($safeParams)
             && in_array('d.directory_base.set', $safeParams, true)
             && !in_array('d.directory.base.set', $safeParams, true)) {

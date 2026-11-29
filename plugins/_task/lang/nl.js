@@ -8,6 +8,8 @@
 
  theUILang.tskCommand		= "Running...";
  theUILang.tskCommandDone	= "Done.";
+ theUILang.tskKillRefused	= "Het annuleringsverzoek is geweigerd. Raadpleeg de diagnostiek van de taak.";
+ theUILang.tskKillUnknown	= "De uitkomst van de annulering is onbekend. Controleer de diagnostiek van de taak.";
  theUILang.tskConsole		= "Console";
  theUILang.tskErrors		= "Diagnostics";
  theUILang.tskBackground	= "Hide";

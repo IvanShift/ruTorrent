@@ -104,9 +104,6 @@ plugin.chkMessageText = function(message)
 	if(token == "absorbed")
 		return(/^[0-9]+$/.test(param) ? "https://rutracker.org/forum/viewtopic.php?t=" + param : "");
 	var sentence = theUILang.chkMessages ? theUILang.chkMessages[token] : null;
-	// New token translations are optional; keep its cause visible in every locale.
-	if(token == missingSuccessorToken && typeof sentence != "string")
-		sentence = "The replacement torrent %s is missing; the update check will retry";
 	if(typeof sentence != "string")
 		return("");
 	// Function replacement: a parameter containing "$&" or "$1" must be

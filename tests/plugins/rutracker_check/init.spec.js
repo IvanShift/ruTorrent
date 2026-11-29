@@ -101,8 +101,16 @@ describe("chkResultText", () => {
     expect(plugin.chkResultText(torrent(7, marker))).toBe(russian);
 
     useLanguage("fr");
-    expect(plugin.chkResultText(torrent(6, marker))).toBe(english);
-    expect(plugin.chkResultText(torrent(7, marker))).toBe(english);
+    const french = theUILang.chkMessages["successor-missing"]?.replace("%s", hash);
+    expect(french).toContain(hash);
+    expect(french).not.toBe(english);
+    expect(plugin.chkResultText(torrent(6, marker))).toBe(french);
+    expect(plugin.chkResultText(torrent(7, marker))).toBe(french);
+  });
+
+  it("omits the detail when the locale has no matching sentence", () => {
+    delete theUILang.chkMessages["successor-missing"];
+    expect(plugin.chkMessageText("successor-missing|" + "B".repeat(40))).toBe("");
   });
 
   it("turns an absorbed topic id into a plain URL, with no sentence of its own", () => {
@@ -234,11 +242,10 @@ describe("the details pane and the row wiring", () => {
  * URL for it), each with the single %s that carries the parameter, and a
  * chkResults entry for every chk-state. A file that drops a key or a
  * placeholder renders an empty detail rather than failing loudly, so the files
- * are checked here instead of at the user's screen. The successor-missing
- * token has a factual English fallback until each locale adds its translation.
+ * are checked here instead of at the user's screen.
  */
 describe("language files", () => {
-  const SENTENCE_TOKENS = ["superseded", "deleting", "topic-status", "fuse"];
+  const SENTENCE_TOKENS = ["superseded", "deleting", "topic-status", "fuse", "successor-missing"];
   // check.php numbers chk-state 1..10, and init.js indexes chkResults by
   // chkstate-1.
   const CHK_STATES = 10;
@@ -262,24 +269,19 @@ describe("language files", () => {
     expect(languages.length).toBeGreaterThan(20);
   });
 
-  const translatedManualLanguages = [
-    "de", "el", "fr", "it", "ko", "no", "pl", "pt-br", "pt-pt", "sv", "tr", "uk", "vi",
-  ];
-
-  it.each(translatedManualLanguages)("%s keeps manual errors localized", (language) => {
+  it.each(languages.filter((language) => language !== "en"))("%s localizes manual errors and missing replacements", (language) => {
     const translated = load(language);
     const english = load("en");
     for (const key of ["checkTorrentRejected", "checkTorrentRefused", "checkTorrentUnexpected"]) {
       expect(translated[key]).not.toBe(english[key]);
     }
+    expect(translated.chkMessages["successor-missing"]).not.toBe(english.chkMessages["successor-missing"]);
   });
 
   it.each(languages)("%s defines the whole chk vocabulary", (language) => {
     const lang = load(language);
 
-    expect(Object.keys(lang.chkMessages).sort()).toEqual(
-      [...SENTENCE_TOKENS, ...(language === "ru" ? ["successor-missing"] : [])].sort()
-    );
+    expect(Object.keys(lang.chkMessages).sort()).toEqual([...SENTENCE_TOKENS].sort());
     for (const token of Object.keys(lang.chkMessages)) {
       expect(lang.chkMessages[token].match(/%s/g)).toHaveLength(1);
     }

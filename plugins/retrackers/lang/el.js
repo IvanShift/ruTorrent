@@ -11,6 +11,7 @@
  theUILang.retrackersDel	= "Αφαίρεση ανακοινώσεων";
  theUILang.dontAddToPrivate	= "Να μην πειραχτούν τα ιδιωτικά torrent";
  theUILang.addToBegin		= "Προσθήκη ανακοινώσεων στην αρχή της λίστας των tracker";
- theUILang.retrackersTerminalJobs	= "Retrackers: queued jobs that used up their retries: %s. They are no longer retried automatically. After fixing the cause, run %s on the server to list them, then rerun it with a listed hash and --apply to reset one.";
+ theUILang.retrackersEnqueueRefusals	= "Retrackers: Ο χώρος αποθήκευσης συνεδρίας αρνήθηκε να προσθέσει %s torrent στην ουρά. Επιδιορθώστε τον χώρο αποθήκευσης συνεδρίας, εκτελέστε %s στον διακομιστή για να ελέγξετε τα υποψήφια torrent και εκτελέστε ξανά την εντολή με --apply. Τα μεταδεδομένα των υπαρχόντων torrent διατηρούνται.";
+ theUILang.retrackersTerminalJobs	= "Retrackers: Αριθμός εργασιών στην ουρά που εξάντλησαν τις προσπάθειες επανάληψης: %s. Δεν θα εκτελεστούν ξανά αυτόματα. Αφού διορθώσετε την αιτία, εκτελέστε %s στον διακομιστή για να δείτε τη λίστα. Για να επαναφέρετε μία εργασία, εκτελέστε ξανά την εντολή με ένα hash από τη λίστα και την επιλογή --apply.";
 
 thePlugins.get("retrackers").langLoaded();

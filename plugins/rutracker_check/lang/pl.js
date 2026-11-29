@@ -29,6 +29,7 @@
  				  "superseded":	"Aktualna wersja tego tematu jest już w kliencie: %s",
  				  "deleting":	"Brak tematu na liście forum; cykl potwierdzania %s",
  				  "topic-status": "Status tematu %s: zamknięty, niezatwierdzony lub duplikat",
+				  "successor-missing": "Brakuje torrenta zastępczego %s. Sprawdzanie aktualizacji zostanie ponowione",
  				  "fuse":	"Tracker %s wydaje się niedostępny; sprawdzanie odłożone"
  				  };
 

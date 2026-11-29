@@ -18,8 +18,8 @@
  theUILang.rssCantLoadTorrent		= "Erreur lors du chargement du .torrent.";
  theUILang.rssStatus			= "RSS";
  theUILang.rssStatusLoaded		= "Déjà chargé";
- theUILang.rssStatusPending		= "Confirmation pending";
- theUILang.rssStatusConflict	= "Torrent already exists";
+ theUILang.rssStatusPending		= "En attente de confirmation";
+ theUILang.rssStatusConflict	= "Le torrent existe déjà";
  theUILang.rssMenuLoad			= "Charger";
  theUILang.rssMenuOpen			= "Ouvrir dans le navigateur";
  theUILang.rssMenuClearHistory		= "Vider l'historique";

@@ -1350,4 +1350,29 @@ $suite->test('recordOutcome reports an ignored state write failure on the applic
     });
 });
 
+$suite->test('the timeout streak stays capped until the cycle ends', function () {
+    strictWithStateDir('chk-announce-timeout-streak', function ($tmp) {
+        $host = 'bt.t-ru.org';
+        $client = new Snoopy();
+        RuTrackerAnnounce::configureProbe($client);
+        try {
+            $log = testCapturedAppLog(function () use ($host, $client) {
+                for ($probe = 0; $probe < 3; $probe++) {
+                    ($client->onTransportOutcome)($host, true);
+                }
+                ($client->onTransportOutcome)($host, false);
+            });
+            strictAssertSame(1, substr_count($log, 'reason=timeout-streak'), 'Only the transition is reported');
+            strictAssertSame(
+                'timeout-streak',
+                RuTrackerAnnounce::probeDecision($host, 1000 + RAT_WINDOW, 5, RAT_WINDOW),
+                'Additional outcomes and a new budget window do not reopen a suspended host',
+            );
+            strictAssertTrue(!file_exists($tmp . '/announce.json'), 'The timeout streak itself creates no budget document');
+        } finally {
+            RuTrackerAnnounce::resetCycle();
+        }
+    });
+});
+
 exit($suite->run());

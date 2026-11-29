@@ -11,6 +11,7 @@
  theUILang.retrackersDel	= "Видалити анонси";
  theUILang.dontAddToPrivate	= "Не змінювати приватні торенти";
  theUILang.addToBegin		= "Додавати анонси на початок списку трекерів";
- theUILang.retrackersTerminalJobs	= "Retrackers: queued jobs that used up their retries: %s. They are no longer retried automatically. After fixing the cause, run %s on the server to list them, then rerun it with a listed hash and --apply to reset one.";
+ theUILang.retrackersEnqueueRefusals	= "Ретрекери: сховище сесії відмовило в додаванні роздач до черги. Кількість відмов — %s. Відновіть сховище сесії, потім виконайте на сервері %s, щоб перевірити кандидатів, і повторіть команду з --apply. Метадані наявних роздач зберігаються.";
+ theUILang.retrackersTerminalJobs	= "Ретрекери: кількість завдань у черзі, які вичерпали всі повторні спроби: %s. Вони більше не повторюватимуться автоматично. Усунувши причину, виконайте на сервері %s, щоб переглянути список. Щоб скинути одне завдання, виконайте команду ще раз із його хешем зі списку та параметром --apply.";
 
 thePlugins.get("retrackers").langLoaded();

@@ -14,9 +14,9 @@
  theUILang.cantFindTorrent		= "Изворна торент-датотека за овај низтовар није нађена."
 
 // English fallback until these recovery notices are translated.
- theUILang.editPreflightFailed		= "Edit refused before erasing the torrent";
- theUILang.editEraseFailed		= "rTorrent reported an erase error; edited recovery copy retained";
- theUILang.editEraseUnknown		= "Erase outcome unknown; edited recovery copy retained";
- theUILang.editReloadPending		= "Reload confirmation pending; edited recovery copy retained";
+ theUILang.editPreflightFailed		= "Измена је одбијена пре уклањања торента";
+ theUILang.editEraseFailed		= "rTorrent је пријавио грешку при уклањању. Копија за опоравак са изменама је сачувана";
+ theUILang.editEraseUnknown		= "Исход уклањања је непознат. Копија за опоравак са изменама је сачувана";
+ theUILang.editReloadPending		= "Чека се потврда поновног учитавања. Копија за опоравак са изменама је сачувана";
 
 thePlugins.get("edit").langLoaded();
