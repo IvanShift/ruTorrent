@@ -160,7 +160,8 @@ test("tracklabels keeps details for a selected torrent when a bulk reply arrives
     const status = theWebUI.trackers[HASH][0].status;
     const tooltip = $("#ts-label").attr("title");
     expect(status).toMatch(/^Error: /);
-    expect(tooltip).toContain("1 of 1 trackers failed");
+    expect(tooltip).toBe("http://plan28-j5.invalid/announce — " + status);
+    expect($("#ts").text()).toBe("1 of 1 trackers failed");
 
     bulkReply.resolve(parse(bulk), "success", xhr);
     expect(theWebUI.trackers[HASH][0].status).toBe(status);

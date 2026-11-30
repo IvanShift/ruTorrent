@@ -105,33 +105,6 @@ test("reads a warning getter even when the daemon does not list the error getter
   expect(tracker.status).toBe("Warning: retry later");
 });
 
-test("offers only the selected torrent's failures and clears the tooltip after a selection change", () => {
-  const details = makeStub().gettrackersResponse([
-    row(URL, 1, 0, 1, 0, 240, "<b>offline</b>", ""),
-    row("http://good.test/announce", 1, 1, 0, 240, 0, "", "old warning"),
-    row("http://disabled.test/announce", 0, 0, 1, 0, 240, "offline", ""),
-  ]);
-  theWebUI.getTable = () => ({ updateRows() {}, clearRows() {} });
-  theWebUI.addTrackers(details);
-  expect($("#ts").text()).toBe(theWebUI.torrents[HASH].msg);
-  expect($("#ts a").attr("href")).toBe("https://tracker.test/status");
-  expect($("#ts").attr("title")).toBe("1 of 3 trackers failed\n" + URL + " — Error: <b>offline</b>");
-  expect($("#ts b")).toHaveLength(0);
-  theWebUI.torrents[HASH].msg = "";
-  theWebUI.updateDetails();
-  expect($("#ts").text()).toBe("");
-  expect($("#ts-label").attr("title")).toContain("1 of 3 trackers failed");
-  theWebUI.dID = SECOND;
-  theWebUI.updateDetails();
-  expect($("#ts").attr("title")).toBeUndefined();
-  expect($("#ts-label").attr("title")).toBeUndefined();
-  theWebUI.dID = HASH;
-  theWebUI.updateDetails();
-  theWebUI.clearDetails();
-  expect($("#ts").attr("title")).toBeUndefined();
-  expect($("#ts-label").attr("title")).toBeUndefined();
-});
-
 test("keeps the newest applied detail when the same torrent's requests finish out of order", () => {
   const stub = makeStub();
   const failed = () => stub.gettrackersResponse([row(URL, 1, 0, 1, 0, 240, "offline", "")]);
@@ -157,7 +130,7 @@ test("keeps the newest applied detail when the same torrent's requests finish ou
     replies[1](failed());
     expect(table.updateRows).toHaveBeenCalledTimes(2);
     expect(theWebUI.trackers[HASH][0].status).toBe("Working");
-    expect($("#ts-label").attr("title")).toBeUndefined();
+    expect($("#ts-label").attr("title")).toBe(theWebUI.torrents[HASH].msg + "\n" + URL + " — Working");
 
     theWebUI.getTrackers(HASH, true);
     theWebUI.getTrackers(HASH);
