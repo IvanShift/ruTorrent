@@ -128,7 +128,10 @@ describe("status icon in the first column", () => {
   });
 });
 
-test("tracklabels keeps details for a selected torrent when a bulk reply arrives later", () => {
+test.each([
+  ["new second torrent", []],
+  ["second torrent cached without status", [{ name: "http://old.example.edu/announce", group: 0 }]],
+])("tracklabels keeps details for a selected torrent when a bulk reply arrives later (%s)", (_, cached) => {
   const other = "B".repeat(40);
   const array = (inner) => `<value><array><data>${inner}</data></array></value>`;
   const tracker = (url) => array(`<value><string>${url}</string></value>` + [1, 1, 0, 0, 0, 0, 600, 0]
@@ -150,7 +153,7 @@ test("tracklabels keeps details for a selected torrent when a bulk reply arrives
       "t.success_time_last", "t.failed_time_last", "t.error_message", "t.warning_message"] } },
     dID: HASH,
     torrents: { [HASH]: { msg: "", comment: "" }, [other]: {} },
-    trackers: {},
+    trackers: cached.length ? { [other]: cached } : {},
   });
 
   try {
@@ -160,7 +163,7 @@ test("tracklabels keeps details for a selected torrent when a bulk reply arrives
     const status = theWebUI.trackers[HASH][0].status;
     const tooltip = $("#ts-label").attr("title");
     expect(status).toMatch(/^Error: /);
-    expect(tooltip).toBe("http://plan28-j5.invalid/announce — " + status);
+    expect(tooltip).toBe("http://tracker.example.invalid/announce — " + status);
     expect($("#ts").text()).toBe("1 of 1 trackers failed");
 
     bulkReply.resolve(parse(bulk), "success", xhr);
@@ -168,7 +171,7 @@ test("tracklabels keeps details for a selected torrent when a bulk reply arrives
     expect($("#ts-label").attr("title")).toBe(tooltip);
     expect(tables.trk.updateRows).toHaveBeenLastCalledWith(theWebUI.trackers[HASH]);
     expect(theWebUI.trackers[other][0].name).toBe("http://second.example.net/announce");
-    expect(theWebUI.trackerNames).toEqual(["example.net", "plan28-j5.invalid"]);
+    expect(theWebUI.trackerNames).toEqual(["example.invalid", "example.net"]);
   } finally {
     ajax.mockRestore();
   }

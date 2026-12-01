@@ -38,6 +38,8 @@ afterEach(() => jest.useRealTimers());
 
 it("does not schedule repeated resizes while the graph is absent", () => {
   ui.resize();
+  expect(plugin.resizeLeft).toHaveBeenCalledWith(200);
+  expect(plugin.resizeTop).toHaveBeenCalledWith(null, 300);
   jest.advanceTimersByTime(5000);
   expect(jest.getTimerCount()).toBe(0);
 });

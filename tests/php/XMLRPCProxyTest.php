@@ -2058,7 +2058,6 @@ class XMLRPCProxyTest extends TestCase
         );
     }
 
-
     public function testTrackerStatusGettersUseTheNativeReadPolicy()
     {
         $target = [str_repeat('A', 40), ''];
@@ -4938,10 +4937,10 @@ class XMLRPCProxyTest extends TestCase
 
     // ---- multicalls carry commands too ----
 
-    private function multicall($params, $safeParams = ['d.custom1.set'])
+    private function multicall($params, $safeParams = ['d.custom1.set'], $method = 'd.multicall2')
     {
         $this->resetMocks();
-        $xml = $this->methodCallXml('d.multicall2', $params);
+        $xml = $this->methodCallXml($method, $params);
         self::processOnModernDaemon($xml, 'sanitize', true, $safeParams);
         return $xml;
     }

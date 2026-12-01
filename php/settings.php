@@ -426,22 +426,25 @@ class rTorrentSettings
         $cmd->addParameters($args);
         return($cmd);
     }
-    public static function getTrackerStatusCommands($version, $methods)
+    /**
+     * Select the required counters and timestamps, plus available message getters.
+     *
+     * @param array|null $methods the method names the daemon listed
+     * @return string[]
+     */
+    public static function getTrackerStatusCommands($methods)
     {
-        $counters = ['t.success_counter', 't.failed_counter', 't.success_time_last', 't.failed_time_last'];
-        if (!is_array($methods) || array_diff($counters, $methods)) {
+        $commands = ['t.success_counter', 't.failed_counter', 't.success_time_last', 't.failed_time_last'];
+        if (!is_array($methods) || array_diff($commands, $methods)) {
             return [];
         }
-        if ($version >= 0x101d) {
-            foreach (['t.error_message', 't.warning_message'] as $getter) {
-                if (in_array($getter, $methods, true)) {
-                    $counters[] = $getter;
-                }
+        foreach (['t.error_message', 't.warning_message'] as $getter) {
+            if (in_array($getter, $methods, true)) {
+                $commands[] = $getter;
             }
         }
-        return $counters;
+        return $commands;
     }
-
     /**
      * Whether the daemon reports its socket allocation limits at all.
      *

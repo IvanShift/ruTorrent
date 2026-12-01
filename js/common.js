@@ -1003,23 +1003,27 @@ var theTabs = {
    	}
 };
 
+function repeatedErrorSuffix(repetitions) {
+	return repetitions > 1 ? " ×" + repetitions : "";
+}
+
 function log(text,noTime,divClass,force,collapse) {
 	const tm = noTime ? "" : `[${theConverter.date(new Date().getTime() / 1000)}]`;
 	if(!divClass)
 		divClass = 'std';
 	const obj = $("#lcont");
 	if (obj.length) {
-		let entry = collapse ? $(obj[0].lastElementChild) : $();
-		const previous = entry.data("repeatedError");
-		if(collapse && previous && previous.text === text) {
-			previous.count++;
+		let entry = $(obj[0].lastElementChild);
+		const previous = collapse && entry.data("repeatedError");
+		let repetitions = 1;
+		if(previous && previous.text === text) {
+			repetitions = ++previous.repetitions;
 		} else {
 			entry = $("<span>").addClass(divClass).appendTo(obj);
 			if(collapse)
-				entry.data("repeatedError", {text: text, count: 1});
+				entry.data("repeatedError", {text: text, repetitions: 1});
 		}
-		const count = entry.data("repeatedError");
-		entry.text(tm + " " + text + (count && count.count > 1 ? " ×" + count.count : ""));
+		entry.text(tm + " " + text + repeatedErrorSuffix(repetitions));
 		obj[0].scrollTop = obj[0].scrollHeight;
 		if(iv(theWebUI.settings["webui.log_autoswitch"]) || force)
 			theTabs.show("lcont");
@@ -1027,31 +1031,33 @@ function log(text,noTime,divClass,force,collapse) {
 }
 
 function noty(msg, status, noTime) {
+	const repeatable = status === "error";
 	if ($.noty) {
 		let existing = $();
-		if(status === "error")
+		if(repeatable)
 			existing = $(".noty_bar").filter(function() {
 				const item = $(this).data("repeatedError");
 				return item && item.text === msg;
-			}).first();
+			});
 		if(existing.length) {
 			const item = existing.data("repeatedError");
-			item.count++;
-			existing.find(".noty_text").html(escapeHTML(msg) + " ×" + item.count);
+			item.repetitions++;
+			existing.find(".noty_text").html(escapeHTML(msg) + repeatedErrorSuffix(item.repetitions));
 		} else {
 			$.noty({
 				text: escapeHTML(msg),
 				layout : 'bottomRight',
 				type: status
 			});
-			if(status === "error") {
+			if(repeatable) {
 				$(".noty_bar.noty_layout_bottomRight").first()
-					.data("repeatedError", {text: msg, count: 1});
+					.data("repeatedError", {text: msg, repetitions: 1})
+					.one("noty.close", function() { $(this).removeData("repeatedError"); });
 			}
 		}
 	}
 	const force = iv(theWebUI.settings["webui.log_autoswitch"]) && !$.noty;
-	log(msg, noTime, "std", force, status === "error");
+	log(msg, noTime, "std", force, repeatable);
 }
 
 // The address to give fetch() for url, resolved against the page and with
