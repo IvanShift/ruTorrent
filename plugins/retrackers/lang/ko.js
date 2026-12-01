@@ -14,4 +14,8 @@
  theUILang.retrackersEnqueueRefusals	= "Retrackers: 세션 저장소에서 토렌트 %s개의 대기열 등록을 거부했습니다. 세션 저장소를 복구한 뒤 서버에서 %s 명령을 실행해 대상 토렌트를 확인하고, --apply 옵션을 붙여 다시 실행하세요. 기존 토렌트의 메타데이터는 유지됩니다.";
  theUILang.retrackersTerminalJobs	= "Retrackers: 대기열에서 재시도 횟수를 모두 소진한 작업은 %s개입니다. 이 작업은 더 이상 자동으로 재시도되지 않습니다. 원인을 해결한 뒤 서버에서 %s 명령을 실행해 목록을 확인하세요. 작업 하나를 초기화하려면 목록의 해당 해시와 --apply 옵션을 붙여 명령을 다시 실행하세요.";
 
+ theUILang.retrackersSuppress	= "일치하는 트래커에 알리지 않기";
+ theUILang.retrackersSuppressPatterns	= "비활성화할 트래커 URL 패턴";
+ theUILang.retrackersSuppressFailed	= "트래커 비활성화를 적용하지 못했습니다.";
+
 thePlugins.get("retrackers").langLoaded();

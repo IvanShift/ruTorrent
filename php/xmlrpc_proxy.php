@@ -1177,16 +1177,10 @@ class XMLRPCProxy
             . '</struct></value></fault></methodResponse>';
     }
 
-    private static function isReviewed016($version)
-    {
-        return is_int($version) && $version >= 0x1000
-            && $version <= 0x1000 + self::NEWEST_016_MINOR;
-    }
-
     // A source-pinned ceiling for every expression we elevate. The table is
     // separate from permission lists: a name must be both allowed here and
     // registered natively by the stated daemon version.
-    private static function nativeOnDaemon($name, $version)
+    public static function nativeOnDaemon($name, $version)
     {
         // An omitted version gets the intersection of native methods across
         // supported daemons: every column, bits 0 .. NEWEST_016_MINOR + 1.
@@ -1207,6 +1201,12 @@ class XMLRPCProxy
             $native = require(__DIR__ . '/xmlrpc_proxy_native.php');
         }
         return isset($native[$name]) && (($native[$name] & $mask) === $mask);
+    }
+
+    private static function isReviewed016($version)
+    {
+        return is_int($version) && $version >= 0x1000
+            && $version <= 0x1000 + self::NEWEST_016_MINOR;
     }
 
     /** The one string a system.client_version reply carries, or null. */

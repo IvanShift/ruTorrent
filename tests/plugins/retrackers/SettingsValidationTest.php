@@ -9,7 +9,7 @@ class RetrackersSettingsStoreProbe extends rRetrackers
     public $stored = null;
     public $storeResult = true;
 
-    public function store()
+    public function store($previous = null)
     {
         $this->stores++;
         if ($this->storeResult) {
@@ -42,6 +42,8 @@ class RetrackersSettingsValidationTest extends TestCase
         $cases = [
             'dont_private=2' => 'dont_private: invalid-boolean',
             'add_begin=true' => 'add_begin: invalid-boolean',
+            'suppress=2' => 'suppress: invalid-boolean',
+            'suppress=1&tosuppress=one%0Atwo' => 'tosuppress: invalid-patterns',
             'todelete=' => 'todelete[1]: empty-deletion-pattern',
             'tracker=junk' => 'tracker[1][1]: unsupported-tracker-scheme',
             'tracker=HTTP%3A%2F%2Fignored.invalid%2Fa' => 'tracker[1][1]: unsupported-tracker-scheme',
@@ -118,6 +120,79 @@ class RetrackersSettingsValidationTest extends TestCase
             'an explicit add_begin zero resets the prior selection',
         );
     }
+    public function testNewSuppressionSettingsSurviveAnOlderFormSubmission()
+    {
+        $settings = $this->settings();
+        $failure = null;
+        $this->assertTrue(!$settings->hasSuppressionSettings() && $settings->suppress === 0 && $settings->tosuppress === []);
+        $this->assertTrue($settings->set('suppress=1&tosuppress=literal%2Btest&tosuppress=test%3D2', $failure));
+        $this->assertTrue($settings->set('dont_private=1&add_begin=0', $failure));
+        $this->assertTrue($settings->suppress === 1 && $settings->tosuppress === ['literal+test', 'test=2']);
+        $settings->storeResult = false;
+        $this->assertTrue(!$settings->set('suppress=0&tosuppress=other', $failure));
+        $this->assertTrue($settings->suppress === 1 && $settings->tosuppress === ['literal+test', 'test=2']);
+    }
+
+    public function testPatternsAreTrimmedLikeDeletions()
+    {
+        $settings = $this->settings();
+        $failure = null;
+        $this->assertTrue($settings->set('suppress=1&tosuppress=%20padded.invalid%09', $failure));
+        $this->assertSame(['padded.invalid'], $settings->tosuppress);
+    }
+
+    public function testExplicitOffWithAnEmptyListStillReconcilesAnOldMarker()
+    {
+        $settings = $this->settings();
+        $failure = null;
+        $settings->storeResult = false;
+        $this->assertTrue(!$settings->set('suppress=0', $failure));
+        $this->assertTrue(!$settings->hasSuppressionSettings(), 'a failed save cannot publish explicit Off');
+        $settings->storeResult = true;
+        $this->assertTrue($settings->set('suppress=1&tosuppress=example.invalid', $failure));
+        $this->assertTrue($settings->set('suppress=0', $failure));
+        $stored = unserialize($settings->stored);
+        $this->assertTrue($stored->hasSuppressionSettings() && $stored->suppress === 0 && $stored->tosuppress === []);
+        $this->assertTrue(
+            strpos($stored->get(), '"suppressionConfigured":') === false,
+            'the pending Off state stays private to the server',
+        );
+    }
+
+    public function testFirstOffWithAnEmptyListNeedsNoSuppression()
+    {
+        $settings = $this->settings();
+        $this->assertTrue($settings->set('suppress=0'));
+        $stored = unserialize($settings->stored);
+        $this->assertTrue(!$stored->hasSuppressionSettings());
+        $this->assertTrue($settings->set('suppress=1'));
+        $this->assertTrue(!unserialize($settings->stored)->hasSuppressionSettings(), 'On with no patterns suppresses nothing');
+        $this->assertTrue(!$settings->hasSuppressionSettings(['flags' => ['suppress' => 1], 'patterns' => []]));
+        $this->assertTrue($settings->hasSuppressionSettings(['flags' => ['suppress' => 1], 'patterns' => ['x']]));
+    }
+
+    public function testOnlyAFormThatChangesTheAppliedPatternsChangesSuppression()
+    {
+        $settings = $this->settings();
+        $this->assertTrue($settings->set('suppress=1&tosuppress=x'));
+        $changes = function ($body) use ($settings) {
+            $failure = null;
+            return($settings->changesSuppression(rRetrackers::parseForm($body, $failure)));
+        };
+        $this->assertSame(
+            [false, false, true, true, true],
+            [$changes('dont_private=1'), $changes('suppress=1&tosuppress=x'), $changes('suppress=1&tosuppress=y'),
+                $changes('suppress=0&tosuppress=x'), $changes('suppress=1&tosuppress=x&tosuppress=y')],
+            'an older form without the setting, the same patterns, other patterns, Off, more patterns',
+        );
+        $this->assertTrue($settings->set('suppress=0&tosuppress=x'));
+        $this->assertSame(
+            [false, true],
+            [$changes('suppress=0&tosuppress=y'), $changes('suppress=1&tosuppress=x')],
+            'patterns stored while Off apply nothing',
+        );
+    }
+
     private function settings()
     {
         $settings = new RetrackersSettingsStoreProbe();

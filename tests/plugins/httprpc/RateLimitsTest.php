@@ -130,6 +130,8 @@ class HttprpcRateLimitsTest extends TestCase
         $this->assertTrue($claim !== false && $setter !== false && $claim < $setter, 'The atomic callback claims the boot before changing speed.');
         $this->assertTrue($this->logContains('startup-restored'), 'Restoration is classified.');
         $this->assertTrue(!$this->logContains('startup-marker-unknown'), 'A second initializer recognizes the marker.');
+        $path = $this->base . '/profile/settings/rate-limits-operation.lock';
+        $this->assertSame(0666, is_file($path) ? fileperms($path) & 0777 : null, 'The default mask shares the root operation lock across worker UIDs.');
     }
 
     public function testSchedulerRetainsAuthorityAndThePriorPreference()
@@ -157,6 +159,22 @@ class HttprpcRateLimitsTest extends TestCase
         $this->restore(false, false);
         $this->assertSame($expected, $this->daemon->calls(), 'No extra RPCs follow an unavailable daemon.');
         $this->assertTrue($this->logContains('startup-daemon-unavailable'), 'The failed startup is visible.');
+    }
+
+    public function testUnavailableDaemonLogsOnlyWhenRatesOrSchedulerNeedRestore()
+    {
+        $this->start([]);
+        $this->restore(false, false);
+        $this->assertTrue(!$this->logContains('startup-daemon-unavailable'), 'No startup warning is logged without saved rates or an active scheduler.');
+        $this->restore(false, true);
+        $this->assertTrue($this->logContains('startup-daemon-unavailable'), 'An active scheduler still logs an unavailable daemon without saved rates.');
+    }
+
+    public function testAnUnresolvableSharedCacheIsVisibleWhenTheDaemonIsUnavailable()
+    {
+        $this->start([]);
+        $this->restore(false, false, null, '$scgi_host = new class { public function __toString(): string { throw new RuntimeException("unresolvable"); } };');
+        $this->assertTrue($this->logContains('startup-cache-unavailable'), 'A shared cache that cannot be resolved is visible.');
     }
 
     public function testAWriteInAClaimedBootDoesNotReportAnUnknownMarker()
@@ -220,11 +238,11 @@ class HttprpcRateLimitsTest extends TestCase
         $markerMissing = FakeRtorrentDaemon::fault("Method 'rutorrent.rates.restored' not defined");
         $this->start([$markerMissing, FakeRtorrentDaemon::fault("Method 'rutorrent.rates.boot' not defined"),
             self::scalar(0), FakeRtorrentDaemon::fault('fixture-refusal'), $markerMissing, self::scalar('restored')]);
-        $this->seed(['download_rate' => '51200'], '/users/admin');
+        $this->seed(['download_rate' => '51200']);
         $this->assertSame('fixture-refusal', $this->submit('mode=setdl&s=2048'), 'The rejected setter still returns the daemon fault.');
-        $this->assertSame(null, $this->saved(), 'The request cannot publish an unconfirmed value.');
+        $this->assertSame('51200', $this->saved()['download_rate'] ?? null, 'The request cannot replace the saved value.');
         $this->restore(true, false, 'admin');
-        $this->assertTrue($this->logContains('startup-restored'), 'A failed setter does not reserve the boot for its profile.');
+        $this->assertTrue($this->logContains('startup-restored'), 'A failed setter does not reserve the boot.');
         $this->assertTrue(strpos($this->daemon->bodies()[5] ?? '', 'set_download_rate=51200') !== false, 'The valid preference can still be restored.');
     }
 
@@ -237,21 +255,8 @@ class HttprpcRateLimitsTest extends TestCase
         $this->assertSame(['rutorrent.rates.restored', 'set_download_rate'], $this->daemon->calls(), 'An unknown boot marker does not trigger a claim.');
     }
 
-    public function testAnEmptyUserProfileLeavesTheClaimForTheUserWithSavedLimits()
-    {
-        $this->start(new RateLimitsBootReplies());
-        $this->seed(['download_rate' => '51200'], '/users/admin');
-        $this->restore(true, false, 'torrent');
-        $this->restore(true, false, 'admin');
-        $this->assertSame(['rutorrent.rates.restored', 'branch'], $this->daemon->calls(), 'Only the saved profile tries to claim.');
-        $this->assertTrue(strpos($this->daemon->bodies()[1] ?? '', 'set_download_rate=51200') !== false, 'The saved profile restores its rate.');
-        $path = $this->base . '/profile/settings/rate-limits-operation.lock';
-        $this->assertSame(0666, is_file($path) ? fileperms($path) & 0777 : null, 'The default mask shares the root operation lock across worker UIDs.');
-    }
-
     public function testTheFirstProfileRestoresTheLatestWriteInEachDirection()
     {
-        $this->seed(['download_rate' => '2048', 'upload_rate' => '4096'], '/users/alice');
         $missing = FakeRtorrentDaemon::fault("Method 'rutorrent.rates.restored' not defined");
         $this->start([self::scalar(1), self::scalar(0), self::scalar(1), self::scalar(0),
             self::scalar(1), self::scalar(0), $missing, self::scalar('restored')]);
@@ -262,84 +267,32 @@ class HttprpcRateLimitsTest extends TestCase
         $body = $this->daemon->bodies()[7] ?? '';
         $this->assertTrue(strpos($body, 'set_download_rate=20480') !== false, 'The first profile restores the last confirmed download rate.');
         $this->assertTrue(strpos($body, 'set_upload_rate=16384') !== false, 'The last download write leaves the previous upload rate intact.');
-        $this->assertTrue($this->logContains('startup-profile-skipped profile=alice'), 'The skipped old preference names its profile.');
     }
 
     public function testDifferentConfiguredDaemonsRestoreIndependentRates()
     {
         $missing = FakeRtorrentDaemon::fault("Method 'rutorrent.rates.restored' not defined");
-        $replies = [self::scalar(1), self::scalar(0), $missing, self::scalar('restored')];
-        $this->start($replies);
+        $firstReplies = [self::scalar(1), self::scalar(0), self::scalar(1), self::scalar(0), $missing, self::scalar('restored')];
+        $secondReplies = [self::scalar(1), self::scalar(0), $missing, self::scalar('restored')];
+        $this->start($firstReplies);
         $firstDaemon = $this->daemon;
-        $this->seed(['upload_rate' => '4096'], '');
-        $this->assertSame('["0"]', $this->submit('mode=setdl&s=51200', 'alice'), 'Alice changes the first configured endpoint.');
-        $secondDaemon = new FakeRtorrentDaemon($replies, $this->base . '/private-daemon-calls', false, [__FILE__]);
+        $this->assertSame('["0"]', $this->submit('mode=setdl&s=51200', 'alice'), 'Alice changes the download rate on the first configured endpoint.');
+        $this->assertSame('["0"]', $this->submit('mode=setul&s=4096', 'alice'), 'Alice changes the upload rate on the first configured endpoint.');
+        $secondDaemon = new FakeRtorrentDaemon($secondReplies, $this->base . '/private-daemon-calls', false, [__FILE__]);
         try {
             $this->daemon = $secondDaemon;
             $this->assertSame('["0"]', $this->submit('mode=setdl&s=20480', 'bob'), 'Bob changes a different configured endpoint.');
             $this->restore(true, false, 'bob');
             $this->assertTrue(strpos($secondDaemon->bodies()[3] ?? '', 'set_download_rate=20480') !== false, 'Bob restores the setting of his own daemon.');
-            $this->assertTrue(strpos($secondDaemon->bodies()[3] ?? '', 'set_upload_rate') === false, 'Another profile\'s legacy file has no daemon identity and is left alone.');
+            $this->assertTrue(strpos($secondDaemon->bodies()[3] ?? '', 'set_upload_rate') === false, 'The first daemon\'s upload rate does not leak to the second daemon.');
             $this->daemon = $firstDaemon;
             $this->restore(true, false, 'alice');
-            $this->assertTrue(strpos($firstDaemon->bodies()[3] ?? '', 'set_download_rate=51200') !== false, 'Alice restores the setting of her own daemon.');
+            $this->assertTrue(strpos($firstDaemon->bodies()[5] ?? '', 'set_download_rate=51200') !== false, 'Alice restores the download rate of her own daemon.');
+            $this->assertTrue(strpos($firstDaemon->bodies()[5] ?? '', 'set_upload_rate=4096') !== false, 'Alice restores the upload rate of her own daemon.');
         } finally {
             $this->daemon = $firstDaemon;
             $secondDaemon->stop();
         }
-    }
-
-    public function testAnAnonymousProfileStillRestoresItsLegacyRateFile()
-    {
-        $this->start(new RateLimitsBootReplies());
-        $this->seed(['upload_rate' => '4096'], '');
-        $this->seed(['download_rate' => '51200']);
-        $this->restore(true, false);
-        $body = $this->daemon->bodies()[1] ?? '';
-        $this->assertTrue(strpos($body, 'set_upload_rate=4096') !== false, 'The default profile can restore its own older rate.');
-        $this->assertTrue(strpos($body, 'set_download_rate=51200') !== false, 'The daemon-scoped settings supply the current rate.');
-    }
-
-    public function testAnOldProfileFillsAnAbsentSharedDirection()
-    {
-        $this->start(new RateLimitsBootReplies());
-        $this->seed(['upload_rate' => '16384']);
-        $this->seed(['download_rate' => '20480', 'upload_rate' => '4096'], '/users/alice');
-        $this->restore(true, false, 'alice');
-        $body = $this->daemon->bodies()[1] ?? '';
-        $this->assertTrue(strpos($body, 'set_download_rate=20480') !== false, 'The older profile supplies the missing direction.');
-        $this->assertTrue(strpos($body, 'set_upload_rate=16384') !== false, 'The shared direction takes precedence.');
-    }
-
-    public function testAnOldProfileMissedAfterTheBootClaimIsNamed()
-    {
-        $this->start(new RateLimitsBootReplies());
-        $this->seed(['download_rate' => '20480']);
-        $this->seed(['upload_rate' => '4096'], '/users/bob');
-        $this->restore(true, false);
-        $this->restore(true, false, 'bob');
-        $this->assertSame(['rutorrent.rates.restored', 'branch', 'rutorrent.rates.restored'], $this->daemon->calls(), 'An old profile cannot apply rates twice in the same boot.');
-        $this->assertTrue(strpos($this->daemon->bodies()[1] ?? '', 'set_upload_rate') === false, 'Startup cannot assign another profile\'s legacy data to the daemon.');
-        $this->assertTrue($this->logContains('startup-profile-skipped profile=bob'), 'The skipped profile is visible.');
-    }
-
-    public function testAnUnavailableDaemonNamesARefusedLegacyRestore()
-    {
-        $this->start([]);
-        $this->seed(['download_rate' => '20480'], '/users/alice');
-        $this->restore(false, false, 'alice');
-        $this->assertSame([], $this->daemon->calls(), 'Startup does not try a known unavailable daemon.');
-        $this->assertTrue($this->logContains('startup-daemon-unavailable'), 'A pending named profile restore is visible.');
-    }
-
-    public function testLosingTheBootClaimNamesTheSkippedLegacyProfile()
-    {
-        $this->start([FakeRtorrentDaemon::fault("Method 'rutorrent.rates.restored' not defined"),
-            FakeRtorrentDaemon::fault('Invalid key.'), self::scalar(1)]);
-        $this->seed(['download_rate' => '20480'], '/users/alice');
-        $this->restore(true, false, 'alice');
-        $this->assertTrue($this->logContains('startup-claimed-elsewhere'), 'The confirmed daemon race has its own result.');
-        $this->assertTrue($this->logContains('startup-profile-skipped profile=alice'), 'The racing profile is visible.');
     }
 
     public function testAnUnknownMarkerReplyCannotTriggerARestore()
@@ -376,18 +329,18 @@ class HttprpcRateLimitsTest extends TestCase
         $this->assertSame(['__hash__' => 'rate-limits.dat', 'upload_rate' => '8192', 'future' => ['extension' => 'value']], $this->saved(), 'Only the corrupt direction is removed from the preference.');
     }
 
-    public function testACorruptOnlyProfileRepairsOnceAndDoesNotClaimTheBoot()
+    public function testACorruptOnlyDocumentRepairsOnceAndDoesNotClaimTheBoot()
     {
         $this->start(new RateLimitsBootReplies());
-        $this->seed(['download_rate' => 'broken'], '/users/admin');
-        $this->seed(['download_rate' => '51200'], '/users/torrent');
+        $this->seed(['download_rate' => 'broken']);
         $this->restore(true, false, 'admin');
         $this->restore(true, false, 'admin');
         $this->assertSame(1, substr_count($this->logs(), 'invalid-saved-rate'), 'Repeated startup does not diagnose a repaired document.');
         $this->assertSame([], $this->daemon->calls(), 'A corrupt-only document cannot claim the boot.');
-        $this->assertSame(['__hash__' => 'rate-limits.dat'], $this->saved('/users/admin'), 'The bad entry is removed.');
+        $this->assertSame(['__hash__' => 'rate-limits.dat'], $this->saved(), 'The bad entry is removed.');
+        $this->seed(['download_rate' => '51200']);
         $this->restore(true, false, 'torrent');
-        $this->assertTrue($this->logContains('startup-restored'), 'A second profile can still restore its valid preference.');
+        $this->assertTrue($this->logContains('startup-restored'), 'A later valid preference can still restore the boot.');
     }
 
     public function testCacheRepairFailureLeavesTheValidDirectionRestorable()
@@ -565,7 +518,7 @@ class HttprpcRateLimitsTest extends TestCase
     public function testAnotherUserCannotRestoreWhileARateOperationOwnsTheSharedLock()
     {
         $this->start(new RateLimitsBootReplies());
-        $this->seed(['download_rate' => '51200'], '/users/admin');
+        $this->seed(['download_rate' => '51200']);
         $lock = fopen($this->base . '/profile/settings/rate-limits-operation.lock', 'c');
         try {
             flock($lock, LOCK_EX);
@@ -671,7 +624,6 @@ class HttprpcRateLimitsTest extends TestCase
         $this->start([self::scalar(1), self::scalar(0)]);
         $this->drive('$profileMask = 0770; umask(0077); $HTTP_RAW_POST_DATA = "mode=setdl&s=1024";', 'plugins/httprpc/action.php', 'admin');
         $this->assertSame('1024', $this->saved()['download_rate'] ?? null, 'The request persists the rate for the installation.');
-        $this->assertSame(null, $this->saved('/users/admin'), 'The write does not create a legacy preference.');
         $path = $this->base . '/profile/settings/rate-limits-operation.lock';
         $this->assertSame(0660, is_file($path) ? fileperms($path) & 0777 : null, 'The lock remains writeable by the profile group.');
         $settings = $this->settingsPath();
@@ -787,31 +739,28 @@ class HttprpcRateLimitsTest extends TestCase
         return $this->drive('$HTTP_RAW_POST_DATA = ' . var_export($form, true) . ';', 'plugins/httprpc/action.php', $user);
     }
 
-    private function settingsPath($profile = null)
+    private function settingsPath()
     {
-        if ($profile !== null) {
-            return $this->base . '/profile' . $profile . '/settings';
-        }
         $key = hash('sha256', '127.0.0.1:' . $this->daemon->port());
         return $this->base . '/profile/settings/rate-limits/' . $key;
     }
 
-    private function saved($profile = null)
+    private function saved()
     {
-        $path = $this->settingsPath($profile) . '/rate-limits.dat';
+        $path = $this->settingsPath() . '/rate-limits.dat';
         return is_file($path) ? unserialize(file_get_contents($path), ['allowed_classes' => false]) : null;
     }
 
-    private function restore($available, $scheduler, $user = null)
+    private function restore($available, $scheduler, $user = null, $before = '')
     {
         $source = __DIR__ . '/../../../php/ratelimits.php';
-        $this->drive('require_once(' . var_export(realpath($source), true) . '); RateLimits::restore('
+        $this->drive($before . 'require_once(' . var_export(realpath($source), true) . '); RateLimits::restore('
             . var_export($available, true) . ', ' . var_export($scheduler, true) . '); exit;', 'plugins/httprpc/action.php', $user);
     }
 
-    private function seed($rates, $profile = null)
+    private function seed($rates)
     {
-        $dir = $this->settingsPath($profile);
+        $dir = $this->settingsPath();
         if (!is_dir($dir)) {
             mkdir($dir, 0700, true);
         }

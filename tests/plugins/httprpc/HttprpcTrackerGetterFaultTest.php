@@ -37,9 +37,32 @@ class HttprpcTrackerGetterFaultTest extends TestCase
 
     public function testAMissingAddedCommandIsAnsweredWithTheFault()
     {
-        $missing = 'Command "t.error_message" does not exist.';
-        $out = $this->post(self::BODY, FakeRtorrentDaemon::fault($missing, -503));
-        $this->assertTrue($out === $missing, 'mode=trk relays the fault: ' . substr($out, 0, 300));
+        foreach ([
+            'missing command (-503)' => ['Command "t.error_message" does not exist.', -503],
+            'undefined method (-506)' => ["Method 't.error_message' not defined", -506],
+        ] as $case => [$missing, $code]) {
+            $out = $this->post(self::BODY, FakeRtorrentDaemon::fault($missing, $code));
+            $this->assertTrue($out === $missing, "mode=trk relays $case: " . substr($out, 0, 300));
+        }
+    }
+
+    public function testDowngradedPre01629DaemonRefusesMessageGetterAndAnswersPlainRetry()
+    {
+        $row = ['http://tracker.example.invalid/announce', 1, 1, 0, 5, 6, 7, 1800, 0];
+        foreach (['0.16.28', '0.9.8'] as $version) {
+            $refusal = $this->post(self::BODY, $row, $version);
+            $this->assertSame(
+                'Refused: this server does not allow t.error_message on this connection.',
+                $refusal,
+                "downgraded $version refuses 0.16.29 getter with dropTrackerStatusCommands-recognized refusal",
+            );
+            $plain = $this->post('mode=trk&hash=' . self::HASH, $row, $version);
+            $this->assertSame(
+                [array_map('strval', $row)],
+                json_decode($plain, true),
+                "downgraded $version answers the plain retry after dropping getters: " . substr($plain, 0, 300),
+            );
+        }
     }
 
     public function testOtherFaultsStillReadAsNoTrackers()
@@ -67,15 +90,19 @@ class HttprpcTrackerGetterFaultTest extends TestCase
      * Runs plugins/httprpc/action.php with $body against a daemon answering its
      * t.multicall with $answer, and returns what it printed.
      */
-    private function post($body, $answer)
+    private function post($body, $answer, $version = '0.16.29')
     {
         $root = realpath(__DIR__ . '/../../..');
         $this->stopDaemon();
         $run = $this->base . '/run' . (++$this->runs);
         @mkdir($run, 0700, true);
         RtorrentProbeFixture::warmSettingsCache($run . '/profile');
+        // httprpc verifies the daemon version before allowing 0.16.29 tracker getters.
         $this->daemon = new FakeRtorrentDaemon(
-            new HttprpcStringResponder(self::HASH, ['t.multicall' => $answer]),
+            new HttprpcStringResponder(self::HASH, [
+                'system.client_version' => new FakeRtorrentDirectStringReply($version),
+                't.multicall' => $answer,
+            ]),
             $run . '/calls.log',
             false,
             [__DIR__ . '/HttprpcStringResponder.php'],

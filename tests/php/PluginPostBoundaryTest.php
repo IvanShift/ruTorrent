@@ -722,6 +722,75 @@ PHP,
                 => 'udp://tracker.example.test:80', 'dont_private' => '1'], 'retrackers.dat');
     }
 
+    public function testRetrackersValidatesBeforeCreatingSettingsAndSkipsAnUnneededSuppressionLock()
+    {
+        $route = 'plugins/retrackers/action.php';
+        $settings = $this->scratch . '/profile/settings';
+        $lock = $settings . '/retrackers-suppression.lock';
+        $refused = $this->request($route, 'POST', [], [], 'suppress=invalid');
+        $this->assertSame(0, $refused['exit'], $refused['err']);
+        $this->assertTrue(strpos($refused['out'], 'suppress: invalid-boolean') !== false);
+        $this->assertSame(['.', '..'], scandir($settings), 'an invalid form creates no settings or lock files');
+
+        mkdir($lock);
+        $saved = $this->request($route, 'POST', [], [], 'suppress=0');
+        $this->assertSame(0, $saved['exit'], $saved['err']);
+        $this->assertTrue(is_file($settings . '/retrackers.dat') && strpos($saved['out'], 'suppression-lock-open-failed') === false);
+        $bytes = file_get_contents($settings . '/retrackers.dat');
+        $blocked = $this->request($route, 'POST', [], [], 'suppress=1&tosuppress=fixture.invalid');
+        $this->assertSame(0, $blocked['exit'], $blocked['err']);
+        $this->assertTrue(strpos($blocked['out'], 'suppression-lock-open-failed') !== false);
+        $this->assertSame($bytes, file_get_contents($settings . '/retrackers.dat'));
+    }
+
+    public function testRetrackersSettingsPostWaitsOnWorkersOnlyToChangeTheSuppressionPolicy()
+    {
+        $route = 'plugins/retrackers/action.php';
+        $settings = $this->scratch . '/profile/settings';
+        $on = $this->request($route, 'POST', [], [], 'suppress=1&tosuppress=fixture.invalid');
+        $this->assertSame(0, $on['exit'], $on['err']);
+        $worker = fopen($settings . '/retrackers-suppression.lock', 'r+');
+        try {
+            $this->assertTrue(flock($worker, LOCK_SH | LOCK_NB));
+            $list = $this->request($route, 'POST', [], [], 'dont_private=1&suppress=1&tosuppress=fixture.invalid');
+            $off = $this->request($route, 'POST', [], [], 'dont_private=1&suppress=0&tosuppress=fixture.invalid');
+        } finally {
+            fclose($worker);
+        }
+        $saved = static function ($result) {
+            return(preg_match('/^theWebUI\.retrackers = (\{.*\});$/m', $result['out'], $json) === 1
+                ? array_intersect_key(json_decode($json[1], true), ['dontAddPrivate' => 0, 'suppress' => 0]) : null);
+        };
+        $this->assertSame(0, $list['exit'], $list['err']);
+        $this->assertSame(['suppress' => 1, 'dontAddPrivate' => 1], $saved($list), 'a running worker does not hold back other settings');
+        $this->assertSame(0, $off['exit'], $off['err']);
+        $this->assertTrue(strpos($off['out'], 'Retrackers settings unchanged: suppression-lock-busy') !== false);
+        $this->assertSame(['suppress' => 1, 'dontAddPrivate' => 1], $saved($off), 'a policy change waits for the worker');
+    }
+
+    public function testRetrackersSettingsPostsRunOneAtATime()
+    {
+        $route = 'plugins/retrackers/action.php';
+        $settings = $this->scratch . '/profile/settings';
+        $first = $this->request($route, 'POST', [], [], 'dont_private=1');
+        $this->assertSame(0, $first['exit'], $first['err']);
+        $bytes = file_get_contents($settings . '/retrackers.dat');
+        $lock = fopen($settings . '/retrackers-settings.lock', 'r+');
+        try {
+            $this->assertTrue(flock($lock, LOCK_EX | LOCK_NB), 'the first POST released its settings lock');
+            $busy = $this->request($route, 'POST', [], [], 'dont_private=0');
+        } finally {
+            fclose($lock);
+        }
+        $this->assertSame(0, $busy['exit'], $busy['err']);
+        $this->assertTrue(strpos($busy['out'], 'Retrackers settings unchanged: settings-lock-busy') !== false);
+        $this->assertSame(
+            $bytes,
+            file_get_contents($settings . '/retrackers.dat'),
+            'a POST behind another settings POST stores nothing and refreshes no lifecycle',
+        );
+    }
+
     public function testXmppGetCannotClearNotificationAccount()
     {
         $this->assertSettingsGetRefused(
@@ -1049,6 +1118,10 @@ PHP,
         ];
         if ($proxyPort !== null) {
             $env['ROUTE_PROXY_PORT'] = (string) $proxyPort;
+        }
+        if ($route === 'plugins/retrackers/action.php') {
+            $env['RU_SCGI_HOST'] = 'unix://' . $this->scratch . '/no-daemon.sock';
+            $env['RU_SCGI_PORT'] = '0';
         }
         $proc = proc_open(
             [PHP_BINARY, '-d', 'display_errors=stderr',

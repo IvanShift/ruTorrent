@@ -14,4 +14,8 @@
  theUILang.retrackersEnqueueRefusals	= "Retrackers: sesijas krātuve atteicās ievietot rindā %s torrentus. Salabojiet sesijas krātuvi, pēc tam serverī izpildiet %s, lai pārskatītu kandidātus, un vēlreiz izpildiet komandu ar --apply. Esošo torrentu metadati tiek saglabāti.";
  theUILang.retrackersTerminalJobs	= "Retrackers: rindā esošo uzdevumu skaits, kuriem vairs nav atlikušu mēģinājumu: %s. Tos vairs nemēģinās izpildīt automātiski. Novērsiet cēloni un pēc tam serverī izpildiet %s, lai skatītu sarakstu. Lai atiestatītu vienu uzdevumu, izpildiet komandu vēlreiz ar tā kontrolsummu no saraksta un opciju --apply.";
 
+ theUILang.retrackersSuppress	= "Nesūtīt paziņojumus atbilstošajiem trakeriem";
+ theUILang.retrackersSuppressPatterns	= "Atspējojamo trakeru URL paraugi";
+ theUILang.retrackersSuppressFailed	= "Neizdevās piemērot trakeru atspējošanu.";
+
 thePlugins.get("retrackers").langLoaded();

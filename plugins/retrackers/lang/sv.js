@@ -14,4 +14,8 @@
  theUILang.retrackersEnqueueRefusals	= "Retrackers: sessionslagringen nekade köläggning av %s torrenter. Reparera sessionslagringen, kör sedan %s på servern för att granska kandidaterna och kör kommandot igen med --apply. Befintliga torrenters metadata bevaras.";
  theUILang.retrackersTerminalJobs	= "Retrackers: Antal köade uppgifter som har förbrukat alla sina försök: %s. De körs inte om automatiskt. Åtgärda orsaken och kör sedan %s på servern för att visa listan. Kör kommandot igen med ett hashvärde från listan och --apply för att återställa den uppgiften.";
 
+ theUILang.retrackersSuppress	= "Skicka inga annonseringar till matchande spårare";
+ theUILang.retrackersSuppressPatterns	= "URL-mönster för spårare som ska inaktiveras";
+ theUILang.retrackersSuppressFailed	= "Det gick inte att tillämpa inaktivering av spårare.";
+
 thePlugins.get("retrackers").langLoaded();

@@ -96,7 +96,36 @@ describe("General tab tracker status summary", () => {
     expect(title("#ts")).toBe(IDLE + " — Not announced\ndht:// — Working");
   });
 
+  test("leaves the field empty for DHT-only torrents while still listing DHT in tooltips", () => {
+    load([failing(BAD, "offline")]);
+    load([working("dht://", DHT)]);
+    expect($("#ts").text()).toBe("");
+    expect(title("#ts")).toBe("dht:// — Working");
+    expect(title("#tu")).toBe("dht:// — Working");
+  });
+
+  test("reports Disabled when every non-DHT tracker is disabled", () => {
+    load([disabled(OFF), working("dht://", DHT)]);
+    expect($("#ts").text()).toBe("Disabled");
+    expect(title("#ts")).toBe(OFF + " — Disabled\ndht:// — Working");
+    load([disabled(OFF)]);
+    expect($("#ts").text()).toBe("Disabled");
+  });
+
+  test("renders summary text without parsing HTML markup", () => {
+    const original = theUILang.trkFailedSummary;
+    theUILang.trkFailedSummary = "<b>%1</b> of %2 failed";
+    try {
+      load([failing(BAD, "offline")]);
+      expect($("#ts").text()).toBe("<b>1</b> of 1 failed");
+      expect($("#ts b")).toHaveLength(0);
+    } finally {
+      theUILang.trkFailedSummary = original;
+    }
+  });
+
   test("leaves the field to d.message when the daemon reports no tracker status", () => {
+    load([failing(BAD, "offline")]);
     theWebUI.systemInfo.rTorrent.trackerStatusCommands = [];
     load([[GOOD, HTTP, 1, 0, 0, 0, 0, 600, 0]]);
     expect($("#ts").text()).toBe("");
@@ -116,7 +145,6 @@ describe("General tab tracker tooltips", () => {
     ].join("\n");
     for (const selector of ["#tu", "#tu-label", "#ts", "#ts-label"])
       expect(title(selector)).toBe(lines);
-    expect($("#ts b")).toHaveLength(0);
   });
 
   test("put d.message on the first line of the status tooltip only", () => {

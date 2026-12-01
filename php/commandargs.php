@@ -9,6 +9,13 @@ class RtorrentCommandArguments
         return '"' . str_replace(['\\', '"'], ['\\\\', '\\"'], $value) . '"';
     }
 
+    // A condition: the getter's result is this literal string. cat= keeps
+    // the literal a value, so it must not start with '$' (isLiteral()).
+    public static function equals($getter, $value)
+    {
+        return 'equal=' . self::quote($getter) . ',' . self::quote('cat=' . self::quote($value));
+    }
+
     public static function isLiteral($value)
     {
         // The daemon evaluates a leading '$' after removing quotes; NUL ends

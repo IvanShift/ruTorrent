@@ -76,6 +76,8 @@ class RpcStringConsumersTest extends TestCase
         // names=1 file list reads the session and tied paths for its labels.
         'plugins/httprpc/action.php' => 33,
         'plugins/ratio/ratio.php' => 9,
+        // The guarded suppression write compares its reply to a fixed success value.
+        'plugins/retrackers/suppression.php' => 1,
         'plugins/retrackers/update.php' => 2,
         'plugins/rutracker_check/check.php' => 96,
         'plugins/rutracker_check/forumindex.php' => 16,
@@ -101,6 +103,8 @@ class RpcStringConsumersTest extends TestCase
         'plugins/autotools/hook_lib.php' => 1,
         'plugins/autotools/move_queue.php' => 1,
         'plugins/erasedata/removewithdata.php' => 1,
+        // Suppression's download filter: a hash, its marker and whether to read its trackers.
+        'plugins/retrackers/suppression.php' => 1,
     ];
     // Move's three inventory consumers delegate to that typed owner.
     // Keep these edges visible even though they no longer read flat ->val.

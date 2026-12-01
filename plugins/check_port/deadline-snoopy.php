@@ -19,11 +19,20 @@ function check_port_now()
 // Connecting a UDP socket only looks up a route; nothing is sent.
 function check_port_has_ipv6_route()
 {
-    $socket = @stream_socket_client('udp://[2001:db8::1]:9');
+    if (!function_exists('stream_socket_client')) {
+        return true;
+    }
+    try {
+        $socket = @stream_socket_client('udp://[2001:db8::1]:9');
+    } catch (Throwable $error) {
+        return true;
+    }
     if ($socket === false) {
         return false;
     }
-    fclose($socket);
+    if (is_resource($socket)) {
+        @fclose($socket);
+    }
     return true;
 }
 

@@ -13,7 +13,6 @@ for (const src of ["../lang/en.js", "../js/common.js", "../js/stable.js", "../js
 }
 
 const HASH = "A".repeat(40);
-const SECOND = "B".repeat(40);
 const URL = "http://tracker.example.invalid/announce";
 const STATUS = ["t.success_counter", "t.failed_counter", "t.success_time_last", "t.failed_time_last"];
 const MESSAGES = ["t.error_message", "t.warning_message"];
@@ -33,7 +32,6 @@ beforeEach(() => {
   theWebUI.trackers = {};
   theWebUI.torrents = {
     [HASH]: { msg: "Tracker: [original https://tracker.test/status]", comment: "" },
-    [SECOND]: { msg: "Tracker: [another status]", comment: "" },
   };
 });
 
@@ -102,6 +100,9 @@ test("uses the latest result, with disabled tracker and zero attempts taking pre
   expect(data[HASH].map(({ status }) => status)).toEqual([
     "Disabled", "Not announced", "Error: " + hostile,
     "Warning: " + hostile, "Working", "Working",
+  ]);
+  expect(data[HASH].map(({ failed }) => failed)).toEqual([
+    undefined, undefined, true, undefined, undefined, undefined,
   ]);
 
   const table = Object.create(dxSTable.prototype);
@@ -281,6 +282,30 @@ describe("a daemon that loses the status getters while the page is open", () => 
     expect(notices).toHaveBeenCalledTimes(1);
   });
 
+  test("recovers from XMLRPCProxy 403 rejection and -506 undefined-method fault over XMLRPC", () => {
+    const { sent } = transport;
+    theWebUI.getTrackers(HASH, true);
+    sent[0].fail(403, "<?xml version=\"1.0\"?><methodResponse><fault><value><struct>" +
+      "<member><name>faultCode</name><value><i4>-501</i4></value></member>" +
+      "<member><name>faultString</name><value><string>The command 't.multicall' was rejected by this server.</string></value></member>" +
+      "</struct></value></fault></methodResponse>");
+    expect(sent).toHaveLength(2);
+    expect(asks(sent[1].body, ALL)).toBe(false);
+    sent[1].ok(plainReply(5));
+    expect(theWebUI.trackers[HASH][0].seeds).toBe("5");
+    expect(theWebUI.trackers[HASH][0].status).toBe("");
+    expect(notices).not.toHaveBeenCalled();
+
+    theWebUI.systemInfo.rTorrent.trackerStatusCommands = ALL;
+    theWebUI.getTrackers(HASH, true);
+    sent[2].ok(fault(-506, "Method 't.error_message' not defined"));
+    expect(sent).toHaveLength(4);
+    expect(asks(sent[3].body, ALL)).toBe(false);
+    sent[3].ok(plainReply(6));
+    expect(theWebUI.trackers[HASH][0].seeds).toBe("6");
+    expect(notices).not.toHaveBeenCalled();
+  });
+
   test("does the same through httprpc", () => {
     const { sent } = transport;
     const oldXMLRPCMountPoint = theURLs.XMLRPCMountPoint;
@@ -304,9 +329,24 @@ describe("a daemon that loses the status getters while the page is open", () => 
 
       theWebUI.systemInfo.rTorrent.trackerStatusCommands = ALL;
       theWebUI.getTrackers(HASH, true);
-      sent[3].fail(500, "Could not reach rTorrent over XMLRPC. Is rTorrent running?");
-      expect(sent).toHaveLength(4);
+      sent[3].fail(403, "Refused: this server does not allow t.error_message on this connection.");
+      expect(sent).toHaveLength(5);
+      expect(new URLSearchParams(sent[4].body).getAll("cmd")).toEqual([]);
+      sent[4].ok(reply(9));
+      expect(theWebUI.trackers[HASH][0].seeds).toBe(9);
+      expect(notices).not.toHaveBeenCalled();
+
+      theWebUI.systemInfo.rTorrent.trackerStatusCommands = ALL;
+      theWebUI.getTrackers(HASH, true);
+      sent[5].fail(403, "Refused: this server does not allow t.scrape_counter on this connection.");
+      expect(sent).toHaveLength(6);
       expect(notices).toHaveBeenCalledTimes(1);
+      expect(theWebUI.systemInfo.rTorrent.trackerStatusCommands).toEqual(ALL);
+
+      theWebUI.getTrackers(HASH, true);
+      sent[6].fail(500, "Could not reach rTorrent over XMLRPC. Is rTorrent running?");
+      expect(sent).toHaveLength(7);
+      expect(notices).toHaveBeenCalledTimes(2);
       expect(theWebUI.systemInfo.rTorrent.trackerStatusCommands).toEqual(ALL);
     } finally {
       theURLs.XMLRPCMountPoint = oldXMLRPCMountPoint;

@@ -14,4 +14,8 @@
  theUILang.retrackersEnqueueRefusals	= "Retrackers：工作階段儲存空間拒絕將 %s 個種子加入佇列。請修復工作階段儲存空間，然後在伺服器上執行 %s 檢查候選種子，再加上 --apply 重新執行該命令。現有種子的中繼資料會保留。";
  theUILang.retrackersTerminalJobs	= "Retrackers：佇列中已有 %s 項工作用完重試次數。這些工作將不再自動重試。排除問題後，請在伺服器上執行 %s 查看清單。若要重設其中一項工作，請加上清單中對應的雜湊值與 --apply 選項，再次執行該指令。";
 
+ theUILang.retrackersSuppress	= "不向相符的 Tracker 傳送通告";
+ theUILang.retrackersSuppressPatterns	= "要停用的 Tracker URL 比對模式";
+ theUILang.retrackersSuppressFailed	= "無法套用 Tracker 停用設定。";
+
 thePlugins.get("retrackers").langLoaded();

@@ -14,4 +14,8 @@
  theUILang.retrackersEnqueueRefusals	= "Retrackers : le stockage de session a refusé de mettre en file d’attente %s torrent(s). Réparez le stockage de session, puis exécutez %s sur le serveur pour examiner les torrents concernés et relancez la commande avec --apply. Les métadonnées des torrents existants sont conservées.";
  theUILang.retrackersTerminalJobs	= "Retrackers : nombre de tâches en file d’attente ayant épuisé leurs tentatives : %s. Elles ne seront plus relancées automatiquement. Après avoir corrigé la cause du problème, exécutez %s sur le serveur pour les lister. Pour réinitialiser une tâche, relancez la commande avec une empreinte de la liste et l’option --apply.";
 
+ theUILang.retrackersSuppress	= "Ne pas envoyer d’annonces aux trackers correspondants";
+ theUILang.retrackersSuppressPatterns	= "Motifs d’URL des trackers à désactiver";
+ theUILang.retrackersSuppressFailed	= "Impossible d’appliquer la désactivation des trackers.";
+
 thePlugins.get("retrackers").langLoaded();

@@ -14,4 +14,8 @@
  theUILang.retrackersEnqueueRefusals	= "Retrackers: magazyn sesji odmówił dodania do kolejki torrentów w liczbie %s. Napraw magazyn sesji, następnie uruchom %s na serwerze, aby przejrzeć kwalifikujące się torrenty, i ponownie uruchom polecenie z opcją --apply. Metadane istniejących torrentów zostają zachowane.";
  theUILang.retrackersTerminalJobs	= "Retrackers: liczba zadań w kolejce, dla których wyczerpano limit ponowień: %s. Zadania te nie będą już ponawiane automatycznie. Po usunięciu przyczyny uruchom na serwerze %s, aby wyświetlić listę. Aby zresetować wybrane zadanie, uruchom polecenie ponownie z jego hashem z listy i opcją --apply.";
 
+ theUILang.retrackersSuppress	= "Nie wysyłaj zgłoszeń do pasujących trackerów";
+ theUILang.retrackersSuppressPatterns	= "Wzorce adresów URL trackerów do wyłączenia";
+ theUILang.retrackersSuppressFailed	= "Nie udało się zastosować wyłączenia trackerów.";
+
 thePlugins.get("retrackers").langLoaded();

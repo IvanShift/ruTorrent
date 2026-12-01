@@ -427,19 +427,24 @@ class rTorrentSettings
         return($cmd);
     }
     /**
-     * Select the required counters and timestamps, plus available message getters.
+     * Select the required counters and timestamps, plus message getters both
+     * listed by the daemon and permitted by XMLRPCProxy for its version.
      *
+     * @param int|null $version packed rTorrent version
      * @param array|null $methods the method names the daemon listed
      * @return string[]
      */
-    public static function getTrackerStatusCommands($methods)
+    public static function getTrackerStatusCommands($version, $methods)
     {
         $commands = ['t.success_counter', 't.failed_counter', 't.success_time_last', 't.failed_time_last'];
         if (!is_array($methods) || array_diff($commands, $methods)) {
             return [];
         }
+        if (!class_exists('XMLRPCProxy', false)) {
+            require_once(__DIR__ . '/xmlrpc_proxy.php');
+        }
         foreach (['t.error_message', 't.warning_message'] as $getter) {
-            if (in_array($getter, $methods, true)) {
+            if (in_array($getter, $methods, true) && XMLRPCProxy::nativeOnDaemon($getter, $version)) {
                 $commands[] = $getter;
             }
         }

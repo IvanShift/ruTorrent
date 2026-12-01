@@ -14,4 +14,8 @@
  theUILang.retrackersEnqueueRefusals	= "Retrackere: øktlageret avviste å legge %s torrenter i kø. Reparer øktlageret, kjør deretter %s på serveren for å gå gjennom aktuelle torrenter, og kjør kommandoen på nytt med --apply. Metadataene til eksisterende torrenter beholdes.";
  theUILang.retrackersTerminalJobs	= "Retrackere: Antall oppgaver i køen som har brukt opp forsøkene sine: %s. De blir ikke forsøkt på nytt automatisk. Rett årsaken, og kjør deretter %s på serveren for å se listen. Kjør kommandoen på nytt med en hash fra listen og --apply for å tilbakestille den aktuelle oppgaven.";
 
+ theUILang.retrackersSuppress	= "Ikke kunngjør til samsvarende sporere";
+ theUILang.retrackersSuppressPatterns	= "URL-mønstre for sporere som skal deaktiveres";
+ theUILang.retrackersSuppressFailed	= "Kunne ikke deaktivere sporere.";
+
 thePlugins.get("retrackers").langLoaded();

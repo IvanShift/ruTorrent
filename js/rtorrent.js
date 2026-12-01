@@ -315,12 +315,20 @@ rTorrentStub.prototype.getTrackerStatusCommands = function()
 }
 
 // A daemon replaced by an older build while the page is open lacks getters it
-// listed at load. A fault naming one of them drops them for the rest of the page.
+// listed at load, or the proxy refuses them for the older daemon version. Drop
+// them for the rest of the page and retry the plain tracker request once.
 rTorrentStub.prototype.dropTrackerStatusCommands = function(fault)
 {
 	const commands = this.trackerStatusCommands;
-	if ((this.action !== "gettrackers") || !commands?.length || (typeof fault !== "string") ||
-		!fault.includes("does not exist") || !commands.some((name) => fault.includes('"' + name + '"')))
+	if ((this.action !== "gettrackers") || !commands?.length || (typeof fault !== "string"))
+		return(false);
+	const lower = fault.toLowerCase();
+	const missing = (fault.includes("does not exist") && commands.some((name) => fault.includes('"' + name + '"'))) ||
+		commands.some((name) =>
+			lower.includes("method '" + name.toLowerCase() + "' not defined") ||
+			fault.includes("Refused: this server does not allow " + name + " on this connection.")) ||
+		fault.includes("The command 't.multicall' was rejected by this server.");
+	if (!missing)
 		return(false);
 	theWebUI.systemInfo.rTorrent.trackerStatusCommands = [];
 	return(true);

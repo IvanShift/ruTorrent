@@ -14,4 +14,8 @@
  theUILang.retrackersEnqueueRefusals	= "Retrackers: o armazenamento da sessão recusou colocar %s torrent(s) na fila de espera. Repara o armazenamento da sessão, executa %s no servidor para rever os candidatos e volta a executar o comando com --apply. Os metadados dos torrents existentes são mantidos.";
  theUILang.retrackersTerminalJobs	= "Retrackers: tarefas em fila de espera que esgotaram as tentativas: %s. Estas tarefas já não serão repetidas automaticamente. Depois de resolveres o problema, executa %s no servidor para veres a lista. Para repor uma tarefa, volta a executar o comando com o hash correspondente da lista e a opção --apply.";
 
+ theUILang.retrackersSuppress	= "Não enviar anúncios aos trackers correspondentes";
+ theUILang.retrackersSuppressPatterns	= "Padrões de URL dos trackers a desativar";
+ theUILang.retrackersSuppressFailed	= "Não foi possível aplicar a desativação dos trackers.";
+
 thePlugins.get("retrackers").langLoaded();

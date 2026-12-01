@@ -13,16 +13,19 @@ class TrackerStatusCapabilityTest extends TestCase
     {
         $counters = self::COUNTERS;
         $all = array_merge($counters, self::MESSAGES);
-        $this->assertEquals($counters, rTorrentSettings::getTrackerStatusCommands($counters));
-        $this->assertEquals($all, rTorrentSettings::getTrackerStatusCommands($all));
+        foreach ([0x0908, 0x101c] as $version) {
+            $this->assertEquals($counters, rTorrentSettings::getTrackerStatusCommands($version, $all));
+        }
+        $this->assertEquals($counters, rTorrentSettings::getTrackerStatusCommands(0x101d, $counters));
+        $this->assertEquals($all, rTorrentSettings::getTrackerStatusCommands(0x101d, $all));
         $this->assertEquals(
             array_merge($counters, ['t.warning_message']),
-            rTorrentSettings::getTrackerStatusCommands(array_merge($counters, ['t.warning_message'])),
+            rTorrentSettings::getTrackerStatusCommands(0x101d, array_merge($counters, ['t.warning_message'])),
         );
         foreach ($counters as $missing) {
-            $this->assertEquals([], rTorrentSettings::getTrackerStatusCommands(array_diff($all, [$missing])));
+            $this->assertEquals([], rTorrentSettings::getTrackerStatusCommands(0x101d, array_diff($all, [$missing])));
         }
-        $this->assertEquals([], rTorrentSettings::getTrackerStatusCommands(null));
+        $this->assertEquals([], rTorrentSettings::getTrackerStatusCommands(0x101d, null));
     }
 
     public function testBrowserBootstrapIncludesTrackerStatusCommandsFromTheDaemon()
@@ -31,9 +34,9 @@ class TrackerStatusCapabilityTest extends TestCase
         foreach ([
             'modern' => ['0.16.29', array_reverse($modern), $modern],
             'legacy' => ['0.9.8', self::COUNTERS, self::COUNTERS],
-            // The getters and their safe marking arrived in one rtorrent commit,
-            // so a listed getter is usable whatever version the build reports.
-            'listed' => ['0.16.28', $modern, $modern],
+            // XMLRPCProxy restricts t.error_message and t.warning_message to 0.16.29;
+            // pre-0.16.29 daemons must not advertise getters the proxy will refuse.
+            'pre-0.16.29-listed' => ['0.16.28', $modern, self::COUNTERS],
             'absent' => ['0.16.29', [], []],
             'invalid inventory' => ['0.16.29', array_merge($modern, [1]), []],
         ] as $case => [$version, $methods, $expected]) {

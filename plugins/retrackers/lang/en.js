@@ -14,4 +14,8 @@
  theUILang.retrackersEnqueueRefusals	= "Retrackers: session storage refused queue admission for %s torrent(s). Repair session storage, then run %s on the server to review candidates and rerun with --apply. Existing torrent metadata is preserved.";
  theUILang.retrackersTerminalJobs	= "Retrackers: queued jobs that used up their retries: %s. They are no longer retried automatically. After fixing the cause, run %s on the server to list them, then rerun it with a listed hash and --apply to reset one.";
 
+ theUILang.retrackersSuppress	= "Do not announce to matching trackers";
+ theUILang.retrackersSuppressPatterns	= "Tracker URL patterns to suppress";
+ theUILang.retrackersSuppressFailed	= "Could not apply tracker suppression.";
+
 thePlugins.get("retrackers").langLoaded();

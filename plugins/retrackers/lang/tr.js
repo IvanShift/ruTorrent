@@ -16,4 +16,8 @@
  theUILang.retrackersTerminalJobs	= "Retracker'lar: Kuyrukta yeniden deneme hakkı tükenen görev sayısı: %s. Bu görevler artık otomatik olarak yeniden denenmez. Sorunun nedenini giderdikten sonra listeyi görmek için sunucuda %s komutunu çalıştırın. Bir görevi sıfırlamak için komutu listedeki ilgili karma değeri ve --apply seçeneğiyle yeniden çalıştırın.";
 
 
+ theUILang.retrackersSuppress	= "Eşleşen izleyicilere duyuru gönderme";
+ theUILang.retrackersSuppressPatterns	= "Devre dışı bırakılacak izleyici URL kalıpları";
+ theUILang.retrackersSuppressFailed	= "İzleyiciler devre dışı bırakılamadı.";
+
 thePlugins.get("retrackers").langLoaded();

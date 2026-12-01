@@ -14,4 +14,8 @@
  theUILang.retrackersEnqueueRefusals	= "Retrackers: Sessionslageret afviste at sætte %s torrents i kø. Reparer sessionslageret, kør derefter %s på serveren for at gennemgå kandidaterne, og kør kommandoen igen med --apply. Metadata for eksisterende torrents bevares.";
  theUILang.retrackersTerminalJobs	= "Retrackers: Antal opgaver i køen, der har opbrugt alle forsøg: %s. Systemet forsøger ikke længere at køre dem automatisk. Ret årsagen, og kør derefter %s på serveren for at få vist listen. Nulstil en opgave ved at køre kommandoen igen med en hash fra listen og --apply.";
 
+ theUILang.retrackersSuppress	= "Annoncér ikke til matchende trackere";
+ theUILang.retrackersSuppressPatterns	= "URL-mønstre for trackere, der skal undertrykkes";
+ theUILang.retrackersSuppressFailed	= "Kunne ikke anvende undertrykkelse af trackere.";
+
 thePlugins.get("retrackers").langLoaded();

@@ -1249,7 +1249,7 @@ final class RetrackersLifecycleCallbacks extends RetrackersLifecycleCallback
 
     private static function downloadEquals($getter, $value)
     {
-        return('equal=' . self::q($getter) . ',' . self::q('cat=' . self::q($value)));
+        return(RtorrentCommandArguments::equals($getter, $value));
     }
 
     private static function downloadIntegerEquals($getter, $value)
@@ -3134,13 +3134,32 @@ final class RetrackersPostEraseObligation
         $this->rollback = $rollback;
     }
 
-    public static function nativeWorkerCommands(array $snapshot, &$failure)
-    {
+    public static function nativeWorkerCommands(
+        array $snapshot,
+        &$failure,
+        array $projection = [],
+        $settings = null,
+        $user = null
+    ) {
         $failure = 'runtime-value-unrepresentable';
         if (!isset($snapshot['scalar'], $snapshot['generic_map'])
             || !is_array($snapshot['scalar']) || !is_array($snapshot['generic_map'])
             || !isset($snapshot['scalar']['directory_base'])) {
             return(false);
+        }
+        $trackers = [];
+        $policy = self::suppressionPolicy($snapshot, $settings, $user);
+        if ($policy !== null) {
+            $source = self::sourceTrackerState($snapshot, $failure, true);
+            $candidate = $source === false ? false
+                : self::candidateTrackerState($snapshot, $projection, $source, $failure);
+            if ($candidate === false || !self::projectSuppression($snapshot, $source, $candidate, $policy)) {
+                return(false);
+            }
+            $trackers = self::trackerCommands($candidate['enabled'], $failure);
+            if ($trackers === false) {
+                return(false);
+            }
         }
         $scalar = self::scalarCommands($snapshot['scalar']);
         $generic = self::genericCommands(
@@ -3152,7 +3171,7 @@ final class RetrackersPostEraseObligation
             return(false);
         }
         $failure = null;
-        return(array_merge($scalar, $generic));
+        return(array_merge($scalar, $generic, $trackers));
     }
 
     public static function additionsEligible(array $tiers)
@@ -3281,7 +3300,9 @@ final class RetrackersPostEraseObligation
         array $snapshot,
         array $projection,
         $daemonCap,
-        &$failure = null
+        &$failure = null,
+        $settings = null,
+        $user = null
     ) {
         $failure = null;
         if (!is_string($tx) || preg_match('/^[0-9a-f]{32}$/D', $tx) !== 1
@@ -3308,6 +3329,12 @@ final class RetrackersPostEraseObligation
         if ($candidateTrackers === false) {
             return(false);
         }
+        $candidateSnapshot = $snapshot;
+        $policy = self::suppressionPolicy($snapshot, $settings, $user);
+        if ($policy !== null && !self::projectSuppression($candidateSnapshot, $sourceTrackers, $candidateTrackers, $policy)) {
+            $failure = 'candidate-tracker-projection-failed';
+            return(false);
+        }
         $rollbackTrackers = $sourceTrackers;
         unset($rollbackTrackers['state_by_url']);
         $candidateProof = $stage->candidate();
@@ -3323,7 +3350,7 @@ final class RetrackersPostEraseObligation
         $candidateCommands = self::creationCommands(
             $tx,
             'candidate',
-            $snapshot,
+            $candidateSnapshot,
             $candidateTrackers,
             $failure,
         );
@@ -3375,7 +3402,7 @@ final class RetrackersPostEraseObligation
             'candidate',
             $candidateProof['capability'],
             $loadMethod,
-            $snapshot,
+            $candidateSnapshot,
             $candidateTrackers,
             $candidateCommands,
             $failure,
@@ -3486,6 +3513,51 @@ final class RetrackersPostEraseObligation
             && count($this->candidate->validPrefixes()) > 0
             && count($this->rollback->validPrefixes()) > 0
             && $this->candidate->wire() !== '' && $this->rollback->wire() !== '');
+    }
+
+    private static function suppressionPolicy(array $snapshot, $settings, $user)
+    {
+        if (!is_string($user)) {
+            return(null);
+        }
+        require_once(__DIR__ . '/suppression.php');
+        $key = RetrackersSuppression::marker($user);
+        $patterns = RetrackersSuppression::activePatterns($settings);
+        foreach (($snapshot['generic_map'] ?? []) as $index => $pair) {
+            if (($pair['name'] ?? null) === $key) {
+                return(['key' => $key, 'index' => $index, 'saved' => $pair['value'] ?? null, 'patterns' => $patterns]);
+            }
+        }
+        return($patterns === [] ? null : ['key' => $key, 'index' => null, 'saved' => '', 'patterns' => $patterns]);
+    }
+
+    private static function projectSuppression(array &$snapshot, array $source, array &$candidate, array $policy)
+    {
+        $patterns = $policy['patterns'];
+        if (!is_array($patterns) || !RetrackersSuppression::validPatterns($patterns)) {
+            return(false);
+        }
+        $sourceByUrl = array_column($source['enabled'], null, 'url');
+        $candidateCounts = array_column($candidate['enabled'], 'multiplicity', 'url');
+        $saved = RetrackersSuppression::projectOwnership($policy['saved'], $sourceByUrl, $candidateCounts);
+        if ($saved === false) {
+            return(false);
+        }
+        foreach ($candidate['enabled'] as &$tracker) {
+            $url = $tracker['url'];
+            if (!isset($sourceByUrl[$url]) && $tracker['state'] === '1'
+                && RetrackersSuppression::matches($url, $patterns)) {
+                $tracker['state'] = '0';
+                $saved .= str_repeat($url . ' ', $tracker['multiplicity']);
+            }
+        }
+        unset($tracker);
+        if ($policy['index'] !== null) {
+            $snapshot['generic_map'][$policy['index']]['value'] = $saved;
+        } elseif ($saved !== '') {
+            $snapshot['generic_map'][] = ['name' => $policy['key'], 'value' => $saved];
+        }
+        return(true);
     }
 
     private static function representable($value)
@@ -3925,11 +3997,7 @@ final class RetrackersPostEraseObligation
                 return(false);
             }
             $last = $entry['url'];
-            $match = 'equal=' . rTorrent::quoteCommandArg('t.url=') . ','
-                . rTorrent::quoteCommandArg('cat=' . self::q($entry['url']));
-            $action = 'branch=' . rTorrent::quoteCommandArg($match) . ','
-                . rTorrent::quoteCommandArg($entry['state'] === '1' ? 't.enable=' : 't.disable=') . ','
-                . rTorrent::quoteCommandArg('cat=');
+            $action = RetrackersTrackerURL::switchAction($entry['url'], $entry['state'] === '1');
             $commands[] = 't.multicall=,' . rTorrent::quoteCommandArg($action);
         }
         return($commands);
@@ -3958,7 +4026,7 @@ final class RetrackersPostEraseObligation
 
     private static function stringEquals($getter, $value)
     {
-        return('equal=' . self::q($getter) . ',' . self::q('cat=' . self::q($value)));
+        return(RtorrentCommandArguments::equals($getter, $value));
     }
 
     private static function integerEquals($getter, $value)
@@ -13419,6 +13487,8 @@ class RetrackersRecoveryCoordinator
                 $adapter,
                 $snapshotService,
                 $php,
+                $trks,
+                $user,
             ));
         }
         $projection = isset($prep['projection']) && is_array($prep['projection'])
@@ -13491,6 +13561,8 @@ class RetrackersRecoveryCoordinator
             $projection,
             $daemonCap,
             $obligationFailure,
+            $trks,
+            $user,
         );
         if ($obligation === false) {
             return(self::finishPreFenceFailure(
@@ -13739,6 +13811,9 @@ class RetrackersRecoveryCoordinator
     {
         // A parked unknown outcome sends no RPC. Keep its recovery ownership,
         // while allowing unrelated torrents to use the bounded worker slots.
+        if (class_exists('RetrackersSuppression', false)) {
+            RetrackersSuppression::parkWorker();
+        }
         if (class_exists('RetrackersWorkerSlots', false)) {
             RetrackersWorkerSlots::releaseCurrent();
         }
@@ -14298,7 +14373,9 @@ class RetrackersRecoveryCoordinator
         $prep,
         $adapter,
         $snapshotService,
-        $php
+        $php,
+        $settings,
+        $user
     ) {
         $failure = null;
         if (!self::retryPreflightRead(function (&$reason) use ($adapter) {
@@ -14309,6 +14386,9 @@ class RetrackersRecoveryCoordinator
         $commands = RetrackersPostEraseObligation::nativeWorkerCommands(
             $snapshot,
             $failure,
+            $prep['projection'] ?? [],
+            $settings,
+            $user,
         );
         if ($commands === false) {
             return(self::finishPreFenceFailure($failure, $tx, $hash, $handoff, $localId, $adapter));
@@ -14565,7 +14645,6 @@ function retrackersQueuedWorkerAdmitted($cli, $adapter, $cache, $now)
 
 function retrackersCliMain($cli)
 {
-    $trks = rRetrackers::load();
     $adapter = new RetrackersWorkerRpcAdapter($cli['hash'], $cli['user']);
     if (!retrackersQueuedWorkerAdmitted($cli, $adapter, new rCache(), time())) {
         return(1);
@@ -14573,6 +14652,15 @@ function retrackersCliMain($cli)
     require_once(__DIR__ . '/workers.php');
     global $scgi_host, $scgi_port;
     $failure = null;
+    $cancel = function ($reason) use ($cli, $adapter) {
+        RetrackersRecoveryCoordinator::cancelBeforeStart(
+            $cli['hash'],
+            $cli['handoff'],
+            $cli['local_id'],
+            $adapter,
+            $reason,
+        );
+    };
     $lease = RetrackersWorkerSlots::acquire(
         FileUtil::getTempDirectory(),
         (string) $scgi_host . ':' . (string) $scgi_port,
@@ -14582,29 +14670,25 @@ function retrackersCliMain($cli)
         FileUtil::toLog('retrackers-worker-slots: ' . $failure . '; pool='
             . json_encode(RetrackersWorkerSlots::diagnosticPoolPath())
             . '; expected private pool 0700 and stable locks 0600; original claim cancellation follows');
-        RetrackersRecoveryCoordinator::cancelBeforeStart(
-            $cli['hash'],
-            $cli['handoff'],
-            $cli['local_id'],
-            $adapter,
-            $failure,
-        );
+        $cancel($failure);
         return(1);
     }
     RetrackersWorkerSlots::retainCurrent($lease);
     try {
-        $res = retrackersRunRecoveryWorker(
-            $cli['hash'],
-            $cli['user'],
-            $cli['handoff'],
-            $cli['state'],
-            $cli['local_id'],
-            $adapter,
-            null,
-            null,
-            $trks,
-            Utility::getPHP(),
-        );
+        $res = RetrackersSuppression::runWorker(function ($settings) use ($cli, $adapter) {
+            return(retrackersRunRecoveryWorker(
+                $cli['hash'],
+                $cli['user'],
+                $cli['handoff'],
+                $cli['state'],
+                $cli['local_id'],
+                $adapter,
+                null,
+                null,
+                $settings,
+                Utility::getPHP(),
+            ));
+        }, $cancel);
         return($res ? 0 : 1);
     } finally {
         RetrackersWorkerSlots::releaseCurrent();

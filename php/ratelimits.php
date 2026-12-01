@@ -60,11 +60,9 @@ final class RateLimits
 
     public static function restore($daemonAvailable, $schedulerActive)
     {
-        $profile = User::getUser();
         if (!$daemonAvailable) {
             try {
-                if ($schedulerActive || array_intersect_key(self::load(self::sharedCache(false)), self::SETTERS)
-                    || array_intersect_key(self::load(new rCache('', false)), self::SETTERS)) {
+                if ($schedulerActive || array_intersect_key(self::load(self::sharedCache(false)), self::SETTERS)) {
                     FileUtil::toLog('rate-limits: startup-daemon-unavailable');
                 }
             } catch (Throwable $error) {
@@ -72,10 +70,8 @@ final class RateLimits
             }
             return;
         }
-        self::withLock(function () use ($schedulerActive, $profile) {
-            $shared = $schedulerActive ? [] : self::savedRates(self::sharedCache(false));
-            $legacy = $schedulerActive ? [] : self::savedRates(new rCache('', false));
-            $rates = array_replace($legacy, $shared);
+        self::withLock(function () use ($schedulerActive) {
+            $rates = $schedulerActive ? [] : self::savedRates(self::sharedCache(false));
             if (!$schedulerActive && !$rates) {
                 return;
             }
@@ -84,17 +80,9 @@ final class RateLimits
                 FileUtil::toLog('rate-limits: startup-marker-unknown');
                 return;
             }
-            if ($marker) {
-                $rates = $shared;
-            } else {
+            if (!$marker) {
                 $reason = self::claimBoot($rates) ?? ($schedulerActive ? 'scheduler-active' : 'restored');
                 FileUtil::toLog('rate-limits: startup-' . $reason);
-                if ($reason === 'claimed-elsewhere') {
-                    $rates = $shared;
-                }
-            }
-            if (array_diff_assoc($legacy, $rates)) {
-                FileUtil::toLog('rate-limits: startup-profile-skipped profile=' . ($profile === '' ? '(default)' : $profile));
             }
         });
     }

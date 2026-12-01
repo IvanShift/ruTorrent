@@ -143,7 +143,7 @@ function check_port_request_timeout($deadline, $max_timeout)
 
 function check_port_deadline_result($ip_version, $ip)
 {
-    error_log("check_port: IPv{$ip_version} skipped: shared deadline exhausted");
+    check_port_log("IPv{$ip_version} skipped: shared deadline exhausted");
     if ($ip === null && $ip_version == '6' && !check_port_has_ipv6_route()) {
         return ["ip" => "-", "status" => -1];
     }
@@ -164,7 +164,7 @@ if (isset($_POST['setport'])) {
             $sreq = new rXMLRPCRequest(new rXMLRPCCommand("network.listen.port.set", ["", $newport]));
             $sreq->success();
         } catch (Throwable $error) {
-            check_port_cache_log('check_port: set port reply unavailable');
+            check_port_log('set port reply unavailable (' . $error->getMessage() . ')');
         }
         $live = check_port_live_settings();
         $setPortUnknown = $live === null;
@@ -201,7 +201,11 @@ try {
     $digest = function_exists('hash') ? hash('sha256', $login) : null;
     if (is_string($digest) && strlen($digest) === 64) {
         $cache = new rCache();
-        $cacheKey = [$login, $ports, $ip_glob, $currentUseWebsiteIPv4,
+        // check_port_cache_response() reads the ports (1) and the families this server cannot check (2).
+        $cacheKey = [$login, $ports,
+            ['ipv4' => $currentUseWebsiteIPv4 === false,
+                'ipv6' => $currentUseWebsiteIPv6 === false || !check_port_has_ipv6_route()],
+            $ip_glob, $currentUseWebsiteIPv4,
             $currentUseWebsiteIPv6, $currentFailoverProvidersIPv4, $currentFailoverProvidersIPv6,
             $currentCheckPortTimeout];
         $cacheName = 'check-port-' . $digest . '.dat';
@@ -215,10 +219,10 @@ try {
             CachedEcho::send(JSON::safeEncode($cachedResponse), "application/json");
         }
     } else {
-        check_port_cache_log('check_port: result cache identity unavailable');
+        check_port_log('result cache identity unavailable');
     }
 } catch (Throwable $error) {
-    check_port_cache_log('check_port: result cache unavailable');
+    check_port_log('result cache unavailable (' . $error->getMessage() . ')');
 }
 
 $response = [
@@ -251,7 +255,7 @@ if ($currentUseWebsiteIPv6 !== false) {
     $response["ipv6_status"] = $ipv6_result["status"];
 }
 
-if ($generation !== null && $confirmed && ($response['ipv4_status'] > 0 || $response['ipv6_status'] > 0)) {
+if ($generation !== null && $confirmed) {
     check_port_cache_finish($cache, $cacheName, $cacheKey, $generation, $response);
 }
 CachedEcho::send(JSON::safeEncode($response), "application/json");

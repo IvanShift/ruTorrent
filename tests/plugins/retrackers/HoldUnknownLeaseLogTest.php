@@ -2,7 +2,8 @@
 
 // The production park is intentionally indefinite: an unknown daemon receipt
 // must retain the lease. A direct PHP child proves the log appears once while
-// that child is still parked, then the test terminates only its own process.
+// that child is still parked and holds the parked lock instead of the worker
+// lock, then the test terminates only its own process.
 $root = sys_get_temp_dir() . '/rutorrent-retrackers-park-' . getmypid();
 if (!@mkdir($root, 0700)) {
     throw new RuntimeException('Unable to create private park test directory');
@@ -11,17 +12,24 @@ $script = $root . '/park.php';
 $log = $root . '/app.log';
 $stdout = $root . '/stdout';
 $stderr = $root . '/stderr';
+$lockPath = $root . '/settings/retrackers-suppression.lock';
+$parkedPath = $root . '/settings/retrackers-parked.lock';
+mkdir(dirname($lockPath), 0700);
 $update = realpath(__DIR__ . '/../../../plugins/retrackers/update.php');
+$suppression = dirname($update) . '/suppression.php';
+$cache = realpath(__DIR__ . '/../../../php/cache.php');
 $source = '<?php' . "\n"
     . 'define("RETRACKERS_IMPORT_ONLY", true);' . "\n"
-    . 'class FileUtil { public static function toLog($line) {' . "\n"
-    . '    file_put_contents($GLOBALS["park_log"], $line . "\\n", FILE_APPEND);' . "\n"
-    . '} }' . "\n"
-    . '$GLOBALS["park_log"] = $argv[1];' . "\n"
+    . '$_ENV["RU_PROFILE_PATH"] = dirname($argv[1]); $_ENV["RU_LOG_FILE"] = $argv[1];' . "\n"
+    . '$_ENV["RU_PROFILE_MASK"] = "0770"; umask(0077);' . "\n"
     . 'require ' . var_export($update, true) . ';' . "\n"
-    . '$method = new ReflectionMethod("RetrackersRecoveryCoordinator", "holdUnknownLease");' . "\n"
-    . 'if (PHP_VERSION_ID < 80100) $method->setAccessible(true);' . "\n"
-    . '$method->invoke(null);' . "\n";
+    . 'require ' . var_export($suppression, true) . ';' . "\n"
+    . 'require ' . var_export($cache, true) . ';' . "\n"
+    . 'RetrackersSuppression::withLock(function () {' . "\n"
+    . '    $method = new ReflectionMethod("RetrackersRecoveryCoordinator", "holdUnknownLease");' . "\n"
+    . '    if (PHP_VERSION_ID < 80100) $method->setAccessible(true);' . "\n"
+    . '    $method->invoke(null);' . "\n"
+    . '}, true);' . "\n";
 file_put_contents($script, $source);
 $descriptors = [
     0 => ['file', '/dev/null', 'r'],
@@ -51,6 +59,25 @@ try {
         throw new RuntimeException('The parked worker wrote no visible lease outcome: '
             . (string) @file_get_contents($stderr));
     }
+    $check = fopen($lockPath, 'r+');
+    try {
+        if (!flock($check, LOCK_EX | LOCK_NB)) {
+            throw new RuntimeException('A parked worker prevents settings apply from acquiring its lock');
+        }
+        if ((fileperms($lockPath) & 0777) !== 0660) {
+            throw new RuntimeException('The worker lock did not use the shared profile mode');
+        }
+    } finally {
+        fclose($check);
+    }
+    $parked = fopen($parkedPath, 'r+');
+    try {
+        if (flock($parked, LOCK_EX | LOCK_NB)) {
+            throw new RuntimeException('A parked worker does not keep Off pending through its parked lock');
+        }
+    } finally {
+        fclose($parked);
+    }
     usleep(600000);
     $content = (string) file_get_contents($log);
     if (substr_count($content, $expected) !== 1
@@ -72,9 +99,10 @@ try {
         }
         proc_close($process);
     }
-    foreach ([$script, $log, $stdout, $stderr] as $path) {
+    foreach ([$script, $log, $stdout, $stderr, $lockPath, $parkedPath] as $path) {
         @unlink($path);
     }
+    @rmdir(dirname($lockPath));
     @rmdir($root);
 }
 if ($failure !== null) {

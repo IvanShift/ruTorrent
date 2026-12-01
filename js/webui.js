@@ -2456,8 +2456,10 @@ var theWebUI = {
 	{
 		if (!trackers.some((trk) => trk.state))
 			return "";
-		const counted = trackers.filter((trk) =>
-			trk.state !== "disabled" && theFormatter.trackerType(trk.type) !== "dht");
+		const real = trackers.filter((trk) => theFormatter.trackerType(trk.type) !== "dht");
+		const counted = real.filter((trk) => trk.state !== "disabled");
+		if (!counted.length)
+			return real.length ? theUILang.Disabled : "";
 		for (const [state, text] of [
 			["error", theUILang.trkFailedSummary],
 			["warning", theUILang.trkWarningSummary],

@@ -4,6 +4,13 @@ require_once(__DIR__ . '/../../php/TestCase.php');
 require_once(__DIR__ . '/../../../plugins/check_port/ports.php');
 require_once(__DIR__ . '/../../../plugins/check_port/result-cache.php');
 
+class Snoopy
+{
+    public $proxy_host;
+    public function __construct() {}
+}
+require_once(__DIR__ . '/../../../plugins/check_port/deadline-snoopy.php');
+
 class PortSelectionTest extends TestCase
 {
     public function testFamilyOverridesSelectAdvertisedPorts()
@@ -185,7 +192,7 @@ class JSON
         return json_encode($value);
     }
 }
-function get_and_check_ip($version, $provider, $ip, $port, $timeout)
+function get_and_check_ip($version, $provider, $ip, $port, $deadline, $maxTimeout)
 {
     $GLOBALS['checkPortProbePorts'][$version] = $port;
     return ['ip' => '127.0.0.1', 'status' => 2];

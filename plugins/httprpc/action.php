@@ -172,11 +172,14 @@ function makeMulticall($cmds, $hash, $add, $prefix, &$req = null)
 // loaded, and a daemon replaced since may lack them.
 function lacksAddedCommand($req, $add)
 {
-    if (!$req->fault || (strpos($req->faultString, 'does not exist') === false)) {
+    if (!$req->fault) {
         return(false);
     }
     foreach ($add as $command) {
-        if (strpos($req->faultString, '"' . explode('=', $command)[0] . '"') !== false) {
+        $name = explode('=', $command)[0];
+        if ((strpos($req->faultString, 'does not exist') !== false
+                && strpos($req->faultString, '"' . $name . '"') !== false)
+            || (stripos($req->faultString, "method '" . $name . "' not defined") !== false)) {
             return(true);
         }
     }

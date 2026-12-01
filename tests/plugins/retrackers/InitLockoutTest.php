@@ -13,7 +13,7 @@ class InitLockoutTest extends TestCase
         mkdir($this->fixture . '/php', 0700, true);
         mkdir($this->fixture . '/plugins/retrackers', 0700, true);
         $root = realpath(__DIR__ . '/../../..');
-        foreach (['init.php', 'done.php'] as $file) {
+        foreach (['init.php', 'done.php', 'action.php'] as $file) {
             copy(
                 $root . '/plugins/retrackers/' . $file,
                 $this->fixture . '/plugins/retrackers/' . $file,
@@ -24,7 +24,25 @@ class InitLockoutTest extends TestCase
         file_put_contents($this->fixture . '/php/xmlrpc.php', '<?php');
         file_put_contents(
             $this->fixture . '/plugins/retrackers/retrackers.php',
-            '<?php class rRetrackers { public static function load() { return new self(); } public function get() { return ""; } }',
+            <<<'STUB'
+<?php
+class rRetrackers
+{
+    public static function load() { return new self(); }
+    public static function parseForm($body, &$failure) { return []; }
+    public function saveForm(array $form, &$failure) { return true; }
+    public function get() { return ''; }
+    public function hasSuppressionSettings() { return getenv('RT_LOCKOUT_SUPPRESSION') === '1'; }
+    public function changesSuppression(array $form) { return getenv('RT_LOCKOUT_SUPPRESSION') === '1'; }
+}
+class RetrackersSuppression
+{
+    public static function refresh($stop, &$failure) { $failure = 'fixture-refresh-refused'; return false; }
+    public static function withLock($callback, $shared, &$failure) { return $callback(); }
+    public static function apply($settings, $stop, &$failure) { $failure = 'fixture-apply-refused'; return false; }
+    public static function errorNotice($failure) { return 'notice:' . $failure . ';'; }
+}
+STUB,
         );
         file_put_contents(
             $this->fixture . '/plugins/retrackers/update.php',
@@ -118,6 +136,22 @@ echo json_encode(array(
     'registered_before' => $theSettings->isPluginRegistered('retrackers'),
     'init_output' => $jResult,
 ));
+RUNNER,
+        );
+        file_put_contents(
+            $this->fixture . '/php/run-action.php',
+            <<<'RUNNER'
+<?php
+class Requests { public static function requirePost() {} }
+class Utility { public static function getPHP() { return PHP_BINARY; } }
+class User { public static function getUser() { return 'alice'; } }
+class rCache {}
+class CachedEcho {
+    public static function send($body, $type) { echo json_encode(['action_output' => $body]); }
+}
+$rootPath = dirname(__DIR__);
+chdir($rootPath . '/plugins/retrackers');
+require('action.php');
 RUNNER,
         );
         file_put_contents(
@@ -226,6 +260,22 @@ RUNNER,
             substr_count($init['init_output'], 'plugin.terminalJobs = {"user":"alice","sameAdapter":true};') === 1,
             'a session that keeps the plugin still reports exhausted queue jobs',
         );
+    }
+
+    public function testSuccessfulInitOnlyRefreshesSuppressionWhenConfigured()
+    {
+        $active = $this->runFixture('run-init.php', ['RT_LOCKOUT_INIT_OK' => '1', 'RT_LOCKOUT_SUPPRESSION' => '1']);
+        $inactive = $this->runFixture('run-init.php', ['RT_LOCKOUT_INIT_OK' => '1']);
+        $this->assertTrue(is_array($active) && substr_count($active['init_output'], 'notice:fixture-refresh-refused;') === 1);
+        $this->assertTrue(is_array($inactive) && strpos($inactive['init_output'], 'notice:fixture-refresh-refused;') === false);
+    }
+
+    public function testSuccessfulSettingsPostOnlyAppliesSuppressionThatItChanges()
+    {
+        $active = $this->runFixture('run-action.php', ['RT_LOCKOUT_INIT_OK' => '1', 'RT_LOCKOUT_SUPPRESSION' => '1']);
+        $inactive = $this->runFixture('run-action.php', ['RT_LOCKOUT_INIT_OK' => '1']);
+        $this->assertTrue(is_array($active) && substr_count($active['action_output'], 'notice:fixture-apply-refused;') === 1);
+        $this->assertTrue(is_array($inactive) && strpos($inactive['action_output'], 'notice:fixture-apply-refused;') === false);
     }
 
     public function testFailedInitKeepsAReachableDoneAttemptAndItsRefusalRetryable()

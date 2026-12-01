@@ -14,4 +14,8 @@
  theUILang.retrackersEnqueueRefusals	= "Retrackers: a munkamenet-tároló megtagadta %s torrent várólistára helyezését. Javítsa meg a munkamenet-tárolót, majd futtassa a kiszolgálón a következőt az érintett torrentek ellenőrzéséhez: %s. Ezután futtassa újra a parancsot az --apply kapcsolóval. A meglévő torrentek metaadatai megmaradnak.";
  theUILang.retrackersTerminalJobs	= "Retrackers: %s várólistán lévő feladat kimerítette az újrapróbálkozási lehetőségeit. Ezek a feladatok nem indulnak újra automatikusan. Hárítsa el a hiba okát, majd a lista megjelenítéséhez futtassa a kiszolgálón ezt a parancsot: %s. Egy feladat visszaállításához futtassa újra a parancsot az érintett feladat listában szereplő hash-értékével és az --apply kapcsolóval.";
 
+ theUILang.retrackersSuppress	= "Ne küldjön bejelentést az egyező trackereknek";
+ theUILang.retrackersSuppressPatterns	= "A letiltandó trackerek URL-mintái";
+ theUILang.retrackersSuppressFailed	= "Nem sikerült alkalmazni a trackerek letiltását.";
+
 thePlugins.get("retrackers").langLoaded();

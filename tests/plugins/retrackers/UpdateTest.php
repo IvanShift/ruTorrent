@@ -88,9 +88,10 @@ class RetrackersUpdateTest extends TestCase
         $this->assertEquals(
             [realpath(__DIR__ . '/../../../plugins/retrackers/update.php'),
                 realpath(__DIR__ . '/../../../plugins/retrackers/trackerurl.php'),
+                realpath(__DIR__ . '/../../../php/commandargs.php'),
                 realpath(__DIR__ . '/../../../php/utility/utility.php')],
             $added,
-            'import-only update.php loads only pure tracker URL and utility declarations, with no configuration, filesystem, or RPC dependency',
+            'import-only update.php loads only pure tracker URL, command quoting and utility declarations, with no configuration, filesystem, or RPC dependency',
         );
         $this->assertTrue(
             !class_exists('rRetrackers', false) && !class_exists('rXMLRPCRequest', false),
@@ -1215,6 +1216,7 @@ PHP;
         $this->assertEquals([], $output, 'invalid CLI argv writes no diagnostic output');
         $this->assertEquals(
             [realpath($script), $update, realpath(dirname($update) . '/trackerurl.php'),
+                realpath(dirname($update) . '/../../php/commandargs.php'),
                 realpath(dirname($update) . '/../../php/utility/utility.php'),
                 realpath(dirname($update) . '/../../php/cli-only.php')],
             $observed['included'],
@@ -9192,6 +9194,41 @@ PHP;
             array_slice($rollback, 0, count($expectedRollback)),
             'omitting any rollback baseline field loses the byte-identical source restoration state',
         );
+
+        $newTracker = 'http://127.0.0.1:9/new';
+        $projection['announce_list'][] = [$newTracker];
+        $suppressed = RetrackersPostEraseObligation::build(
+            $tx,
+            $hash,
+            $created['stage'],
+            $snapshot,
+            $projection,
+            16 * 1024 * 1024,
+            $failure,
+            (object) ['suppress' => 1, 'tosuppress' => ['127.0.0.1:9/']],
+            'fixture',
+        );
+        $this->assertTrue($suppressed instanceof RetrackersPostEraseObligation && $failure === null);
+        if ($suppressed instanceof RetrackersPostEraseObligation) {
+            $commands = $suppressed->candidate()->creationCommands();
+            $key = 'retrackers-suppressed-' . hash('sha256', 'fixture');
+            $this->assertTrue(
+                in_array('d.custom.set="' . $key . '","' . $newTracker . ' "', $commands, true),
+                'the non-native candidate owns only the newly suppressed URL',
+            );
+            $flags = array_values(array_filter($commands, static function ($command) {
+                return(strpos($command, 't.multicall=') === 0);
+            }));
+            $this->assertTrue(strpos(implode("\n", $flags), 'udp://127.0.0.1:9/b') !== false
+                && count(array_filter($flags, static function ($command) use ($newTracker) {
+                    return(strpos($command, $newTracker) !== false && strpos($command, 't.disable=') !== false);
+                })) === 1, 'the non-native load plans tracker flags after applying the literal policy');
+            $this->assertSame(
+                $obligation->rollback()->creationCommands(),
+                $suppressed->rollback()->creationCommands(),
+                'the original rollback plan stays byte-identical',
+            );
+        }
         $created['stage']->abortBeforeArm();
         $this->removeTree($created['root']);
     }

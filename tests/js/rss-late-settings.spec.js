@@ -84,6 +84,7 @@ beforeEach(() => {
     theDialogManager: new Proxy({}, { get: () => () => {} }),
     thePlugins: { isInstalled: () => false, list: {}, get: () => rssPlugin },
     theSearchEngines: { current: -1 },
+    cacheBust: (url) => url,
     injectCustomElementCSS: () => {},
     injectCustomElementAttribute: () => {},
     injectScript: () => {},

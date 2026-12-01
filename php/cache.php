@@ -56,10 +56,10 @@ class rCache
             FileUtil::makeDirectory($this->dir, null, true);
         }
     }
-    public static function flock($fp)
+    public static function flock($fp, $mode = LOCK_EX, &$wouldBlock = null)
     {
         $i = 0;
-        while (!flock($fp, LOCK_EX | LOCK_NB)) {
+        while (!flock($fp, $mode | LOCK_NB, $wouldBlock)) {
             usleep(round(rand(0, 100) * 1000));
             if (++$i > 20) {
                 return(false);

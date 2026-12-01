@@ -57,6 +57,14 @@ class RetrackersDonePluginsTest extends TestCase
             'successful retrackers and ordinary shutdowns retain the existing completion route',
         );
     }
+    public function testSuppressionTeardownRefusalKeepsPluginRetryable()
+    {
+        $result = $this->runActualShutdown('done', true, true);
+        $this->assertTrue(is_array($result) && isset($result['state']['plugins']['retrackers'])
+            && $result['state']['unregistered'] === ['ordinary']
+            && strpos($result['js'], 'suppression-lock-open-failed') !== false);
+    }
+
     private function removeTree($path)
     {
         if (!is_dir($path)) {
@@ -73,17 +81,18 @@ class RetrackersDonePluginsTest extends TestCase
         rmdir($path);
     }
 
-    private function runActualShutdown($command, $success)
+    private function runActualShutdown($command, $success, $suppression = false)
     {
         $root = sys_get_temp_dir() . '/rutorrent-retrackers-doneplugins-'
             . getmypid() . '-' . bin2hex(random_bytes(4));
         mkdir($root . '/php', 0700, true);
         mkdir($root . '/plugins/retrackers', 0700, true);
         mkdir($root . '/plugins/ordinary', 0700, true);
-        copy(
-            __DIR__ . '/../../../plugins/retrackers/done.php',
-            $root . '/plugins/retrackers/done.php',
-        );
+        foreach (['done.php', 'retrackers.php', 'trackerurl.php', 'suppression.php'] as $file) {
+            copy(__DIR__ . '/../../../plugins/retrackers/' . $file, $root . '/plugins/retrackers/' . $file);
+        }
+        file_put_contents($root . '/php/cache.php', '<?php');
+        copy(__DIR__ . '/../../../php/commandargs.php', $root . '/php/commandargs.php');
         file_put_contents(
             $root . '/plugins/retrackers/update.php',
             <<<'PHP'
@@ -103,6 +112,7 @@ PHP,
             '<?php $GLOBALS["ordinaryDoneCalls"]++;',
         );
         file_put_contents($root . '/php/xmlrpc.php', '<?php');
+        file_put_contents($root . '/php/rtorrent.php', '<?php');
         file_put_contents($root . '/php/settings.php', '<?php');
         $source = realpath(__DIR__ . '/../../../php/doneplugins.php');
         $fixture = <<<'PHP'
@@ -127,10 +137,21 @@ class rTorrentSettings {
 }
 class rCache {
 	public static $permissions = null;
-	public function get(&$value) { return true; }
+	public function get(&$value) {
+		if (SUPPRESSION_ACTIVE && $value instanceof rRetrackers) {
+			$value->suppress = 1;
+			$value->tosuppress = ['fixture.invalid'];
+		}
+		return true;
+	}
 	public function set($value) { self::$permissions = $value; }
 }
 class User { public static function getUser() { return 'alice'; } }
+class FileUtil {
+	public static function getSettingsPath() { return __DIR__ . '/no-settings'; }
+	public static function toLog($message) {}
+}
+class JSON { public static function safeEncode($value) { return json_encode($value); } }
 class CachedEcho {
 	public static function send($body, $type) { echo "J:" . $body; }
 }
@@ -148,9 +169,9 @@ echo "\nS:", json_encode(array(
 ));
 PHP;
         $fixture = str_replace(
-            ['DONE_SUCCEEDS', 'COMMAND', 'SOURCE_PATH'],
+            ['DONE_SUCCEEDS', 'COMMAND', 'SOURCE_PATH', 'SUPPRESSION_ACTIVE'],
             [$success ? 'true' : 'false', var_export($command, true),
-                var_export($source, true)],
+                var_export($source, true), $suppression ? 'true' : 'false'],
             $fixture,
         );
         file_put_contents($root . '/php/run.php', $fixture);

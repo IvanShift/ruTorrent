@@ -144,6 +144,19 @@ PHP;
         );
     }
 
+    public function testDisabledStreamSocketClientDefaultsToUnknownRoute()
+    {
+        $script = 'class Snoopy {} require $argv[1]; echo json_encode(check_port_has_ipv6_route());';
+        $helpers = __DIR__ . '/../../plugins/check_port/deadline-snoopy.php';
+        $run = PhpProcess::run(
+            array_merge(PhpProcess::sameIni(), ['-d', 'disable_functions=stream_socket_client', '-r', $script, $helpers]),
+            ['timeout' => 10],
+        );
+        $this->assertEquals(0, $run['code'], 'disabled stream_socket_client exits cleanly: ' . $run['err']);
+        $this->assertSame('', $run['err'], 'disabled stream_socket_client emits no PHP diagnostics');
+        $this->assertSame('true', $run['out'], 'disabled stream_socket_client fails safe to unknown (status 0)');
+    }
+
     public function testProvidersReceiveWholeSecondsThenTheDeadline()
     {
         foreach (['legacy' => ["legacy v4 timeout=2\n", "legacy v6 timeout=3\n"], 'legacy-v4-only' => ["legacy v4 timeout=3\n"]] as $case => $lines) {
@@ -384,10 +397,17 @@ PHP;
         $script = <<<'PHP'
 class rTorrentSettings {
     public static function get() {
-        if (in_array(getenv('CHECK_PORT_BUDGET_CASE'), ['late-address', 'hung-v4-discovery'], true)) { return (object) ['port' => 1234, 'ip' => '']; }
-        return (object) ['port' => 1234, 'ip' => getenv('KNOWN_V6') ? '2001:db8::2' : '192.0.2.1'];
+        if (in_array(getenv('CHECK_PORT_BUDGET_CASE'), ['late-address', 'hung-v4-discovery'], true)) { return (object) ['port' => 1234, 'ip' => '', 'iVersion' => 0x1018]; }
+        return (object) ['port' => 1234, 'ip' => getenv('KNOWN_V6') ? '2001:db8::2' : '192.0.2.1', 'iVersion' => 0x1018];
     }
 }
+class User { public static function getLogin() { return 'budget-test'; } }
+class rCache {}
+function check_port_live_settings() { $s = rTorrentSettings::get(); return [$s->port, $s->ip]; }
+function check_port_effective_ports($port, $version, $read) { return ['listen' => (int) $port, 'ipv4' => (int) $port, 'ipv6' => (int) $port]; }
+function check_port_cache_begin($cache, $name, $key, $reuse) { return [null, null]; }
+function check_port_cache_finish($cache, $name, $key, $token, $response) {}
+function check_port_log($message) { error_log('check_port: ' . $message); }
 class Utility { public static function getExternal($name) { return true; } }
 class Snoopy {
     public $agent; public $proxy_host;

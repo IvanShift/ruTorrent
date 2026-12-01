@@ -1,9 +1,13 @@
 <?php
 
+require_once(__DIR__ . '/../../php/commandargs.php');
+
 // Shared with settings admission: these are the captured loader and native
 // command boundaries, not a general-purpose URL syntax validator.
 final class RetrackersTrackerURL
 {
+    // The schemes the loader and native accept, and their tracker types.
+    public const SCHEMES = ['http://' => '1', 'https://' => '1', 'udp://' => '2'];
     public static function normalize($url)
     {
         return(trim($url, " \t\r\n\v\f"));
@@ -11,8 +15,20 @@ final class RetrackersTrackerURL
 
     public static function type($url)
     {
-        return(strpos($url, 'http://') === 0 || strpos($url, 'https://') === 0 ? '1'
-            : (strpos($url, 'udp://') === 0 ? '2' : false));
+        foreach (self::SCHEMES as $scheme => $type) {
+            if (strpos($url, $scheme) === 0) {
+                return($type);
+            }
+        }
+        return(false);
+    }
+
+    // Enables or disables every tracker of the download in context that has this URL.
+    public static function switchAction($url, $enable)
+    {
+        return('branch=' . RtorrentCommandArguments::quote(RtorrentCommandArguments::equals('t.url=', $url)) . ','
+            . RtorrentCommandArguments::quote($enable ? 't.enable=' : 't.disable=') . ','
+            . RtorrentCommandArguments::quote('cat='));
     }
 
     public static function representable($value)

@@ -1,0 +1,541 @@
+<?php
+
+final class RetrackersSuppression
+{
+    private const INSERT_EXCLUSIONS = 'retrackers.suppression.exclusions';
+    private const MARKER_PREFIX = 'retrackers-suppressed-';
+    private const LITERAL_COMMANDS = ['string.contains', 'string.contains_i', 'string.equals',
+        'string.starts_with', 'string.substr'];
+    // Downloads whose trackers one request reads, so the reply PHP holds at
+    // once does not grow with the session.
+    private const TRACKER_READ_BATCH = 64;
+    private static $workerLock = null;
+    private static $parkedLock = null;
+
+    public static function validPatterns(array $patterns)
+    {
+        if (count($patterns) > 64) {
+            return(false);
+        }
+        foreach ($patterns as $pattern) {
+            // XML 1.0 text on one line: the insert hook carries every pattern,
+            // and a hook that is not an XML string does not come back intact
+            // from event.download.inserted_new (the native daemon answers
+            // base64), so retrackers' lifecycle would refuse to start. A URL
+            // has '"' and '\' only percent-encoded (RFC 3986), and each quoting
+            // level of the hook doubles their escapes.
+            if (!is_string($pattern) || $pattern === '' || strlen($pattern) > 256
+                || preg_match('/[\x00-\x08\x0a-\x1f"\\\\]|\xEF\xBF[\xBE\xBF]/', $pattern) === 1
+                || preg_match('//u', $pattern) !== 1) {
+                return(false);
+            }
+        }
+        return(true);
+    }
+
+    public static function marker($user)
+    {
+        return(self::MARKER_PREFIX . hash('sha256', $user));
+    }
+
+    // The patterns that apply to the stored settings: none while the toggle is off.
+    public static function activePatterns($settings)
+    {
+        return(($settings->suppress ?? 0) === 1 ? ($settings->tosuppress ?? null) : []);
+    }
+
+    public static function insertAction($marker, array $patterns)
+    {
+        $match = self::matchCommand($patterns);
+        $enabled = self::flagged($match, true);
+        $hasMatch = 'branch=' . self::quote($enabled) . ',cat=1';
+        $notExcluded = 'not=(method.has_key,' . self::INSERT_EXCLUSIONS . ',(t.url))';
+        $eligible = 'and=' . self::quote($enabled) . ',' . self::quote($notExcluded);
+        $clear = self::trackerCommand('branch=' . self::quote($match) . ','
+            . self::quote('method.set_key=' . self::INSERT_EXCLUSIONS . ',(t.url)'));
+        $exclude = self::trackerCommand('branch=' . self::quote(self::flagged($match, false)) . ','
+            . self::quote('method.set_key=' . self::INSERT_EXCLUSIONS . ',(t.url),cat=1'));
+        $disable = 'branch=' . self::quote($eligible) . ','
+            . self::quote('cat=$t.disable=,$t.url=,' . self::quote(' '));
+        $apply = 'branch=' . self::quote('cat=' . self::trackerCommand(
+            'branch=' . self::quote($eligible) . ',cat=1',
+        )) . ',' . self::quote('d.custom.set=' . $marker . ',(cat,(d.custom,' . $marker . '),'
+            . self::trackerCommand($disable) . ')');
+        // The scratch keys live in this synchronous callback. Clear matching
+        // keys on entry too, in case a previous callback was interrupted.
+        $suppress = 'branch=' . self::quote('cat=' . self::trackerCommand($hasMatch)) . ',{'
+            . self::quote('cat=' . $clear . ',' . $exclude) . ','
+            . self::quote($apply) . ',' . self::quote('cat=' . $clear) . '},cat=';
+        // Recovery loads supply their projected flags before inserted_new. An
+        // ordinary handoff may have set the marker before this hook runs too.
+        $recovery = 'string.starts_with=(d.custom,retrackers-recovery),v1:candidate-,v1:rollback-,v2:candidate-,v2:rollback-';
+        return('branch=' . self::quote($recovery) . ',cat=,' . self::quote($suppress));
+    }
+
+    public static function projectOwnership($saved, array $source, array $candidate)
+    {
+        $owned = self::ownership($saved);
+        if ($owned === false) {
+            return(false);
+        }
+        $next = '';
+        foreach ($candidate as $url => $count) {
+            if (($source[$url]['state'] ?? null) === '0'
+                && ($owned[$url] ?? 0) === $source[$url]['multiplicity']) {
+                $next .= str_repeat($url . ' ', $count);
+            }
+        }
+        return($next);
+    }
+
+    public static function errorNotice($failure)
+    {
+        return("noty(theUILang.retrackersSuppressFailed + " . JSON::safeEncode(' (' . $failure . ')') . ", 'error');");
+    }
+
+    // A page load installs the insert hook and looks for work under the
+    // shared lock, beside workers. Only work found takes the lock exclusively,
+    // and while a worker runs it waits for the next page load. Teardown (stop)
+    // applies under the exclusive lock directly.
+    public static function refresh($stop = false, &$failure = null)
+    {
+        if ($stop) {
+            return(self::applyLocked(true, $failure));
+        }
+        $work = false;
+        $looked = self::withLock(function () use (&$work, &$failure) {
+            $settings = rRetrackers::load(false);
+            return(!$settings->hasSuppressionSettings() || self::look($settings, $work, $failure));
+        }, true, $failure);
+        if ($failure === 'suppression-lock-busy') {
+            // An exclusive holder installs and reconciles a policy itself.
+            $failure = null;
+            return(true);
+        }
+        if (!$work) {
+            return($looked);
+        }
+        $lookFailure = $failure;
+        $applied = self::applyLocked(false, $failure);
+        if ($failure === 'suppression-lock-busy') {
+            // A worker runs: the next page load applies the work found.
+            $failure = $lookFailure;
+            return($looked);
+        }
+        return($applied);
+    }
+
+    // One lock file per name in the settings directory: 'suppression' orders
+    // policy changes against workers (shared), 'settings' orders settings POSTs
+    // through their lifecycle refresh, 'parked' marks parked workers.
+    public static function withLock(callable $callback, $shared = false, &$failure = null, $name = 'suppression')
+    {
+        $failure = null;
+        $lock = self::acquire($name, $shared ? LOCK_SH : LOCK_EX, $failure);
+        if ($lock === false) {
+            return(false);
+        }
+        if ($shared) {
+            self::$workerLock = $lock;
+        }
+        try {
+            return($callback());
+        } finally {
+            if ($shared && self::$workerLock === $lock) {
+                self::releaseWorkerLock();
+            } elseif (is_resource($lock)) {
+                fclose($lock);
+            }
+        }
+    }
+
+    // Every worker reads its settings and runs under the shared lock, so no
+    // policy change or its reconcile interleaves with a worker's projection.
+    // A worker that cannot take the lock is cancelled before start; a parked
+    // one gives the lock up (parkWorker()).
+    public static function runWorker(callable $run, callable $cancel)
+    {
+        $failure = null;
+        $result = self::withLock(function () use ($run) {
+            return($run(rRetrackers::load(false)));
+        }, true, $failure);
+        if ($failure !== null) {
+            $cancel($failure);
+        }
+        return($result);
+    }
+
+    public static function releaseWorkerLock()
+    {
+        if (is_resource(self::$workerLock)) {
+            fclose(self::$workerLock);
+        }
+        self::$workerLock = null;
+    }
+
+    // A worker parked on an unknown outcome lets policy changes run, but the
+    // download it may have loaded can appear only after the daemon restarts.
+    // While it holds the parked lock, Off stays pending and keeps reconciling.
+    // Without that lock the worker keeps its shared one.
+    public static function parkWorker()
+    {
+        if (!is_resource(self::$workerLock)) {
+            return;
+        }
+        $parked = self::acquire('parked', LOCK_SH, $failure);
+        if ($parked !== false) {
+            self::$parkedLock = $parked;
+            self::releaseWorkerLock();
+        }
+    }
+
+    public static function apply(rRetrackers $settings, $stop = false, &$failure = null)
+    {
+        $user = User::getUser();
+        $marker = self::marker($user);
+        $patterns = $stop ? [] : $settings->suppressionPatterns();
+        if (!self::install($user, $patterns, $failure, $literal)) {
+            return(false);
+        }
+        $insertFailure = $failure;
+        $changed = self::changedDownloads($marker, $patterns, $literal);
+        if ($changed === false || !self::reconcileDownloads($marker, $changed, $patterns)) {
+            $failure = 'suppression-reconcile-incomplete';
+            return(false);
+        }
+        // Off is done once no parked worker can still load a download with
+        // the marker (parkWorker()); until then each refresh reconciles again.
+        if ($settings->suppressionPatterns() === [] && self::withLock(function () {
+            return(true);
+        }, false, $parkedFailure, 'parked') && !$settings->clearSuppressionPending()) {
+            $failure = 'settings-store-failed';
+            return(false);
+        }
+        $failure = $insertFailure;
+        return($failure === null);
+    }
+
+    public static function matches($url, array $patterns)
+    {
+        if (!self::validUrl($url)) {
+            return(false);
+        }
+        foreach ($patterns as $pattern) {
+            if (stripos($url, $pattern) !== false) {
+                return(true);
+            }
+        }
+        return(false);
+    }
+
+    private static function applyLocked($stop, &$failure)
+    {
+        return(self::withLock(function () use ($stop, &$failure) {
+            $settings = rRetrackers::load(false);
+            return(!$settings->hasSuppressionSettings() || self::apply($settings, $stop, $failure));
+        }, false, $failure));
+    }
+
+    // Installs the insert hook and tells whether apply() has work: a download
+    // to change, Off to finish, or a reply it reports.
+    private static function look(rRetrackers $settings, &$work, &$failure)
+    {
+        $user = User::getUser();
+        $patterns = $settings->suppressionPatterns();
+        if (!self::install($user, $patterns, $failure, $literal)) {
+            return(false);
+        }
+        $work = $patterns === [] || self::changedDownloads(self::marker($user), $patterns, $literal) !== [];
+        return($failure === null);
+    }
+
+    // Installs the insert hook of these patterns. $literal is whether the
+    // daemon has the string commands the hook and the download filter use.
+    private static function install($user, $patterns, &$failure, &$literal = null)
+    {
+        $failure = null;
+        $literal = false;
+        if (!is_array($patterns) || !self::validPatterns($patterns)) {
+            $failure = 'tosuppress: invalid-patterns';
+            return(false);
+        }
+        $hook = ['retrackers_suppress' . $user];
+        if ($patterns !== []) {
+            $capability = rpcMethodCapability(self::LITERAL_COMMANDS);
+            $literal = $capability === 'available';
+            if ($literal && self::ensureExclusions()) {
+                $hook[] = self::insertAction(self::marker($user), $patterns);
+            } else {
+                $failure = 'suppression-insert-' . ($literal ? 'setup-failed' : $capability);
+                FileUtil::toLog('retrackers: ' . $failure . '; automatic suppression on new downloads unavailable');
+            }
+        }
+        $install = new rXMLRPCRequest(rTorrentSettings::get()->getOnInsertCommand($hook));
+        if (!$install->success()) {
+            $failure = 'suppression-hook-install-failed';
+            return(false);
+        }
+        return(true);
+    }
+
+    // The downloads the setting may change, with their markers: Off needs
+    // those with a marker; On, given the string commands, those the daemon
+    // does not prove unchanged; else every download.
+    private static function changedDownloads($marker, array $patterns, $literal)
+    {
+        $readMarker = getCmd('d.get_custom=') . self::quote($marker);
+        if ($patterns === []) {
+            $changes = 'branch=' . self::quote($readMarker) . ',cat=1,cat=';
+        } elseif ($literal) {
+            $changes = 'branch=' . self::quote(self::unchanged($readMarker, $patterns)) . ',cat=,cat=1';
+        } else {
+            $changes = 'cat=1';
+        }
+        $request = new rXMLRPCRequest(new rXMLRPCCommand('d.multicall', [
+            'main', getCmd('d.get_hash='), $readMarker, $changes,
+        ]));
+        $rows = $request->success() ? $request->stringTable(3) : null;
+        if ($rows === null) {
+            return(false);
+        }
+        $changed = [];
+        foreach ($rows as [$hash, $saved, $change]) {
+            if (preg_match('/^[0-9A-F]{40}$/iD', $hash) !== 1) {
+                return(false);
+            }
+            if ($change !== '') {
+                $changed[$hash] = $saved;
+            }
+        }
+        return($changed);
+    }
+
+    private static function reconcileDownloads($marker, array $changed, array $patterns)
+    {
+        $ok = true;
+        foreach (array_chunk($changed, self::TRACKER_READ_BATCH, true) as $batch) {
+            $read = new rXMLRPCRequest();
+            foreach (array_keys($batch) as $hash) {
+                $read->addCommand(new rXMLRPCCommand('t.multicall', [$hash, '', 't.is_enabled=', 't.url=']));
+            }
+            if (!$read->success()) {
+                $ok = false;
+                continue;
+            }
+            $states = $read->responseCommandValues;
+            foreach ($batch as $hash => $saved) {
+                if (!self::reconcile($hash, $marker, $saved, array_shift($states), $patterns)) {
+                    $ok = false;
+                }
+            }
+        }
+        return($ok);
+    }
+
+    // The patterns as string.contains_i arguments.
+    private static function needles(array $patterns)
+    {
+        $needles = [];
+        foreach ($patterns as $pattern) {
+            // The command parser evaluates dollar-prefixed arguments, even quoted ones.
+            $needles[] = $pattern[0] === '$' ? '(string.substr,' . self::quote(' ' . $pattern) . ',1)' : self::quote($pattern);
+        }
+        return(implode(',', $needles));
+    }
+
+    // matches() in the daemon's command language, for the tracker in context.
+    private static function matchCommand(array $patterns)
+    {
+        $schemes = implode(',', array_map([self::class, 'quote'], array_keys(RetrackersTrackerURL::SCHEMES)));
+        return('and=(string.starts_with,(t.url),' . $schemes . '),'
+            . self::quote('not=(string.equals,(t.url),' . $schemes . ')') . ','
+            . self::quote('not=(string.contains,(t.url),' . self::quote(' ') . ')') . ','
+            . self::quote('string.contains_i=(t.url),' . self::needles($patterns)));
+    }
+
+    // The tracker in context matches and is enabled, or disabled.
+    private static function flagged($match, $enabled)
+    {
+        return('and=' . ($enabled ? '$t.is_enabled=' : self::quote('not=$t.is_enabled=')) . ',' . self::quote($match));
+    }
+
+    // The setting leaves the download in context as it is when none of its
+    // enabled trackers matches and its marker lists exactly its disabled
+    // matching trackers, in their order: reconcile() would switch no tracker
+    // and own no other URL. Each tracker first meets the one cheap test that
+    // rules most out, contains_i or its flag, and the whole match only then.
+    private static function unchanged($readMarker, array $patterns)
+    {
+        $match = self::matchCommand($patterns);
+        $enabled = 'cat=' . self::trackerCommand('branch=(string.contains_i,(t.url),' . self::needles($patterns) . '),'
+            . self::quote('branch=' . self::quote(self::flagged($match, true)) . ',cat=1'));
+        $disabled = 'cat=' . self::trackerCommand('branch=$t.is_enabled=,cat=,' . self::quote('branch='
+            . self::quote($match) . ',' . self::quote('cat=$t.url=,' . self::quote(' '))));
+        return('and=' . self::quote(RtorrentCommandArguments::equals($enabled, '')) . ','
+            . self::quote('equal=' . self::quote($readMarker) . ',' . self::quote($disabled)));
+    }
+
+    private static function acquire($name, $mode, &$failure)
+    {
+        $path = FileUtil::getSettingsPath() . '/retrackers-' . $name . '.lock';
+        $lock = self::openLock($path, $reason);
+        if ($lock === false) {
+            $failure = $name . '-lock-open-failed';
+            self::logLockFailure($failure, $path, $reason);
+            return(false);
+        }
+        if (!rCache::flock($lock, $mode, $wouldBlock)) {
+            fclose($lock);
+            $failure = $name . ($wouldBlock ? '-lock-busy' : '-lock-acquire-failed');
+            if (!$wouldBlock) {
+                // flock() names no operating system error.
+                self::logLockFailure($failure, $path, 'flock refused without contention');
+            }
+            return(false);
+        }
+        return($lock);
+    }
+
+    private static function openLock($path, &$reason)
+    {
+        global $profileMask;
+        error_clear_last();
+        // Opening a known file without O_CREAT also works for a different
+        // writer in a sticky, shared settings directory.
+        $lock = @fopen($path, 'r+');
+        if ($lock === false) {
+            $mask = umask(0666 & ~($profileMask ?? 0777));
+            try {
+                $lock = @fopen($path, 'x+');
+            } finally {
+                umask($mask);
+            }
+            $lock = $lock !== false ? $lock : @fopen($path, 'r+');
+        }
+        // PHP streams report the operating system's error only as text.
+        $reason = $lock === false ? (error_get_last()['message'] ?? 'unknown') : null;
+        return($lock);
+    }
+
+    private static function logLockFailure($failure, $path, $reason)
+    {
+        $flags = JSON_INVALID_UTF8_SUBSTITUTE | JSON_UNESCAPED_SLASHES;
+        FileUtil::toLog('retrackers: ' . $failure . '; lock=' . json_encode($path, $flags)
+            . '; error=' . json_encode($reason, $flags) . '; retrackers settings or worker admission may require repair');
+    }
+
+    private static function ensureExclusions()
+    {
+        $check = new rXMLRPCRequest(new rXMLRPCCommand('method.list_keys', ['', self::INSERT_EXCLUSIONS]));
+        $check->important = false;
+        if ($check->success()) {
+            return(true);
+        }
+        $create = new rXMLRPCRequest(new rXMLRPCCommand('method.insert', ['', self::INSERT_EXCLUSIONS, 'multi|private']));
+        return($create->success());
+    }
+
+    private static function trackerCommand($row)
+    {
+        return('(t.multicall,,' . self::quote($row) . ')');
+    }
+
+    private static function quote($value)
+    {
+        return(rTorrent::quoteCommandArg($value));
+    }
+
+    // A URL that suppression may own: a space would split it in the ownership list.
+    private static function validUrl($url)
+    {
+        return(RetrackersTrackerURL::type($url) !== false && strpos($url, ' ') === false
+            && !array_key_exists($url, RetrackersTrackerURL::SCHEMES));
+    }
+
+    private static function ownership($data)
+    {
+        if ($data === '') {
+            return([]);
+        }
+        if (!is_string($data) || substr($data, -1) !== ' ') {
+            return(false);
+        }
+        $urls = explode(' ', substr($data, 0, -1));
+        foreach ($urls as $url) {
+            if (!self::validUrl($url)) {
+                return(false);
+            }
+        }
+        return(array_count_values($urls));
+    }
+
+    private static function reconcile($hash, $marker, $saved, $state, array $patterns)
+    {
+        $owned = self::ownership($saved);
+        if ($owned === false) {
+            FileUtil::toLog('retrackers: suppression-state-unreadable: ' . $hash . '; d.custom ' . $marker
+                . ' is not a list of tracker URLs; suppression changes nothing on this download until that key is cleared');
+            return(false);
+        }
+        if (!is_array($state)) {
+            return(false);
+        }
+        $states = [];
+        foreach ($state as $row) {
+            if (!is_array($row) || array_keys($row) !== [0, 1] || !in_array($row[0], ['0', '1'], true)
+                || !is_string($row[1])) {
+                return(false);
+            }
+            [$flag, $url] = $row;
+            $states[$url][] = $flag;
+        }
+        $next = '';
+        $ambiguous = false;
+        $body = [];
+        $checkUrls = $owned;
+        foreach ($states as $url => $flags) {
+            $enabled = count(array_keys($flags, '1', true));
+            $wantDisabled = self::matches($url, $patterns);
+            if ($enabled < count($flags) && ($owned[$url] ?? 0) === count($flags)) {
+                if ($wantDisabled && $enabled > 0) {
+                    // URL ownership cannot name a remaining occurrence once a
+                    // manually enabled duplicate has been observed.
+                    $ambiguous = true;
+                } elseif ($wantDisabled) {
+                    $next .= str_repeat($url . ' ', count($flags));
+                } else {
+                    $body[] = self::trackerCommand(RetrackersTrackerURL::switchAction($url, true));
+                }
+            } elseif ($enabled === count($flags) && $wantDisabled) {
+                $next .= str_repeat($url . ' ', count($flags));
+                $body[] = self::trackerCommand(RetrackersTrackerURL::switchAction($url, false));
+                $checkUrls[$url] = true;
+            }
+        }
+        if ($body === [] && $saved === $next) {
+            return(true);
+        }
+        $body[] = '(d.custom.set,' . $marker . ',' . self::quote($next) . ')';
+        // Recheck ownership and each affected URL's flags and multiplicity
+        // together, so the switches above see what was read.
+        $checks = [RtorrentCommandArguments::equals('d.custom=' . $marker, $saved)];
+        foreach ($checkUrls as $url => $unused) {
+            $flags = 'cat=' . self::trackerCommand('branch='
+                . self::quote(RtorrentCommandArguments::equals('t.url=', $url)) . ',t.is_enabled=,cat=');
+            $checks[] = RtorrentCommandArguments::equals($flags, implode('', $states[$url] ?? []));
+        }
+        $guard = 'and=' . implode(',', array_map([self::class, 'quote'], $checks));
+        $request = new rXMLRPCRequest(new rXMLRPCCommand('branch', [
+            $hash, $guard, 'cat=' . implode(',', $body), 'cat=changed',
+        ]));
+        $applied = $request->success();
+        if ($applied && $request->val !== ['']) {
+            FileUtil::toLog('retrackers: suppression-state-changed: ' . $hash . '; the next refresh retries this download');
+            $applied = false;
+        }
+        if ($ambiguous) {
+            FileUtil::toLog('retrackers: suppression-ownership-ambiguous: ' . $hash);
+        }
+        return($applied && !$ambiguous);
+    }
+}

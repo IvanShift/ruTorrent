@@ -195,7 +195,7 @@ if ($handle = opendir('../plugins')) {
             }
             rpcMethodCapability([], $methods);
             $jResult .= $theSettings->systemInfoScript(
-                rTorrentSettings::getTrackerStatusCommands($methods),
+                rTorrentSettings::getTrackerStatusCommands($theSettings->iVersion, $methods),
             );
             if ($do_diagnostic) {
                 // The version is the daemon's own string; like systemInfoScript(),

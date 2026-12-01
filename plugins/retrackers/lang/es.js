@@ -14,4 +14,8 @@
  theUILang.retrackersEnqueueRefusals	= "Retrackers: el almacenamiento de la sesión rechazó añadir %s torrents a la cola. Repare el almacenamiento de la sesión y ejecute %s en el servidor para revisar los candidatos. Después, vuelva a ejecutar el comando con --apply. Se conservan los metadatos de los torrents existentes.";
  theUILang.retrackersTerminalJobs	= "Retrackers: tareas en cola que agotaron los reintentos: %s. Ya no se reintentarán automáticamente. Tras corregir la causa, ejecute %s en el servidor para ver la lista. Para restablecer una tarea, vuelva a ejecutar el comando con un hash de la lista y la opción --apply.";
 
+ theUILang.retrackersSuppress	= "No enviar anuncios a los rastreadores coincidentes";
+ theUILang.retrackersSuppressPatterns	= "Patrones de URL de los rastreadores que se desactivarán";
+ theUILang.retrackersSuppressFailed	= "No se pudo aplicar la desactivación de rastreadores.";
+
 thePlugins.get("retrackers").langLoaded();

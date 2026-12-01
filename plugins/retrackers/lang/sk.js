@@ -14,4 +14,8 @@
  theUILang.retrackersEnqueueRefusals	= "Retrackers: úložisko relácie odmietlo pridať do frontu torrenty v počte %s. Opravte úložisko relácie, potom na serveri spustite %s, skontrolujte kandidátov a príkaz spustite znova s voľbou --apply. Metadáta existujúcich torrentov zostanú zachované.";
  theUILang.retrackersTerminalJobs	= "Retrackers: počet úloh vo fronte, ktoré vyčerpali všetky pokusy: %s. Už sa automaticky nezopakujú. Po odstránení príčiny spustite na serveri %s a zobrazte zoznam úloh. Ak chcete obnoviť jednu úlohu, príkaz spustite znova s jej hashom zo zoznamu a voľbou --apply.";
 
+ theUILang.retrackersSuppress	= "Neoznamovať zodpovedajúcim trackerom";
+ theUILang.retrackersSuppressPatterns	= "Vzory URL trackerov, ktoré sa majú vypnúť";
+ theUILang.retrackersSuppressFailed	= "Nepodarilo sa vypnúť trackery.";
+
 thePlugins.get("retrackers").langLoaded();

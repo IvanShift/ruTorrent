@@ -14,4 +14,8 @@
  theUILang.retrackersEnqueueRefusals	= "Retrackers: Ο χώρος αποθήκευσης συνεδρίας αρνήθηκε να προσθέσει %s torrent στην ουρά. Επιδιορθώστε τον χώρο αποθήκευσης συνεδρίας, εκτελέστε %s στον διακομιστή για να ελέγξετε τα υποψήφια torrent και εκτελέστε ξανά την εντολή με --apply. Τα μεταδεδομένα των υπαρχόντων torrent διατηρούνται.";
  theUILang.retrackersTerminalJobs	= "Retrackers: Αριθμός εργασιών στην ουρά που εξάντλησαν τις προσπάθειες επανάληψης: %s. Δεν θα εκτελεστούν ξανά αυτόματα. Αφού διορθώσετε την αιτία, εκτελέστε %s στον διακομιστή για να δείτε τη λίστα. Για να επαναφέρετε μία εργασία, εκτελέστε ξανά την εντολή με ένα hash από τη λίστα και την επιλογή --apply.";
 
+ theUILang.retrackersSuppress	= "Να μη γίνονται ανακοινώσεις στους αντίστοιχους trackers";
+ theUILang.retrackersSuppressPatterns	= "Μοτίβα URL των trackers προς απενεργοποίηση";
+ theUILang.retrackersSuppressFailed	= "Δεν ήταν δυνατή η εφαρμογή της απενεργοποίησης των trackers.";
+
 thePlugins.get("retrackers").langLoaded();
