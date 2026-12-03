@@ -12,6 +12,9 @@ class rRetrackers
     public $todelete = [];
     public $suppress = 0;
     public $tosuppress = [];
+    // Raised by each save that changes the patterns in effect: a download
+    // whose check mark holds another number is read again by a page load.
+    public $suppressCheck = 0;
     public $dontAddPrivate = 1;
     public $addToBegin = 0;
     // Set from the first enable until Off has restored every owned flag.
@@ -106,11 +109,16 @@ class rRetrackers
         ['list' => $list, 'deletions' => $deletions, 'patterns' => $patterns, 'flags' => $flags] = $form;
         $suppressionBefore = $this->suppressionState();
         $previous = [$this->list, $this->todelete, $this->dontAddPrivate, $this->addToBegin,
-            $this->suppress, $this->tosuppress, $this->suppressionConfigured];
+            $this->suppress, $this->tosuppress, $this->suppressionConfigured, $this->suppressCheck];
         $this->list = $list;
         $this->todelete = $deletions;
         $this->dontAddPrivate = $flags['dont_private'] ?? 0;
         $this->addToBegin = $flags['add_begin'] ?? $this->addToBegin;
+        if ($this->changesSuppression($form)) {
+            // Stored with the form, so that no download is taken as checked
+            // under it until a pass or the insert hook has applied it.
+            $this->suppressCheck++;
+        }
         if (isset($flags['suppress'])) {
             $this->suppressionConfigured = $this->hasSuppressionSettings($form);
             $this->suppress = $flags['suppress'];
@@ -118,7 +126,7 @@ class rRetrackers
         }
         if (!$this->store($suppressionBefore)) {
             list($this->list, $this->todelete, $this->dontAddPrivate, $this->addToBegin,
-                $this->suppress, $this->tosuppress, $this->suppressionConfigured) = $previous;
+                $this->suppress, $this->tosuppress, $this->suppressionConfigured, $this->suppressCheck) = $previous;
             $failure = 'settings-store-failed';
             return(false);
         }
@@ -158,6 +166,6 @@ class rRetrackers
     }
     private function suppressionState()
     {
-        return([$this->suppress, $this->tosuppress, $this->suppressionConfigured]);
+        return([$this->suppress, $this->tosuppress, $this->suppressionConfigured, $this->suppressCheck]);
     }
 }

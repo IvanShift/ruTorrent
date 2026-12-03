@@ -29,7 +29,8 @@
  * presence() is the one d.hash probe that applies this rule: addtorrent.php
  * confirms a duplicate with it, rTorrent::magnetShown() a magnet's stub for
  * addtorrent.php, bulk_magnet, extsearch and rss, and erasedata, datadir and
- * rutracker_check reach it through plugins/erasedata/presence.php.
+ * rutracker_check reach it through plugins/erasedata/presence.php. Retrackers'
+ * tracker suppression asks it about a download whose call failed.
  *
  * A leaf on purpose: it requires nothing, so a plugin and its test harness can
  * load it without the application bootstrap. The core autoloader finds it too.

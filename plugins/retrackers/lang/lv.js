@@ -17,5 +17,6 @@
  theUILang.retrackersSuppress	= "Nesūtīt paziņojumus atbilstošajiem trakeriem";
  theUILang.retrackersSuppressPatterns	= "Atspējojamo trakeru URL paraugi";
  theUILang.retrackersSuppressFailed	= "Neizdevās piemērot trakeru atspējošanu.";
+ theUILang.retrackersSuppressRestart	= "Pēc rTorrent restartēšanas torrenti, kas pievienoti, pirms ruTorrent atkal ielādē savus spraudņus (kopā ar rTorrent ar initplugins.php vai atverot ruTorrent), līdz tam sūta paziņojumus atbilstošajiem trakeriem.";
 
 thePlugins.get("retrackers").langLoaded();

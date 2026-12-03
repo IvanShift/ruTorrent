@@ -137,6 +137,9 @@ plugin.onLangLoaded = function() {
 								$("<label>").attr({for:"suppress_trackers"}).text(theUILang.retrackersSuppress),
 							),
 							$("<div>").addClass("col-12").append(
+								$("<small>").text(theUILang.retrackersSuppressRestart),
+							),
+							$("<div>").addClass("col-12").append(
 								$("<label>").attr({for:"sretrackers"}).text(theUILang.retrackersSuppressPatterns),
 							),
 							$("<div>").addClass("col-12").append(

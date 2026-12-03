@@ -46,6 +46,12 @@ describe("retrackers suppression settings", () => {
     theWebUI.addAndShowSettings();
   });
 
+  it("states under the toggle when new torrents are not suppressed", () => {
+    const hint = $("#suppress_trackers").parent().next().children("small").text();
+    expect(hint).toBe(theUILang.retrackersSuppressRestart);
+    expect(hint).toMatch(/^After an rTorrent restart, /);
+  });
+
   it("shows the stored toggle and patterns as an unchanged form", () => {
     expect($("#suppress_trackers").prop("checked")).toBe(true);
     expect($("#sretrackers").val()).toBe("Fixture.invalid\na+b");

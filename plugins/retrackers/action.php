@@ -28,7 +28,7 @@ $save = function ($settings, $apply) use (&$trks, &$jResult, &$failure, $rootPat
         null,
         $trks,
     );
-    if ($ok && $apply && !RetrackersSuppression::apply($trks, false, $failure)) {
+    if ($ok && $apply && !RetrackersSuppression::apply($trks, false, $failure, true)) {
         $jResult .= RetrackersSuppression::errorNotice($failure);
     }
     return(true);

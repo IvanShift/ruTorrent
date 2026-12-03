@@ -17,5 +17,6 @@
  theUILang.retrackersSuppress	= "Не опитувати відповідні трекери";
  theUILang.retrackersSuppressPatterns	= "Шаблони URL трекерів, які не потрібно опитувати";
  theUILang.retrackersSuppressFailed	= "Не вдалося застосувати налаштування опитування трекерів.";
+ theUILang.retrackersSuppressRestart	= "Після перезапуску rTorrent роздачі, додані до повторного завантаження плагінів ruTorrent (разом із rTorrent через initplugins.php або під час відкриття ruTorrent), до того часу опитують відповідні трекери.";
 
 thePlugins.get("retrackers").langLoaded();

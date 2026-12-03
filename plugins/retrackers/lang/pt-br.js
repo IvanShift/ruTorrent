@@ -17,5 +17,6 @@
  theUILang.retrackersSuppress	= "Não enviar anúncios aos rastreadores correspondentes";
  theUILang.retrackersSuppressPatterns	= "Padrões de URL dos rastreadores a desativar";
  theUILang.retrackersSuppressFailed	= "Não foi possível aplicar a desativação dos rastreadores.";
+ theUILang.retrackersSuppressRestart	= "Após reiniciar o rTorrent, os torrents adicionados antes de o ruTorrent carregar novamente seus plugins (com o rTorrent via initplugins.php, ou ao abrir o ruTorrent) enviam anúncios aos rastreadores correspondentes até lá.";
 
 thePlugins.get("retrackers").langLoaded();

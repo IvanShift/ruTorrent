@@ -17,5 +17,6 @@
  theUILang.retrackersSuppress	= "Nie wysyłaj zgłoszeń do pasujących trackerów";
  theUILang.retrackersSuppressPatterns	= "Wzorce adresów URL trackerów do wyłączenia";
  theUILang.retrackersSuppressFailed	= "Nie udało się zastosować wyłączenia trackerów.";
+ theUILang.retrackersSuppressRestart	= "Po ponownym uruchomieniu rTorrenta torrenty dodane, zanim ruTorrent ponownie wczyta swoje wtyczki (razem z rTorrentem przez initplugins.php lub przy otwarciu ruTorrenta), do tego czasu wysyłają zgłoszenia do pasujących trackerów.";
 
 thePlugins.get("retrackers").langLoaded();

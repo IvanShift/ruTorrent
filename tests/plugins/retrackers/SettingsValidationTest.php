@@ -171,6 +171,11 @@ class RetrackersSettingsValidationTest extends TestCase
         $this->assertTrue($settings->hasSuppressionSettings(['flags' => ['suppress' => 1], 'patterns' => ['x']]));
     }
 
+    public function testAWorkerWaitsFiveMinutesForTheSuppressionLockByDefault()
+    {
+        $this->assertSame(300, RETRACKERS_RELOAD_LOCK_WAIT);
+    }
+
     public function testOnlyAFormThatChangesTheAppliedPatternsChangesSuppression()
     {
         $settings = $this->settings();

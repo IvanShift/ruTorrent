@@ -17,5 +17,6 @@
  theUILang.retrackersSuppress	= "Keine Ankündigungen an passende Tracker senden";
  theUILang.retrackersSuppressPatterns	= "URL-Muster der zu deaktivierenden Tracker";
  theUILang.retrackersSuppressFailed	= "Die Tracker-Deaktivierung konnte nicht angewendet werden.";
+ theUILang.retrackersSuppressRestart	= "Nach einem Neustart von rTorrent senden Torrents, die hinzugefügt werden, bevor ruTorrent seine Plugins erneut lädt (mit rTorrent über initplugins.php oder beim Öffnen von ruTorrent), bis dahin Ankündigungen an passende Tracker.";
 
 thePlugins.get("retrackers").langLoaded();

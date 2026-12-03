@@ -1,9 +1,19 @@
 <?php
 
+// How long a worker waits for the suppression lock, in seconds: a save, a
+// page load that found work or the plugin's removal holds it exclusively for
+// as long as its pass through the downloads takes.
+if (!defined('RETRACKERS_RELOAD_LOCK_WAIT')) {
+    define('RETRACKERS_RELOAD_LOCK_WAIT', 300);
+}
+
 final class RetrackersSuppression
 {
     private const INSERT_EXCLUSIONS = 'retrackers.suppression.exclusions';
     private const MARKER_PREFIX = 'retrackers-suppressed-';
+    // A download's check mark: the profile's suppressCheck once the insert
+    // hook or a pass has applied the setting to it.
+    private const CHECK_PREFIX = 'retrackers-checked-';
     private const LITERAL_COMMANDS = ['string.contains', 'string.contains_i', 'string.equals',
         'string.starts_with', 'string.substr'];
     // Downloads whose trackers one request reads, so the reply PHP holds at
@@ -44,7 +54,7 @@ final class RetrackersSuppression
         return(($settings->suppress ?? 0) === 1 ? ($settings->tosuppress ?? null) : []);
     }
 
-    public static function insertAction($marker, array $patterns)
+    public static function insertAction($marker, array $patterns, $checkKey, $check)
     {
         $match = self::matchCommand($patterns);
         $enabled = self::flagged($match, true);
@@ -66,10 +76,13 @@ final class RetrackersSuppression
         $suppress = 'branch=' . self::quote('cat=' . self::trackerCommand($hasMatch)) . ',{'
             . self::quote('cat=' . $clear . ',' . $exclude) . ','
             . self::quote($apply) . ',' . self::quote('cat=' . $clear) . '},cat=';
-        // Recovery loads supply their projected flags before inserted_new. An
-        // ordinary handoff may have set the marker before this hook runs too.
+        // Recovery loads supply their projected flags and their source's
+        // check mark before inserted_new. An ordinary handoff may have set the
+        // marker before this hook runs too. The check mark comes last, after
+        // the trackers are changed.
         $recovery = 'string.starts_with=(d.custom,retrackers-recovery),v1:candidate-,v1:rollback-,v2:candidate-,v2:rollback-';
-        return('branch=' . self::quote($recovery) . ',cat=,' . self::quote($suppress));
+        return('branch=' . self::quote($recovery) . ',cat=,{' . self::quote($suppress) . ','
+            . self::quote('d.custom.set=' . $checkKey . ',' . self::quote($check)) . '}');
     }
 
     public static function projectOwnership($saved, array $source, array $candidate)
@@ -127,11 +140,12 @@ final class RetrackersSuppression
 
     // One lock file per name in the settings directory: 'suppression' orders
     // policy changes against workers (shared), 'settings' orders settings POSTs
-    // through their lifecycle refresh, 'parked' marks parked workers.
-    public static function withLock(callable $callback, $shared = false, &$failure = null, $name = 'suppression')
+    // through their lifecycle refresh, 'parked' marks parked workers. A busy
+    // lock is tried for about a second (rCache::flock()), or for $wait seconds.
+    public static function withLock(callable $callback, $shared = false, &$failure = null, $name = 'suppression', $wait = 0)
     {
         $failure = null;
-        $lock = self::acquire($name, $shared ? LOCK_SH : LOCK_EX, $failure);
+        $lock = self::acquire($name, $shared ? LOCK_SH : LOCK_EX, $failure, $wait);
         if ($lock === false) {
             return(false);
         }
@@ -151,14 +165,15 @@ final class RetrackersSuppression
 
     // Every worker reads its settings and runs under the shared lock, so no
     // policy change or its reconcile interleaves with a worker's projection.
-    // A worker that cannot take the lock is cancelled before start; a parked
-    // one gives the lock up (parkWorker()).
+    // A worker that cannot take the lock in RETRACKERS_RELOAD_LOCK_WAIT
+    // seconds is cancelled before start; a parked one gives the lock up
+    // (parkWorker()).
     public static function runWorker(callable $run, callable $cancel)
     {
         $failure = null;
         $result = self::withLock(function () use ($run) {
             return($run(rRetrackers::load(false)));
-        }, true, $failure);
+        }, true, $failure, 'suppression', RETRACKERS_RELOAD_LOCK_WAIT);
         if ($failure !== null) {
             $cancel($failure);
         }
@@ -189,17 +204,21 @@ final class RetrackersSuppression
         }
     }
 
-    public static function apply(rRetrackers $settings, $stop = false, &$failure = null)
+    // Applies the setting: switched on, to the downloads not checked under the
+    // profile's suppressCheck yet or, with $all (a save), to every download;
+    // switched off, to the downloads with a marker.
+    public static function apply(rRetrackers $settings, $stop = false, &$failure = null, $all = false)
     {
         $user = User::getUser();
         $marker = self::marker($user);
+        $check = (string) $settings->suppressCheck;
         $patterns = $stop ? [] : $settings->suppressionPatterns();
-        if (!self::install($user, $patterns, $failure, $literal)) {
+        if (!self::install($user, $patterns, $check, $failure, $literal)) {
             return(false);
         }
         $insertFailure = $failure;
-        $changed = self::changedDownloads($marker, $patterns, $literal);
-        if ($changed === false || !self::reconcileDownloads($marker, $changed, $patterns)) {
+        $changed = self::changedDownloads($marker, $patterns, $literal, $all ? null : self::checked($user, $check));
+        if ($changed === false || !self::reconcileDownloads($marker, self::checkKey($user), $check, $changed, $patterns)) {
             $failure = 'suppression-reconcile-incomplete';
             return(false);
         }
@@ -237,21 +256,23 @@ final class RetrackersSuppression
     }
 
     // Installs the insert hook and tells whether apply() has work: a download
-    // to change, Off to finish, or a reply it reports.
+    // not checked yet, Off to finish, or a reply it reports.
     private static function look(rRetrackers $settings, &$work, &$failure)
     {
         $user = User::getUser();
+        $check = (string) $settings->suppressCheck;
         $patterns = $settings->suppressionPatterns();
-        if (!self::install($user, $patterns, $failure, $literal)) {
+        if (!self::install($user, $patterns, $check, $failure, $literal)) {
             return(false);
         }
-        $work = $patterns === [] || self::changedDownloads(self::marker($user), $patterns, $literal) !== [];
+        $work = $patterns === [] || self::changedDownloads(self::marker($user), $patterns, $literal, self::checked($user, $check)) !== [];
         return($failure === null);
     }
 
-    // Installs the insert hook of these patterns. $literal is whether the
-    // daemon has the string commands the hook and the download filter use.
-    private static function install($user, $patterns, &$failure, &$literal = null)
+    // Installs the insert hook of these patterns, which checks each new
+    // download under $check. $literal is whether the daemon has the string
+    // commands the hook and the download filter use.
+    private static function install($user, $patterns, $check, &$failure, &$literal = null)
     {
         $failure = null;
         $literal = false;
@@ -264,7 +285,7 @@ final class RetrackersSuppression
             $capability = rpcMethodCapability(self::LITERAL_COMMANDS);
             $literal = $capability === 'available';
             if ($literal && self::ensureExclusions()) {
-                $hook[] = self::insertAction(self::marker($user), $patterns);
+                $hook[] = self::insertAction(self::marker($user), $patterns, self::checkKey($user), $check);
             } else {
                 $failure = 'suppression-insert-' . ($literal ? 'setup-failed' : $capability);
                 FileUtil::toLog('retrackers: ' . $failure . '; automatic suppression on new downloads unavailable');
@@ -278,18 +299,21 @@ final class RetrackersSuppression
         return(true);
     }
 
-    // The downloads the setting may change, with their markers: Off needs
-    // those with a marker; On, given the string commands, those the daemon
-    // does not prove unchanged; else every download.
-    private static function changedDownloads($marker, array $patterns, $literal)
+    // The downloads apply() takes, each with its marker and whether its
+    // trackers are read: Off reads those with a marker. On reads, given the
+    // string commands, those the daemon does not prove unchanged and only
+    // checks the rest, else reads every download; with $checked, it leaves
+    // out the downloads that condition holds for.
+    private static function changedDownloads($marker, array $patterns, $literal, $checked)
     {
         $readMarker = getCmd('d.get_custom=') . self::quote($marker);
         if ($patterns === []) {
             $changes = 'branch=' . self::quote($readMarker) . ',cat=1,cat=';
-        } elseif ($literal) {
-            $changes = 'branch=' . self::quote(self::unchanged($readMarker, $patterns)) . ',cat=,cat=1';
         } else {
-            $changes = 'cat=1';
+            $changes = $literal ? 'branch=' . self::quote(self::unchanged($readMarker, $patterns)) . ',cat=0,cat=1' : 'cat=1';
+            if ($checked !== null) {
+                $changes = 'branch=' . self::quote($checked) . ',cat=,' . self::quote($changes);
+            }
         }
         $request = new rXMLRPCRequest(new rXMLRPCCommand('d.multicall', [
             'main', getCmd('d.get_hash='), $readMarker, $changes,
@@ -304,32 +328,88 @@ final class RetrackersSuppression
                 return(false);
             }
             if ($change !== '') {
-                $changed[$hash] = $saved;
+                $changed[$hash] = [$saved, $change !== '0'];
             }
         }
         return($changed);
     }
 
-    private static function reconcileDownloads($marker, array $changed, array $patterns)
+    private static function reconcileDownloads($marker, $checkKey, $check, array $changed, array $patterns)
     {
         $ok = true;
-        foreach (array_chunk($changed, self::TRACKER_READ_BATCH, true) as $batch) {
+        $checked = $reads = [];
+        foreach ($changed as $hash => [$saved, $read]) {
+            if ($read) {
+                $reads[$hash] = $saved;
+            } else {
+                $checked[] = $hash;
+            }
+        }
+        foreach (array_chunk($reads, self::TRACKER_READ_BATCH, true) as $batch) {
             $read = new rXMLRPCRequest();
+            // A failure is logged in a line of its own, not with the answer,
+            // which holds tracker URLs. The calls that got an answer are
+            // reconciled when another call of the batch fails.
+            $read->important = false;
+            $read->retainFaultedMulticallCommandProofs = true;
             foreach (array_keys($batch) as $hash) {
                 $read->addCommand(new rXMLRPCCommand('t.multicall', [$hash, '', 't.is_enabled=', 't.url=']));
             }
-            if (!$read->success()) {
-                $ok = false;
-                continue;
-            }
+            $read->run();
             $states = $read->responseCommandValues;
+            $failed = null;
             foreach ($batch as $hash => $saved) {
-                if (!self::reconcile($hash, $marker, $saved, array_shift($states), $patterns)) {
+                $state = array_shift($states);
+                if ($state === null && $read->fault) {
+                    // A download removed since the list was read is left out.
+                    $failed = $failed ?? (self::gone($read, $hash) ? null : $hash);
+                } elseif (self::reconcile($hash, $marker, $checkKey, $saved, $state, $patterns)) {
+                    $checked[] = $hash;
+                } else {
                     $ok = false;
                 }
             }
+            if ($failed !== null) {
+                FileUtil::toLog('retrackers: suppression-read-failed: ' . $failed);
+                $ok = false;
+            }
+        }
+        if ($patterns !== []) {
+            self::markChecked($checked, $checkKey, $check);
         }
         return($ok);
+    }
+
+    // A mark that is not written only has its download read again by the
+    // next page load, so it is no failure and is not logged.
+    private static function markChecked(array $hashes, $checkKey, $check)
+    {
+        $request = new rXMLRPCRequest();
+        $request->important = false;
+        foreach ($hashes as $hash) {
+            $request->addCommand(new rXMLRPCCommand('d.custom.set', [$hash, $checkKey, $check]));
+        }
+        $request->run();
+    }
+
+    // Whether $request failed with rTorrent's answer for a download it no
+    // longer has: only a fault the daemon sent is asked about.
+    private static function gone(rXMLRPCRequest $request, $hash)
+    {
+        require_once(__DIR__ . '/../../php/utility/hashfault.php');
+        return($request->rawFaultString !== null && HashFault::presence($hash) === HashFault::ABSENT);
+    }
+
+    private static function checkKey($user)
+    {
+        return(self::CHECK_PREFIX . hash('sha256', $user));
+    }
+
+    // The condition, for the download in context, that the insert hook or a
+    // pass has applied the setting to it under $check.
+    private static function checked($user, $check)
+    {
+        return(RtorrentCommandArguments::equals('d.custom=' . self::checkKey($user), $check));
     }
 
     // The patterns as string.contains_i arguments.
@@ -375,7 +455,7 @@ final class RetrackersSuppression
             . self::quote('equal=' . self::quote($readMarker) . ',' . self::quote($disabled)));
     }
 
-    private static function acquire($name, $mode, &$failure)
+    private static function acquire($name, $mode, &$failure, $wait = 0)
     {
         $path = FileUtil::getSettingsPath() . '/retrackers-' . $name . '.lock';
         $lock = self::openLock($path, $reason);
@@ -384,7 +464,11 @@ final class RetrackersSuppression
             self::logLockFailure($failure, $path, $reason);
             return(false);
         }
-        if (!rCache::flock($lock, $mode, $wouldBlock)) {
+        $deadline = microtime(true) + $wait;
+        do {
+            $locked = rCache::flock($lock, $mode, $wouldBlock);
+        } while (!$locked && microtime(true) < $deadline);
+        if (!$locked) {
             fclose($lock);
             $failure = $name . ($wouldBlock ? '-lock-busy' : '-lock-acquire-failed');
             if (!$wouldBlock) {
@@ -469,7 +553,7 @@ final class RetrackersSuppression
         return(array_count_values($urls));
     }
 
-    private static function reconcile($hash, $marker, $saved, $state, array $patterns)
+    private static function reconcile($hash, $marker, $checkKey, $saved, $state, array $patterns)
     {
         $owned = self::ownership($saved);
         if ($owned === false) {
@@ -516,6 +600,10 @@ final class RetrackersSuppression
             return(true);
         }
         $body[] = '(d.custom.set,' . $marker . ',' . self::quote($next) . ')';
+        // A change also drops the check mark. Switched on, apply() checks the
+        // download again once this gets through; switched off, as when the
+        // plugin is removed, the next page load with the setting on reads it.
+        $body[] = '(d.custom.set,' . $checkKey . ',' . self::quote('') . ')';
         // Recheck ownership and each affected URL's flags and multiplicity
         // together, so the switches above see what was read.
         $checks = [RtorrentCommandArguments::equals('d.custom=' . $marker, $saved)];
@@ -528,8 +616,17 @@ final class RetrackersSuppression
         $request = new rXMLRPCRequest(new rXMLRPCCommand('branch', [
             $hash, $guard, 'cat=' . implode(',', $body), 'cat=changed',
         ]));
+        // A failure is logged in a line of its own, not with the request,
+        // which holds tracker URLs.
+        $request->important = false;
         $applied = $request->success();
-        if ($applied && $request->val !== ['']) {
+        if (!$applied) {
+            // A download removed since its trackers were read is left out.
+            $applied = self::gone($request, $hash);
+            if (!$applied) {
+                FileUtil::toLog('retrackers: suppression-change-failed: ' . $hash);
+            }
+        } elseif ($request->val !== ['']) {
             FileUtil::toLog('retrackers: suppression-state-changed: ' . $hash . '; the next refresh retries this download');
             $applied = false;
         }

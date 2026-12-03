@@ -17,5 +17,6 @@
  theUILang.retrackersSuppress	= "Neoznamovat odpovídajícím trackerům";
  theUILang.retrackersSuppressPatterns	= "Vzory URL trackerů k potlačení";
  theUILang.retrackersSuppressFailed	= "Potlačení trackerů se nepodařilo použít.";
+ theUILang.retrackersSuppressRestart	= "Po restartu rTorrentu se torrenty přidané před dalším načtením zásuvných modulů ruTorrentu (spolu s rTorrentem přes initplugins.php nebo při otevření ruTorrentu) do té doby ohlašují odpovídajícím trackerům.";
 
 thePlugins.get("retrackers").langLoaded();

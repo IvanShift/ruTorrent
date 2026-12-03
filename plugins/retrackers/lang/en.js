@@ -17,5 +17,6 @@
  theUILang.retrackersSuppress	= "Do not announce to matching trackers";
  theUILang.retrackersSuppressPatterns	= "Tracker URL patterns to suppress";
  theUILang.retrackersSuppressFailed	= "Could not apply tracker suppression.";
+ theUILang.retrackersSuppressRestart	= "After an rTorrent restart, torrents added before ruTorrent loads its plugins again (with rTorrent through initplugins.php, or when ruTorrent is opened) announce to matching trackers until then.";
 
 thePlugins.get("retrackers").langLoaded();

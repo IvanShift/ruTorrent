@@ -39,7 +39,8 @@ class RetrackersSuppression
 {
     public static function refresh($stop, &$failure) { $failure = 'fixture-refresh-refused'; return false; }
     public static function withLock($callback, $shared, &$failure) { return $callback(); }
-    public static function apply($settings, $stop, &$failure) { $failure = 'fixture-apply-refused'; return false; }
+    // A settings POST applies the setting to every download.
+    public static function apply($settings, $stop, &$failure, $all = false) { $failure = $all === true ? 'fixture-apply-refused' : 'fixture-partial-apply'; return false; }
     public static function errorNotice($failure) { return 'notice:' . $failure . ';'; }
 }
 STUB,

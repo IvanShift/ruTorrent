@@ -1,5 +1,8 @@
 <?php
 
+// A worker's wait for the lock, short enough to watch it end.
+define('RETRACKERS_RELOAD_LOCK_WAIT', 3);
+
 require_once(__DIR__ . '/../../php/TestCase.php');
 require_once(__DIR__ . '/../../php/PluginEntryDriver.php');
 require_once(__DIR__ . '/../../php/PhpProcess.php');
@@ -10,6 +13,7 @@ class RetrackersSuppressionTest extends TestCase
 {
     private const HASH = '0123456789012345678901234567890123456789';
     private const OTHER = 'ABCDEFABCDEFABCDEFABCDEFABCDEFABCDEFABCD';
+    private const THIRD = 'FEDCBAFEDCBAFEDCBAFEDCBAFEDCBAFEDCBAFEDC';
     private const MANAGED = 'http://fixture.invalid/TEST.+managed';
     private const MANUAL = 'http://fixture.invalid/TEST.+manual';
     private const CONTROL = 'http://fixture.invalid/TESTXXcontrol';
@@ -17,6 +21,9 @@ class RetrackersSuppressionTest extends TestCase
         'string.starts_with', 'string.substr'];
     // The marker of User::getUser() in this fixture, the empty user.
     private const MARKER = 'retrackers-suppressed-e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
+    // Its check mark, and the suppressCheck of self::settings().
+    private const CHECK = 'retrackers-checked-e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
+    private const NUMBER = 7;
     private const SCHEMES = '"http://","https://","udp://"';
     private $base;
     private $daemon;
@@ -48,7 +55,8 @@ class RetrackersSuppressionTest extends TestCase
     {
         // This text, with these patterns, was checked on rTorrent 0.16.29:
         // the '$' pattern matches literally, a disabled duplicate excludes
-        // its URL, only enabled matching trackers are disabled and recorded.
+        // its URL, only enabled matching trackers are disabled and recorded,
+        // and every new download is checked, with a matching tracker or not.
         $match = self::matchText('"/t3/",(string.substr," $tag",1)');
         $enabled = 'and=$t.is_enabled=,' . self::q($match);
         $eligible = 'and=' . self::q($enabled) . ',' . self::q('not=(method.has_key,retrackers.suppression.exclusions,(t.url))');
@@ -62,47 +70,105 @@ class RetrackersSuppressionTest extends TestCase
         $suppress = 'branch=' . self::q('cat=(t.multicall,,' . self::q('branch=' . self::q($enabled) . ',cat=1') . ')')
             . ',{' . self::q('cat=' . $clear . ',' . $exclude) . ',' . self::q($apply) . ',' . self::q('cat=' . $clear) . '},cat=';
         $this->assertSame(
-            'branch="string.starts_with=(d.custom,retrackers-recovery),v1:candidate-,v1:rollback-,v2:candidate-,v2:rollback-",cat=,'
-                . self::q($suppress),
-            RetrackersSuppression::insertAction(self::MARKER, ['/t3/', '$tag']),
+            'branch="string.starts_with=(d.custom,retrackers-recovery),v1:candidate-,v1:rollback-,v2:candidate-,v2:rollback-",cat=,{'
+                . self::q($suppress) . ',' . self::q('d.custom.set=' . self::CHECK . ',"7"') . '}',
+            RetrackersSuppression::insertAction(self::MARKER, ['/t3/', '$tag'], self::CHECK, '7'),
         );
     }
 
-    public function testApplyReadsOnlyDownloadsTheDaemonCannotProveUnchanged()
+    public function testASaveReadsOnlyDownloadsTheDaemonCannotProveUnchangedAndChecksEach()
     {
         $daemon = $this->startDaemon([self::METHODS, [], [0], self::snapshot([
             [self::HASH, '', '1'],
-            [self::OTHER, '', ''],
-        ]), self::snapshot([[1, self::MANAGED], [0, self::MANUAL], [1, self::CONTROL], [1, 'dht://fixture']]), ['']]);
+            [self::OTHER, '', '0'],
+        ]), self::snapshot([[1, self::MANAGED], [0, self::MANUAL], [1, self::CONTROL], [1, 'dht://fixture']]), [''], [0]]);
         $failure = 'unset';
-        $this->assertTrue(RetrackersSuppression::apply(self::settings(['test.+']), false, $failure));
+        $this->assertTrue(RetrackersSuppression::apply(self::settings(['test.+']), false, $failure, true));
         $this->assertSame(null, $failure);
-        $this->assertSame(['system.listMethods', 'method.list_keys', 'system.method.set_key', 'd.multicall', 't.multicall', 'branch'], $daemon->calls());
+        $this->assertSame(['system.listMethods', 'method.list_keys', 'system.method.set_key', 'd.multicall', 't.multicall', 'branch',
+            'd.custom.set', 'd.custom.set'], $daemon->calls());
         $bodies = $daemon->bodies();
         // rXMLRPCParam sends a string that is not XML text as base64. The
         // native daemon answers such a hook as base64 too, and retrackers'
         // lifecycle cannot read event.download.inserted_new back.
         $this->assertSame(
-            ['event.download.inserted_new', 'retrackers_suppress', RetrackersSuppression::insertAction(self::MARKER, ['test.+'])],
+            ['event.download.inserted_new', 'retrackers_suppress', RetrackersSuppression::insertAction(self::MARKER, ['test.+'], self::CHECK, '7')],
             self::params($bodies[2]),
-            'the insert hook is sent as plain text',
+            'the insert hook is sent as plain text and checks new downloads under the profile\'s number',
         );
-        $match = self::matchText('"test.+"');
-        $readMarker = 'd.get_custom=' . self::q(self::MARKER);
-        // contains_i, or the flag, rules most trackers out before the whole match.
-        $enabledMatches = 'cat=(t.multicall,,' . self::q('branch=(string.contains_i,(t.url),"test.+"),'
-            . self::q('branch=' . self::q('and=$t.is_enabled=,' . self::q($match)) . ',cat=1')) . ')';
-        $disabledMatches = 'cat=(t.multicall,,' . self::q('branch=$t.is_enabled=,cat=,'
-            . self::q('branch=' . self::q($match) . ',' . self::q('cat=$t.url=," "'))) . ')';
-        $unchanged = 'and=' . self::q('equal=' . self::q($enabledMatches) . ',' . self::q('cat=""')) . ','
-            . self::q('equal=' . self::q($readMarker) . ',' . self::q($disabledMatches));
-        $this->assertSame(['main', 'd.get_hash=', $readMarker, 'branch=' . self::q($unchanged) . ',cat=,cat=1'], self::params($bodies[3]));
+        $this->assertSame(
+            ['main', 'd.get_hash=', self::readMarker(), self::changes('"test.+"')],
+            self::params($bodies[3]),
+            'a save reads every download, checked or not',
+        );
         $this->assertSame([self::HASH, '', 't.is_enabled=', 't.url='], self::params($bodies[4]));
         $this->assertSame(
             self::write('', '1', '"t.disable="', self::MANAGED . ' '),
             self::params($bodies[5]),
             'the write rechecks the marker and the flags of the URL it disables',
         );
+        $this->assertSame(
+            self::marks([self::OTHER, self::HASH]),
+            self::params($bodies[6]),
+            'the download proven unchanged and the one changed are checked',
+        );
+    }
+
+    public function testAPageLoadReadsOnlyDownloadsNotCheckedYet()
+    {
+        $daemon = $this->startDaemon([self::METHODS, [], [0], self::snapshot([
+            [self::HASH, '', '1'],
+            [self::OTHER, '', '0'],
+            [self::THIRD, self::MANAGED . ' ', ''],
+        ]), self::snapshot([[0, self::MANAGED]]), [0]]);
+        $failure = 'unset';
+        $this->assertTrue(RetrackersSuppression::apply(self::settings(['test.+']), false, $failure));
+        $this->assertSame(null, $failure);
+        $this->assertSame(['system.listMethods', 'method.list_keys', 'system.method.set_key', 'd.multicall', 't.multicall',
+            'd.custom.set', 'd.custom.set'], $daemon->calls(), 'a download whose trackers are as the setting wants is not written');
+        $bodies = $daemon->bodies();
+        $checked = 'equal=' . self::q('d.custom=' . self::CHECK) . ',' . self::q('cat=' . self::q('7'));
+        $this->assertSame(
+            ['main', 'd.get_hash=', self::readMarker(), 'branch=' . self::q($checked) . ',cat=,' . self::q(self::changes('"test.+"'))],
+            self::params($bodies[3]),
+            'a checked download costs its check mark only',
+        );
+        $this->assertSame([self::HASH, '', 't.is_enabled=', 't.url='], self::params($bodies[4]));
+        $this->assertSame(self::marks([self::OTHER, self::HASH]), self::params($bodies[5]));
+    }
+
+    public function testOnlyDownloadsThatGetThroughAreChecked()
+    {
+        $daemon = $this->startDaemon([self::METHODS, [], [0], self::snapshot([
+            [self::HASH, '', '1'],
+            [self::OTHER, '', '1'],
+        ]), self::multicall([[[1, self::MANAGED]], [[1, self::MANAGED]]]), ['changed'], [''], [0]]);
+        $failure = null;
+        $this->assertTrue(!RetrackersSuppression::apply(self::settings(['test.+']), false, $failure));
+        $this->assertSame('suppression-reconcile-incomplete', $failure);
+        $this->assertSame(['system.listMethods', 'method.list_keys', 'system.method.set_key', 'd.multicall', 't.multicall', 't.multicall',
+            'branch', 'branch', 'd.custom.set'], $daemon->calls());
+        $this->assertSame(self::HASH, self::params($daemon->bodies()[5])[0]);
+        $this->assertSame(
+            [self::OTHER, self::CHECK, '7'],
+            self::params($daemon->bodies()[7]),
+            'the download the guard refused is read again by the next page load',
+        );
+    }
+
+    public function testAMarkNotWrittenIsNoFailure()
+    {
+        $this->startDaemon([self::METHODS, [], [0], self::snapshot([[self::HASH, '', '0']]), FakeRtorrentDaemon::fault('refused')]);
+        $failure = 'unset';
+        $GLOBALS['rpcLogFaults'] = true;
+        try {
+            $this->assertTrue(RetrackersSuppression::apply(self::settings(['test.+']), false, $failure));
+        } finally {
+            $GLOBALS['rpcLogFaults'] = false;
+        }
+        $this->assertSame(null, $failure, 'its download is only read again by the next page load');
+        $this->assertSame(['system.listMethods', 'method.list_keys', 'system.method.set_key', 'd.multicall', 'd.custom.set'], $this->daemon->calls());
+        $this->assertSame('', self::logLines());
     }
 
     public function testOffReadsDownloadsWithAMarkerAndRestoresOnlyExactOwnership()
@@ -110,9 +176,9 @@ class RetrackersSuppressionTest extends TestCase
         $daemon = $this->startDaemon([[0], self::snapshot([
             [self::HASH, self::MANAGED . ' ', '1'],
             [self::OTHER, '', ''],
-        ]), self::snapshot([[0, self::MANAGED], [0, self::MANUAL]]), ['']]);
+        ]), self::snapshot([[0, self::MANAGED], [0, self::MANUAL]]), [''], [0]]);
         $this->assertTrue(RetrackersSuppression::apply(self::settings(['test.+']), true));
-        $this->assertSame(['system.method.set_key', 'd.multicall', 't.multicall', 'branch'], $daemon->calls());
+        $this->assertSame(['system.method.set_key', 'd.multicall', 't.multicall', 'branch'], $daemon->calls(), 'switched off, nothing is checked');
         $bodies = $daemon->bodies();
         $this->assertSame(['event.download.inserted_new', 'retrackers_suppress'], self::params($bodies[0]), 'without a value the key is erased');
         $readMarker = 'd.get_custom=' . self::q(self::MARKER);
@@ -120,7 +186,7 @@ class RetrackersSuppressionTest extends TestCase
         $this->assertSame(self::write(self::MANAGED . ' ', '0', '"t.enable="', ''), self::params($bodies[3]));
     }
 
-    public function testSteadyDownloadsCostOneReadOfTheirChangeFlags()
+    public function testCheckedDownloadsCostOneReadOfTheirCheckMarks()
     {
         $daemon = $this->startDaemon([self::METHODS, [], [0], self::snapshot([
             [self::HASH, self::MANAGED . ' ', ''],
@@ -139,19 +205,120 @@ class RetrackersSuppressionTest extends TestCase
             $batch[] = [[0, self::MANAGED]];
         }
         $last = [[0, self::MANAGED]];
-        $daemon = $this->startDaemon([self::METHODS, [], [0], self::snapshot($rows), self::multicall(array_slice($batch, 0, 64)), self::snapshot($last)]);
+        $daemon = $this->startDaemon([self::METHODS, [], [0], self::snapshot($rows), self::multicall(array_slice($batch, 0, 64)),
+            self::snapshot($last), [0]]);
         $failure = null;
         $this->assertTrue(RetrackersSuppression::apply(self::settings(['test.+']), false, $failure), (string) $failure);
         $bodies = $daemon->bodies();
-        $this->assertSame(6, count($bodies), 'one read of 64 downloads, one of the last, no write for unchanged ones');
+        $this->assertSame(7, count($bodies), 'one read of 64 downloads, one of the last, no write for unchanged ones, one check');
         $this->assertSame(64, substr_count($bodies[4], '<string>t.multicall</string>'));
         $this->assertSame([sprintf('%040X', 64), '', 't.is_enabled=', 't.url='], self::params($bodies[5]));
+        $this->assertSame(self::marks(array_column($rows, 0)), self::params($bodies[6]));
 
         $this->daemon->stop();
-        $this->startDaemon([self::METHODS, [], [0], self::snapshot($rows), false, self::snapshot($last)]);
+        // The daemon still has the first download of the refused batch.
+        $this->startDaemon([self::METHODS, [], [0], self::snapshot($rows), FakeRtorrentDaemon::fault('refused'), [$rows[0][0]],
+            self::snapshot($last), [0]]);
         $this->assertTrue(!RetrackersSuppression::apply(self::settings(['test.+']), false, $failure));
         $this->assertSame('suppression-reconcile-incomplete', $failure);
-        $this->assertSame(6, count($this->daemon->bodies()), 'the batch after a refused one is still read');
+        $bodies = $this->daemon->bodies();
+        $this->assertSame(8, count($bodies), 'the batch after a refused one is still read');
+        $this->assertSame([$rows[0][0]], self::params($bodies[5]), 'one download of the refused batch is asked for');
+        $this->assertSame(self::marks([sprintf('%040X', 64)]), self::params($bodies[7]), 'and only the download read is checked');
+        $this->assertSame('retrackers: suppression-read-failed: ' . $rows[0][0] . "\n", self::logLines());
+    }
+
+    public function testADownloadRemovedBeforeItsTrackersAreReadIsNoFailure()
+    {
+        $rows = self::snapshot([[self::HASH, '', '1'], [self::OTHER, self::MANAGED . ' ', '1']]);
+        $read = function ($code, $message) {
+            return(self::multicallWithFault($code, $message, [[[0, self::MANAGED]]]));
+        };
+        $start = [self::METHODS, [], [0], $rows];
+        $GLOBALS['rpcLogFaults'] = true;
+        try {
+            $this->startDaemon(array_merge($start, [$read(-501, 'Could not find info-hash.'),
+                FakeRtorrentDaemon::fault('Could not find info-hash.'), [0]]));
+            $failure = 'unset';
+            $this->assertTrue(RetrackersSuppression::apply(self::settings(['test.+']), false, $failure));
+            $this->assertSame(null, $failure);
+            $this->assertSame(['system.listMethods', 'method.list_keys', 'system.method.set_key', 'd.multicall', 't.multicall',
+                't.multicall', 'd.hash', 'd.custom.set'], $this->daemon->calls(), 'the other download is reconciled from the same answer');
+            $this->assertSame(self::marks([self::OTHER]), self::params($this->daemon->bodies()[6]));
+            $this->assertSame('', self::logLines(), 'nor is the answer logged, which holds tracker URLs');
+            $this->daemon->stop();
+
+            $this->startDaemon(array_merge($start, [$read(-501, 'refused'), [self::HASH], [0]]));
+            $this->assertTrue(!RetrackersSuppression::apply(self::settings(['test.+']), false, $failure));
+            $this->assertSame('suppression-reconcile-incomplete', $failure);
+            $this->assertSame(self::marks([self::OTHER]), self::params($this->daemon->bodies()[6]));
+            $this->assertSame(
+                'retrackers: suppression-read-failed: ' . self::HASH . "\n",
+                self::logLines(),
+                'a failure for a download rTorrent still has is named',
+            );
+            $this->daemon->stop();
+            unlink($this->base . '/app.log');
+
+            $this->startDaemon(array_merge($start, [FakeRtorrentDaemon::raw('no answer'), FakeRtorrentDaemon::fault('Could not find info-hash.')]));
+            $this->assertTrue(!RetrackersSuppression::apply(self::settings(['test.+']), false, $failure));
+            $this->assertSame(['system.listMethods', 'method.list_keys', 'system.method.set_key', 'd.multicall', 't.multicall',
+                't.multicall'], $this->daemon->calls(), 'without the daemon\'s answer nothing more is asked');
+            $this->assertSame('retrackers: suppression-read-failed: ' . self::HASH . "\n", preg_replace('/^rXMLRPCRequest: .*\n/m', '', self::logLines()));
+        } finally {
+            $GLOBALS['rpcLogFaults'] = false;
+        }
+    }
+
+    public function testARefusedChangeIsLoggedUnlessTheDownloadIsGone()
+    {
+        $start = [self::METHODS, [], [0], self::snapshot([[self::HASH, '', '1']]), self::snapshot([[1, self::MANAGED]]),
+            FakeRtorrentDaemon::fault('refused')];
+        $GLOBALS['rpcLogFaults'] = true;
+        try {
+            $this->startDaemon(array_merge($start, [FakeRtorrentDaemon::fault('Could not find info-hash.'), [0]]));
+            $failure = 'unset';
+            $this->assertTrue(RetrackersSuppression::apply(self::settings(['test.+']), false, $failure));
+            $this->assertSame(null, $failure, 'a download removed since its read is no failure');
+            $this->assertSame(['system.listMethods', 'method.list_keys', 'system.method.set_key', 'd.multicall', 't.multicall',
+                'branch', 'd.hash', 'd.custom.set'], $this->daemon->calls());
+            $this->assertSame('', self::logLines(), 'nor is the request logged, which holds tracker URLs');
+            $this->daemon->stop();
+
+            foreach ([[self::HASH], FakeRtorrentDaemon::fault('busy')] as $presence) {
+                $this->startDaemon(array_merge($start, [$presence]));
+                $this->assertTrue(!RetrackersSuppression::apply(self::settings(['test.+']), false, $failure));
+                $this->assertSame('suppression-reconcile-incomplete', $failure);
+                $this->assertSame(['system.listMethods', 'method.list_keys', 'system.method.set_key', 'd.multicall', 't.multicall',
+                    'branch', 'd.hash'], $this->daemon->calls(), 'and the download is not checked');
+                $this->assertSame(
+                    'retrackers: suppression-change-failed: ' . self::HASH . "\n",
+                    self::logLines(),
+                    'a download rTorrent has, or may have, is named',
+                );
+                $this->daemon->stop();
+                $this->daemon = null;
+                unlink($this->base . '/app.log');
+            }
+        } finally {
+            $GLOBALS['rpcLogFaults'] = false;
+        }
+    }
+
+    public function testAUrlWithABackslashAndAQuoteIsChangedInItsOwnBytes()
+    {
+        $url = 'http://fixture.invalid/TEST.\\a"b/announce';
+        $settings = rRetrackers::load(false);
+        $this->assertTrue($settings->set('suppress=1&tosuppress=test.') && $settings->set('suppress=0'));
+        $this->startDaemon([[0], self::snapshot([[self::HASH, $url . ' ', '1']]), self::snapshot([[0, $url]]), ['']]);
+        $failure = 'unset';
+        $this->assertTrue(RetrackersSuppression::apply($settings, false, $failure));
+        $this->assertSame(null, $failure);
+        $this->assertSame(
+            self::write($url . ' ', '0', '"t.enable="', '', $url),
+            self::params($this->daemon->bodies()[3]),
+            'the marker and the URL read are compared and switched in the daemon\'s bytes',
+        );
     }
 
     public function testMiscountedOwnershipNeverEnablesADuplicate()
@@ -160,7 +327,11 @@ class RetrackersSuppressionTest extends TestCase
             self::snapshot([[0, self::MANAGED], [0, self::MANAGED]]), ['']]);
         $this->assertTrue(RetrackersSuppression::apply(new rRetrackers()));
         $write = self::params($daemon->bodies()[3]);
-        $this->assertSame('cat=(d.custom.set,' . self::MARKER . ',"")', $write[2], 'ownership is dropped, nothing enabled');
+        $this->assertSame(
+            'cat=(d.custom.set,' . self::MARKER . ',""),(d.custom.set,' . self::CHECK . ',"")',
+            $write[2],
+            'ownership is dropped, nothing enabled',
+        );
     }
 
     public function testManualReenableMakesPreviouslyOwnedDuplicatesAmbiguous()
@@ -170,7 +341,8 @@ class RetrackersSuppressionTest extends TestCase
         $failure = null;
         $this->assertTrue(!RetrackersSuppression::apply(self::settings(['test.+']), false, $failure));
         $this->assertSame('suppression-reconcile-incomplete', $failure);
-        $this->assertSame('cat=(d.custom.set,' . self::MARKER . ',"")', self::params($daemon->bodies()[5])[2]);
+        $this->assertSame('cat=(d.custom.set,' . self::MARKER . ',""),(d.custom.set,' . self::CHECK . ',"")', self::params($daemon->bodies()[5])[2]);
+        $this->assertSame(6, count($daemon->bodies()), 'a download left ambiguous is not checked');
         $this->assertSame("retrackers: suppression-ownership-ambiguous: " . self::HASH . "\n", self::logLines());
     }
 
@@ -256,7 +428,7 @@ class RetrackersSuppressionTest extends TestCase
         foreach ([$steady, $changed, $changed, $changed] as $filter) {
             $replies = array_merge($replies, $look, [$filter]);
         }
-        $daemon = $this->startDaemon(array_merge($replies, [self::snapshot([[1, self::MANAGED]]), ['']]));
+        $daemon = $this->startDaemon(array_merge($replies, [self::snapshot([[1, self::MANAGED]]), [''], [0]]));
         $worker = fopen($this->base . '/settings/retrackers-suppression.lock', 'c+');
         $failure = 'unset';
         try {
@@ -264,7 +436,17 @@ class RetrackersSuppressionTest extends TestCase
             $this->assertTrue(RetrackersSuppression::refresh(false, $failure));
             $this->assertSame(null, $failure);
             $this->assertSame($calls, $daemon->calls(), 'a steady session needs no exclusive lock');
-            $this->assertSame(RetrackersSuppression::insertAction(self::MARKER, ['test.+']), self::params($daemon->bodies()[2])[2]);
+            $checked = 'equal=' . self::q('d.custom=' . self::CHECK) . ',' . self::q('cat=' . self::q('1'));
+            $this->assertSame(
+                'branch=' . self::q($checked) . ',cat=,' . self::q(self::changes('"test.+"')),
+                self::params($daemon->bodies()[3])[3],
+                'a page load looks only at downloads not checked yet',
+            );
+            $this->assertSame(
+                RetrackersSuppression::insertAction(self::MARKER, ['test.+'], self::CHECK, '1'),
+                self::params($daemon->bodies()[2])[2],
+                'the hook checks new downloads under the number the save stored',
+            );
             $this->assertTrue(RetrackersSuppression::refresh(false, $failure));
             $this->assertSame(null, $failure, 'work found beside a worker waits for the next page load');
             $this->assertSame(array_merge($calls, $calls), $daemon->calls());
@@ -279,8 +461,9 @@ class RetrackersSuppressionTest extends TestCase
         }
         $this->assertTrue(RetrackersSuppression::refresh(false, $failure));
         $this->assertSame(null, $failure);
-        $this->assertSame(array_merge($calls, $calls, $calls, $calls, ['t.multicall', 'branch']), $daemon->calls());
+        $this->assertSame(array_merge($calls, $calls, $calls, $calls, ['t.multicall', 'branch', 'd.custom.set']), $daemon->calls());
         $this->assertSame(self::write('', '1', '"t.disable="', self::MANAGED . ' '), self::params($daemon->bodies()[17]));
+        $this->assertSame(self::marks([self::HASH], '1'), self::params($daemon->bodies()[18]));
     }
 
     public function testPageLoadFinishesOffAndKeepsALegacyDaemonsNotice()
@@ -439,14 +622,21 @@ echo var_export($result, true), " ", $failure;
     public function testUnavailableLegacyInsertReadsEveryDownloadAndLeavesAClassifiedNotice()
     {
         $daemon = $this->startDaemon([['system.listMethods'], [0], self::snapshot([[self::HASH, '', '1']]),
-            self::snapshot([[1, self::MANAGED]]), ['']]);
+            self::snapshot([[1, self::MANAGED]]), [''], [0]]);
         $failure = null;
         $this->assertTrue(!RetrackersSuppression::apply(self::settings(['test.+']), false, $failure));
         $this->assertSame('suppression-insert-unsupported', $failure);
-        $this->assertSame(['system.listMethods', 'system.method.set_key', 'd.multicall', 't.multicall', 'branch'], $daemon->calls());
+        $this->assertSame(['system.listMethods', 'system.method.set_key', 'd.multicall', 't.multicall', 'branch', 'd.custom.set'], $daemon->calls());
         $this->assertSame(['event.download.inserted_new', 'retrackers_suppress'], self::params($daemon->bodies()[1]));
-        $this->assertSame(['main', 'd.get_hash=', 'd.get_custom=' . self::q(self::MARKER), 'cat=1'], self::params($daemon->bodies()[2]));
+        // equal and cat, unlike the string commands, are on the legacy daemon too.
+        $checked = 'equal=' . self::q('d.custom=' . self::CHECK) . ',' . self::q('cat=' . self::q('7'));
+        $this->assertSame(
+            ['main', 'd.get_hash=', 'd.get_custom=' . self::q(self::MARKER), 'branch=' . self::q($checked) . ',cat=,"cat=1"'],
+            self::params($daemon->bodies()[2]),
+            'every download not checked yet is read',
+        );
         $this->assertSame(self::write('', '1', '"t.disable="', self::MANAGED . ' '), self::params($daemon->bodies()[4]));
+        $this->assertSame(self::marks([self::HASH]), self::params($daemon->bodies()[5]));
         $this->assertSame("retrackers: suppression-insert-unsupported; automatic suppression on new downloads unavailable\n", self::logLines());
     }
 
@@ -488,8 +678,10 @@ echo var_export($result, true), " ", $failure;
         $lock = fopen($path, 'x+');
         try {
             $this->assertTrue(flock($lock, LOCK_EX | LOCK_NB));
+            $started = microtime(true);
             $this->assertTrue(!RetrackersSuppression::withLock($callback, true, $failure));
             $this->assertSame('suppression-lock-busy', $failure);
+            $this->assertTrue(microtime(true) - $started < RETRACKERS_RELOAD_LOCK_WAIT, 'only a worker waits longer than a page load');
             $this->assertSame($log, file_get_contents($this->base . '/app.log'));
             $this->assertSame('ran', RetrackersSuppression::withLock(static function () {
                 return('ran');
@@ -498,6 +690,35 @@ echo var_export($result, true), " ", $failure;
         } finally {
             fclose($lock);
         }
+    }
+
+    public function testAFormThatChangesThePatternsInEffectRaisesTheCheck()
+    {
+        // A profile stored without the check, as before this version.
+        file_put_contents(
+            $this->base . '/settings/retrackers.dat',
+            'O:11:"rRetrackers":2:{s:8:"suppress";i:1;s:10:"tosuppress";a:1:{i:0;s:5:"test.";}}',
+        );
+        $settings = rRetrackers::load(false);
+        $this->assertSame([0, ['test.']], [$settings->suppressCheck, $settings->suppressionPatterns()]);
+        $this->assertTrue($settings->set('dont_private=0&suppress=1&tosuppress=test.'));
+        $this->assertSame(0, rRetrackers::load(false)->suppressCheck, 'the patterns in effect are the same');
+        $stale = rRetrackers::load(false);
+        $this->assertTrue($settings->set('suppress=0&tosuppress=test.') && $settings->set('suppress=1&tosuppress=test.'));
+        $this->assertSame(2, rRetrackers::load(false)->suppressCheck, 'Off and On each raise it');
+        $failure = null;
+        $this->assertTrue(!$stale->set('dont_private=1&suppress=1&tosuppress=test.', $failure));
+        $this->assertSame('settings-store-failed', $failure, 'a stale form cannot take the check back');
+        $this->assertSame(2, rRetrackers::load(false)->suppressCheck);
+        $keyLock = $this->base . '/settings/retrackers.dat.lock';
+        unlink($keyLock);
+        mkdir($keyLock);
+        try {
+            $this->assertTrue(!$settings->set('suppress=0', $failure));
+        } finally {
+            rmdir($keyLock);
+        }
+        $this->assertSame(2, $settings->suppressCheck, 'a form that is not stored raises nothing');
     }
 
     public function testStaleUnprotectedSaveCannotOverwriteFirstEnable()
@@ -533,6 +754,8 @@ echo var_export($result, true), " ", $failure;
         $lock = fopen($path, 'x+');
         $this->assertTrue(flock($lock, LOCK_EX | LOCK_NB));
         $cancelled = [];
+        $started = microtime(true);
+        $cpu = self::cpu();
         try {
             $result = RetrackersSuppression::runWorker(function () {
                 throw new LogicException('a worker ran during a policy change');
@@ -544,6 +767,42 @@ echo var_export($result, true), " ", $failure;
         }
         $this->assertSame(false, $result);
         $this->assertSame(['suppression-lock-busy'], $cancelled);
+        $waited = microtime(true) - $started;
+        $this->assertTrue(
+            $waited >= RETRACKERS_RELOAD_LOCK_WAIT && $waited < RETRACKERS_RELOAD_LOCK_WAIT + 3,
+            'the worker waits RETRACKERS_RELOAD_LOCK_WAIT seconds: ' . $waited,
+        );
+        $this->assertTrue(self::cpu() - $cpu < 0.5, 'asleep between its tries');
+    }
+
+    public function testAWorkerWaitsForAPolicyChangeThatHoldsTheLockLonger()
+    {
+        $path = $this->base . '/settings/retrackers-suppression.lock';
+        // Longer than a page load waits, shorter than a worker does.
+        $holder = proc_open(array_merge([PHP_BINARY], PhpProcess::sameIni(), ['-r',
+            '$lock = fopen($argv[1], "c"); flock($lock, LOCK_EX); echo "held\n"; usleep(2500000);', $path]), [1 => ['pipe', 'w']], $pipes);
+        try {
+            $this->assertSame("held\n", fgets($pipes[1]), 'the holder took the lock');
+            $started = microtime(true);
+            $result = RetrackersSuppression::runWorker(function () {
+                return('ran');
+            }, function ($reason) {
+                throw new LogicException('cancelled: ' . $reason);
+            });
+            $this->assertSame('ran', $result);
+            $this->assertTrue(microtime(true) - $started >= 2, 'the worker waited for the lock');
+        } finally {
+            fclose($pipes[1]);
+            proc_close($holder);
+        }
+        $this->assertSame('', self::logLines());
+    }
+
+    /** The CPU seconds this process has used. */
+    private static function cpu()
+    {
+        $usage = getrusage();
+        return($usage['ru_utime.tv_sec'] + $usage['ru_utime.tv_usec'] / 1e6 + $usage['ru_stime.tv_sec'] + $usage['ru_stime.tv_usec'] / 1e6);
     }
 
     private function startDaemon(array $replies)
@@ -565,7 +824,41 @@ echo var_export($result, true), " ", $failure;
         $settings = new rRetrackers();
         $settings->suppress = 1;
         $settings->tosuppress = $patterns;
+        $settings->suppressCheck = self::NUMBER;
         return($settings);
+    }
+
+    private static function readMarker()
+    {
+        return('d.get_custom=' . self::q(self::MARKER));
+    }
+
+    // The change column of a download for these quoted needles: 0 when the
+    // daemon proves it unchanged, else 1. contains_i, or the flag, rules most
+    // trackers out before the whole match.
+    private static function changes($needles)
+    {
+        $match = self::matchText($needles);
+        $enabledMatches = 'cat=(t.multicall,,' . self::q('branch=(string.contains_i,(t.url),' . $needles . '),'
+            . self::q('branch=' . self::q('and=$t.is_enabled=,' . self::q($match)) . ',cat=1')) . ')';
+        $disabledMatches = 'cat=(t.multicall,,' . self::q('branch=$t.is_enabled=,cat=,'
+            . self::q('branch=' . self::q($match) . ',' . self::q('cat=$t.url=," "'))) . ')';
+        $unchanged = 'and=' . self::q('equal=' . self::q($enabledMatches) . ',' . self::q('cat=""')) . ','
+            . self::q('equal=' . self::q(self::readMarker()) . ',' . self::q($disabledMatches));
+        return('branch=' . self::q($unchanged) . ',cat=0,cat=1');
+    }
+
+    // The parameters of the request that checks these downloads.
+    private static function marks(array $hashes, $number = '7')
+    {
+        if (count($hashes) === 1) {
+            return([$hashes[0], self::CHECK, $number]);
+        }
+        $params = [];
+        foreach ($hashes as $hash) {
+            $params = array_merge($params, ['d.custom.set', $hash, self::CHECK, $number]);
+        }
+        return($params);
     }
 
     private static function q($value)
@@ -580,17 +873,18 @@ echo var_export($result, true), " ", $failure;
             . ',' . self::q('not=(string.contains,(t.url)," ")') . ',' . self::q('string.contains_i=(t.url),' . $needles));
     }
 
-    // The guarded write for MANAGED: the marker and the flags read, one switch, the new marker.
-    private static function write($saved, $flags, $switch, $next)
+    // The guarded write for one URL: the marker and the flags read, one
+    // switch, the new marker, no check mark.
+    private static function write($saved, $flags, $switch, $next, $url = self::MANAGED)
     {
-        $managed = 'equal="t.url=",' . self::q('cat=' . self::q(self::MANAGED));
+        $managed = 'equal="t.url=",' . self::q('cat=' . self::q($url));
         return([
             self::HASH,
             'and=' . self::q('equal=' . self::q('d.custom=' . self::MARKER) . ',' . self::q('cat=' . self::q($saved))) . ','
                 . self::q('equal=' . self::q('cat=(t.multicall,,' . self::q('branch=' . self::q($managed) . ',t.is_enabled=,cat=') . ')')
                 . ',' . self::q('cat=' . self::q($flags))),
             'cat=(t.multicall,,' . self::q('branch=' . self::q($managed) . ',' . $switch . ',"cat="') . '),(d.custom.set,'
-                . self::MARKER . ',' . self::q($next) . ')',
+                . self::MARKER . ',' . self::q($next) . '),(d.custom.set,' . self::CHECK . ',"")',
             'cat=changed',
         ]);
     }
@@ -627,6 +921,17 @@ echo var_export($result, true), " ", $failure;
             . self::value(array_map(function ($result) {
                 return([$result]);
             }, $results)) . '</param></params></methodResponse>'));
+    }
+
+    // A system.multicall answer whose first call failed with this fault.
+    private static function multicallWithFault($code, $message, array $results)
+    {
+        return(new FakeRtorrentRawReply('<?xml version="1.0"?><methodResponse><params><param><value><array><data>'
+            . '<value><struct><member><name>faultCode</name><value><i4>' . $code . '</i4></value></member>'
+            . '<member><name>faultString</name><value><string>' . $message . '</string></value></member></struct></value>'
+            . implode('', array_map(function ($result) {
+                return(self::value([$result]));
+            }, $results)) . '</data></array></value></param></params></methodResponse>'));
     }
 
     private static function value($value)

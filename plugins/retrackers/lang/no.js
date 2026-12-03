@@ -17,5 +17,6 @@
  theUILang.retrackersSuppress	= "Ikke kunngjør til samsvarende sporere";
  theUILang.retrackersSuppressPatterns	= "URL-mønstre for sporere som skal deaktiveres";
  theUILang.retrackersSuppressFailed	= "Kunne ikke deaktivere sporere.";
+ theUILang.retrackersSuppressRestart	= "Etter en omstart av rTorrent kunngjør torrenter som legges til før ruTorrent laster inn programtilleggene sine igjen (sammen med rTorrent via initplugins.php, eller når ruTorrent åpnes), til samsvarende sporere frem til da.";
 
 thePlugins.get("retrackers").langLoaded();

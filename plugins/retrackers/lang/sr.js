@@ -17,5 +17,6 @@
  theUILang.retrackersSuppress	= "Не шаљи најаве одговарајућим трекерима";
  theUILang.retrackersSuppressPatterns	= "Обрасци URL адреса трекера за искључивање";
  theUILang.retrackersSuppressFailed	= "Није могуће применити искључивање трекера.";
+ theUILang.retrackersSuppressRestart	= "После поновног покретања rTorrent-а, торенти додати пре него што ruTorrent поново учита своје додатке (заједно са rTorrent-ом преко initplugins.php или при отварању ruTorrent-а) до тада шаљу најаве одговарајућим трекерима.";
 
 thePlugins.get("retrackers").langLoaded();

@@ -1,12 +1,75 @@
 <?php
 
 require_once(__DIR__ . '/../../php/TestCase.php');
+require_once(__DIR__ . '/../../php/FakeRtorrentDaemon.php');
 require_once(__DIR__ . '/../../../php/rtorrent.php');
 define('RETRACKERS_IMPORT_ONLY', true);
 require_once(__DIR__ . '/../../../plugins/retrackers/update.php');
 
 class RetrackersSuppressionMigrationTest extends TestCase
 {
+    public function testABackslashAndAQuoteInATrackerUrlKeepTheirBytesFromTheReadToTheCandidate()
+    {
+        // rTorrent writes both into XML text as they are.
+        $url = 'http://fixture.invalid/a\\b"c/announce';
+        $added = 'http://fixture.invalid/d\\e"f/announce';
+        $body = '<?xml version="1.0"?><methodResponse><params><param><value><array><data><value><array><data>'
+            . '<value><string>' . $url . '</string></value><value><i8>0</i8></value><value><i8>1</i8></value>'
+            . '<value><i8>0</i8></value><value><i8>0</i8></value></data></array></value></data></array></value>'
+            . '</param></params></methodResponse>';
+        $base = sys_get_temp_dir() . '/rsm-' . bin2hex(random_bytes(5));
+        mkdir($base, 0700);
+        $daemon = new FakeRtorrentDaemon([FakeRtorrentDaemon::raw("Status: 200 OK\r\nContent-Type: text/xml\r\nContent-Length: "
+            . strlen($body) . "\r\n\r\n" . $body)], $base . '/calls');
+        $GLOBALS['scgi_host'] = '127.0.0.1';
+        $GLOBALS['scgi_port'] = $daemon->port();
+        try {
+            $sample = (new RetrackersDirectRpcAdapter())->sourceTrackerSnapshot(str_repeat('A', 40), $failure);
+        } finally {
+            $daemon->stop();
+            array_map('unlink', glob($base . '/*'));
+            rmdir($base);
+        }
+        $this->assertSame([[$url, '0', '1', '0', '0']], $sample['rows'] ?? $failure, 'the read keeps the bytes rTorrent sent');
+        $trackers = self::makeAccessible(new ReflectionMethod('RetrackersStableSourceSnapshot', 'trackers'))
+            ->invoke(new RetrackersStableSourceSnapshot(), $sample);
+        $this->assertSame([['url' => $url, 'multiplicity' => 1, 'state' => '0']], $trackers['enabled'] ?? null, 'and so does the fold of its rows');
+        $key = 'retrackers-suppressed-' . hash('sha256', 'fixture');
+        $snapshot = [
+            'family' => 2,
+            'scalar' => [
+                'directory_base' => '/synthetic', 'recovery_marker' => '', 'recovery_ack' => '',
+                'custom1' => '', 'custom2' => '', 'custom3' => '', 'custom4' => '', 'custom5' => '',
+                'throttle_name' => '', 'priority' => '1', 'trackers_use_udp' => '1',
+            ],
+            'generic_map' => [
+                ['name' => 'retrackers-recovery', 'value' => ''],
+                ['name' => 'retrackers-recovery-ack', 'value' => ''],
+                ['name' => $key, 'value' => $url . ' '],
+            ],
+            'tracker_topology' => $trackers['topology'],
+            'tracker_enabled' => $trackers['enabled'],
+        ];
+        $commands = RetrackersPostEraseObligation::nativeWorkerCommands(
+            $snapshot,
+            $failure,
+            ['announce' => $url, 'announce_list' => [[$url], [$added]]],
+            (object) ['suppress' => 1, 'tosuppress' => ['fixture.invalid']],
+            'fixture',
+        );
+        $this->assertSame(null, $failure);
+        $commands = is_array($commands) ? $commands : [];
+        $this->assertTrue(in_array('d.custom.set=' . rTorrent::quoteCommandArg($key) . ','
+            . rTorrent::quoteCommandArg($url . ' ' . $added . ' '), $commands, true), 'the projection owns both URLs in their bytes');
+        foreach ([$url, $added] as $disabled) {
+            $this->assertTrue(in_array(
+                't.multicall=,' . rTorrent::quoteCommandArg(RetrackersTrackerURL::switchAction($disabled, false)),
+                $commands,
+                true,
+            ), 'and keeps them disabled: ' . $disabled);
+        }
+    }
+
     public function testNativeMigrationProjectsFlagsAndOwnershipByUrl()
     {
         $removed = 'http://fixture.invalid/drop';
