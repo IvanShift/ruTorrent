@@ -144,17 +144,17 @@ PHP;
         );
     }
 
-    public function testDisabledStreamSocketClientDefaultsToUnknownRoute()
+    public function testIpv6RouteProbeAssumesARouteWithoutSockets()
     {
-        $script = 'class Snoopy {} require $argv[1]; echo json_encode(check_port_has_ipv6_route());';
         $helpers = __DIR__ . '/../../plugins/check_port/deadline-snoopy.php';
-        $run = PhpProcess::run(
-            array_merge(PhpProcess::sameIni(), ['-d', 'disable_functions=stream_socket_client', '-r', $script, $helpers]),
-            ['timeout' => 10],
+        $run = PhpProcess::run(array_merge(PhpProcess::sameIni(), [
+            '-d', 'disable_functions=stream_socket_client',
+            '-r', 'class Snoopy {} require $argv[1]; var_export(check_port_has_ipv6_route());', $helpers,
+        ]), ['timeout' => 10]);
+        $this->assertTrue(
+            [$run['code'], $run['out'], $run['err']] === [0, 'true', ''],
+            'a disabled stream_socket_client() assumes a route without a PHP diagnostic: ' . $run['out'] . $run['err'],
         );
-        $this->assertEquals(0, $run['code'], 'disabled stream_socket_client exits cleanly: ' . $run['err']);
-        $this->assertSame('', $run['err'], 'disabled stream_socket_client emits no PHP diagnostics');
-        $this->assertSame('true', $run['out'], 'disabled stream_socket_client fails safe to unknown (status 0)');
     }
 
     public function testProvidersReceiveWholeSecondsThenTheDeadline()
@@ -405,8 +405,10 @@ class User { public static function getLogin() { return 'budget-test'; } }
 class rCache {}
 function check_port_live_settings() { $s = rTorrentSettings::get(); return [$s->port, $s->ip]; }
 function check_port_effective_ports($port, $version, $read) { return ['listen' => (int) $port, 'ipv4' => (int) $port, 'ipv6' => (int) $port]; }
-function check_port_cache_begin($cache, $name, $key, $reuse) { return [null, null]; }
+function check_port_cache_key($port, $ip, $providers, $failovers, $timeout, $unavailable) { return [$port, $ip, $providers, $failovers, $timeout, $unavailable]; }
+function check_port_cache_begin($cache, $name, $key, $ttl, $reuse) { return [null, null]; }
 function check_port_cache_finish($cache, $name, $key, $token, $response) {}
+function check_port_cache_unavailable($name, $reason, $consequence = 'checking without result cache') { check_port_log("$name $reason; $consequence"); }
 function check_port_log($message) { error_log('check_port: ' . $message); }
 class Utility { public static function getExternal($name) { return true; } }
 class Snoopy {
@@ -450,6 +452,7 @@ function legacy_provider($ip, $port, $timeout) {
 }
 $case = (string) getenv('CHECK_PORT_BUDGET_CASE');
 $checkPortTimeout = (int) (getenv('BUDGET') ?: 2);
+$checkPortCacheTTL = 0;
 $useWebsiteIPv4 = ['hung-v4' => 'hang', 'legacy' => 'legacy', 'legacy-v4-only' => 'legacy'][$case] ?? 'slow';
 $useWebsiteIPv6 = in_array($case, ['late-address', 'failover', 'legacy-v4-only'], true)
     ? false : ($case === 'legacy' ? 'legacy' : 'slow');

@@ -18,6 +18,6 @@
  theUILang.retrackersSuppressPatterns	= "A letiltandó trackerek URL-mintái";
  theUILang.retrackersSuppressFailed	= "Nem sikerült alkalmazni a trackerek letiltását.";
  theUILang.retrackersSuppressBusy	= "A Retrackers éppen torrenteket frissít; a beállítások nem lettek mentve. Próbálja újra egy kis idő múlva.";
- theUILang.retrackersSuppressRestart	= "Az rTorrent újraindítása után azok a torrentek, amelyeket azelőtt adnak hozzá, hogy a ruTorrent újra betöltené a bővítményeit (az rTorrenttel együtt az initplugins.php révén, vagy a ruTorrent megnyitásakor), addig bejelentést küldenek az egyező trackereknek.";
+ theUILang.retrackersSuppressRestart	= "Az rTorrent újraindítása után a ruTorrent következő megnyitása vagy, ha az rTorrent indítja, a php/initplugins.php futása előtt hozzáadott torrentek addig bejelentést küldenek az egyező trackereknek.";
 
 thePlugins.get("retrackers").langLoaded();

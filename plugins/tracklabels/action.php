@@ -435,8 +435,11 @@ if ($png_name !== null) {
                         }
 
                         $client = new Snoopy();
+                        // The name comes from the request, so the fetch, and every hop of
+                        // a redirect it follows, goes only to a public address (or a host
+                        // in $httpPrivateNetworkAllowlist) and keeps no more than an icon.
                         $client->block_private = true;
-                        $client->private_allowlist = [];
+                        $client->maxlength = 262144;
                         $client->read_timeout = TRACKLABELS_FAVICON_FETCH_TIMEOUT;
                         $client->setRequestDeadline(TRACKLABELS_FAVICON_FETCH_TIMEOUT);
                         $retryNeeded = false;

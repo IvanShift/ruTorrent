@@ -101,8 +101,8 @@ test("uses the latest result, with disabled tracker and zero attempts taking pre
     "Disabled", "Not announced", "Error: " + hostile,
     "Warning: " + hostile, "Working", "Working",
   ]);
-  expect(data[HASH].map(({ failed }) => failed)).toEqual([
-    undefined, undefined, true, undefined, undefined, undefined,
+  expect(data[HASH].map(({ state }) => state)).toEqual([
+    "disabled", "unannounced", "error", "warning", "working", "working",
   ]);
 
   const table = Object.create(dxSTable.prototype);

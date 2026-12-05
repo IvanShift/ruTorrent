@@ -18,6 +18,6 @@
  theUILang.retrackersSuppressPatterns	= "要停用的 Tracker URL 比對模式";
  theUILang.retrackersSuppressFailed	= "無法套用 Tracker 停用設定。";
  theUILang.retrackersSuppressBusy	= "Retrackers 正在更新種子，設定未儲存。請稍後再試。";
- theUILang.retrackersSuppressRestart	= "rTorrent 重新啟動後，在 ruTorrent 再次載入其外掛之前（隨 rTorrent 透過 initplugins.php，或在開啟 ruTorrent 時）加入的種子，在此之前會向相符的 Tracker 傳送通告。";
+ theUILang.retrackersSuppressRestart	= "rTorrent 重新啟動後，在下次開啟 ruTorrent 或執行 php/initplugins.php（若由 rTorrent 啟動）之前加入的種子，在此之前會向相符的 Tracker 傳送通告。";
 
 thePlugins.get("retrackers").langLoaded();

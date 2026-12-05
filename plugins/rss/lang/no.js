@@ -79,5 +79,6 @@
  theUILang.Directories			= "Mapper";
  theUILang.Labels			= "Etiketter";
  theUILang.rssPatternExample		= "Regular Expression Example";
+ theUILang.rssRequestTimedOut		= "RSS-forespørselen ble tidsavbrutt.";
 
 thePlugins.get("rss").langLoaded();

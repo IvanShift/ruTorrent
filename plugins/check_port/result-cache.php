@@ -1,6 +1,5 @@
 <?php
 
-// Logs a check_port diagnostic; a disabled error_log() must not stop the port check.
 function check_port_log($message)
 {
     if (function_exists('error_log')) {
@@ -11,119 +10,134 @@ function check_port_log($message)
 // A cached rTorrentSettings object can predate a change made by another client.
 function check_port_live_settings()
 {
-    $cause = '';
     try {
         $request = new rXMLRPCRequest([new rXMLRPCCommand("network.listen.port"), new rXMLRPCCommand("get_ip")]);
         $request->important = false;
-        if ($request->success()) {
-            $values = $request->val;
-            $ip = $values[1] ?? null;
-            $port = filter_var($values[0] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 65535]]);
-            if (is_array($values) && count($values) === 2 && is_int($port) && is_string($ip)
-                && ($ip === '' || filter_var($ip, FILTER_VALIDATE_IP) !== false)) {
-                return [$port, $ip];
+        if (!$request->success()) {
+            $reason = $request->transportFailure ?? 'RPC fault';
+        } elseif (!is_array($request->val) || count($request->val) !== 2) {
+            $reason = 'unexpected RPC response';
+        } else {
+            $port = filter_var($request->val[0], FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 65535]]);
+            if ($port !== false) {
+                return [$port, rXMLRPCRequest::unescapeValue($request->val[1])];
             }
+            $reason = 'invalid listen port';
         }
     } catch (Throwable $error) {
-        $cause = ' (' . $error->getMessage() . ')';
+        $reason = $error->getMessage();
     }
-    check_port_log("live settings unavailable$cause; cache skipped");
+    check_port_log("live settings unavailable ($reason)");
     return null;
 }
 
-// Reuse a recent check on page load. Explicit refresh always checks again.
-function check_port_cached_result($entry, $key, $now)
+// $port is either a listen port or ['listen' => int, 'ipv4' => int, 'ipv6' => int].
+// $unavailable names the families this server cannot check: ['ipv4' => bool, 'ipv6' => bool].
+function check_port_cache_key($port, $ip, $providers, $failovers, $timeout, $unavailable)
+{
+    $ports = is_array($port)
+        ? ['listen' => (int) ($port['listen'] ?? 0), 'ipv4' => (int) ($port['ipv4'] ?? 0), 'ipv6' => (int) ($port['ipv6'] ?? 0)]
+        : ['listen' => (int) $port, 'ipv4' => (int) $port, 'ipv6' => (int) $port];
+    return ['ports' => $ports, 'ip' => $ip, 'providers' => $providers, 'failovers' => $failovers,
+        'timeout' => $timeout, 'unavailable' => $unavailable];
+}
+
+function check_port_cached_result($entry, $key, $now, $ttl)
 {
     if (!is_array($entry) || !isset($entry['key'], $entry['time'], $entry['response'])
         || $entry['key'] !== $key || !is_int($entry['time'])
-        || $entry['time'] > $now || $now - $entry['time'] >= 60) {
+        || $entry['time'] > $now || $now - $entry['time'] >= $ttl) {
         return null;
     }
     return check_port_cache_response($entry['response'], $key);
 }
 
-// Only definitive results are cacheable: a family skipped by the shared
-// deadline or left unknown (status 0) must not be persisted or reused.
-// $key[1] holds the ports. Unavailable (-1) is a result only for a family
-// $key[2] marks as one this server cannot check (disabled, or IPv6 without
-// a route); after a failed address lookup it is not.
+// Only Open is reused: a Closed port is checked again on every page initialization.
+// Unavailable is a result only for a family this server cannot check; after a failed address lookup it is not.
 function check_port_cache_response($response, $key)
 {
-    $ports = $key[1] ?? null;
+    $ports = $key['ports'] ?? null;
     if (!is_array($response) || !is_array($ports)
         || !isset($ports['listen']) || ($response['listen_port'] ?? null) !== $ports['listen']) {
         return null;
     }
+    $result = ['listen_port' => $ports['listen']];
     foreach (['ipv4' => FILTER_FLAG_IPV4, 'ipv6' => FILTER_FLAG_IPV6] as $version => $flag) {
         $ip = $response[$version] ?? null;
         $status = $response[$version . '_status'] ?? null;
-        if (!isset($response[$version . '_port'], $ports[$version])
-            || !is_int($response[$version . '_port'])
-            || $response[$version . '_port'] !== $ports[$version]
-            || !in_array($status, [-1, 1, 2], true)
+        if (!isset($ports[$version])
+            || ($response[$version . '_port'] ?? null) !== $ports[$version]
+            || !in_array($status, [-1, 2], true)
             || ($status === -1
-                ? $ip !== '-' || empty($key[2][$version])
+                ? $ip !== '-' || empty($key['unavailable'][$version])
                 : filter_var($ip, FILTER_VALIDATE_IP, $flag) === false)) {
             return null;
         }
+        $result[$version] = $ip;
+        $result[$version . '_port'] = $ports[$version];
+        $result[$version . '_status'] = $status;
     }
-    return ($response['ipv4_status'] > 0 || $response['ipv6_status'] > 0) ? $response : null;
+    return ($result['ipv4_status'] > 0 || $result['ipv6_status'] > 0) ? $result : null;
+}
+
+function check_port_cache_unavailable($name, $reason, $consequence = 'checking without result cache')
+{
+    check_port_log("$name $reason; $consequence");
 }
 
 // The guard only covers cache metadata, never the external checks.
-function check_port_cache_locked($name, $callback)
+function check_port_cache_locked($name, $callback, $consequence = 'checking without result cache')
 {
+    global $profileMask;
+    $guard = $name . '.guard';
+    if (!function_exists('flock')) {
+        check_port_cache_unavailable($guard, 'cannot lock: flock unavailable', $consequence);
+        return null;
+    }
+    $path = FileUtil::getSettingsPath() . '/' . $guard;
+    $handle = @fopen($path, 'c');
+    if (!is_resource($handle)) {
+        check_port_cache_unavailable($guard, is_dir($path) ? 'is a directory' : 'could not be opened', $consequence);
+        return null;
+    }
+    @chmod($path, $profileMask & 0666);
     try {
-        $handle = @fopen(FileUtil::getSettingsPath() . '/' . $name . '.guard', 'c');
-        if (!is_resource($handle)) {
-            check_port_log('result cache lock unavailable');
+        if (!rCache::flock($handle)) {
+            check_port_cache_unavailable($guard, 'lock busy', $consequence);
             return null;
         }
-        try {
-            if (!rCache::flock($handle)) {
-                check_port_log('result cache lock unavailable');
-                return null;
-            }
-            try {
-                return $callback();
-            } finally {
-                flock($handle, LOCK_UN);
-            }
-        } finally {
-            fclose($handle);
-        }
+        return $callback();
     } catch (Throwable $error) {
-        check_port_log('result cache lock unavailable (' . $error->getMessage() . ')');
+        check_port_cache_unavailable($name, 'cache operation failed (' . $error->getMessage() . ')', $consequence);
         return null;
+    } finally {
+        fclose($handle);
     }
 }
 
-function check_port_cache_begin($cache, $name, $key, $reuse)
+function check_port_cache_begin($cache, $name, $key, $ttl, $reuse)
 {
-    $result = check_port_cache_locked($name, function () use ($cache, $name, $key, $reuse) {
+    $result = check_port_cache_locked($name, function () use ($cache, $name, $key, $ttl, $reuse) {
         $entry = ['__hash__' => $name];
-        if ($cache->get($entry) && $reuse) {
-            $response = check_port_cached_result($entry, $key, time());
+        if ($reuse && $cache->get($entry)) {
+            $response = check_port_cached_result($entry, $key, time(), $ttl);
             if ($response !== null) {
                 return [$response, null];
             }
         }
         if (!function_exists('random_bytes') || !function_exists('bin2hex')) {
-            check_port_log('result cache generation unavailable');
+            $missing = !function_exists('random_bytes') ? 'random_bytes' : 'bin2hex';
+            check_port_cache_unavailable($name, "cannot create generation: $missing unavailable");
             return [null, null];
         }
-        try {
-            $token = bin2hex(random_bytes(16));
-        } catch (Throwable $error) {
-            check_port_log('result cache generation unavailable (' . $error->getMessage() . ')');
-            return [null, null];
-        }
-        if (!is_string($token) || strlen($token) !== 32) {
-            check_port_log('result cache generation unavailable');
-            return [null, null];
-        }
+        $token = bin2hex(random_bytes(16));
         if (!$cache->set(['__hash__' => $name, 'generation' => $token])) {
-            check_port_log('result cache generation not stored');
+            $path = FileUtil::getSettingsPath() . '/' . $name;
+            // An older result must not be served after a refresh that could not record itself.
+            if (is_file($path)) {
+                @unlink($path);
+            }
+            check_port_cache_unavailable($name, is_dir($path) ? 'is a directory' : 'could not store generation');
             return [null, null];
         }
         return [null, $token];
@@ -133,18 +147,18 @@ function check_port_cache_begin($cache, $name, $key, $reuse)
 
 function check_port_cache_finish($cache, $name, $key, $token, $response)
 {
-    if ($token === null) {
-        return;
-    }
     $response = check_port_cache_response($response, $key);
     if ($response === null) {
         return;
     }
-    check_port_cache_locked($name, function () use ($cache, $name, $key, $token, $response) {
+    $consequence = 'next check will run directly';
+    check_port_cache_locked($name, function () use ($cache, $name, $key, $token, $response, $consequence) {
         $entry = ['__hash__' => $name];
         if ($cache->get($entry) && ($entry['generation'] ?? null) === $token) {
-            $cache->set(['__hash__' => $name, 'generation' => $token,
-                'key' => $key, 'time' => time(), 'response' => $response]);
+            if (!$cache->set(['__hash__' => $name, 'generation' => $token,
+                'key' => $key, 'time' => time(), 'response' => $response])) {
+                check_port_cache_unavailable($name, 'could not store result', $consequence);
+            }
         }
-    });
+    }, $consequence);
 }

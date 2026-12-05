@@ -1245,7 +1245,6 @@ rTorrentStub.prototype.gettrackersResponse = function(values)
 				trk.status = theUILang.trkNotAnnounced;
 			}
 			else if (iv(status["t.failed_time_last"]) > iv(status["t.success_time_last"])) {
-				trk.failed = true;
 				trk.state = "error";
 				trk.status = error ? theUILang.Error + ": " + error : theUILang.Error;
 			}

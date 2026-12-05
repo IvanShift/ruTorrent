@@ -80,5 +80,6 @@
  theUILang.Labels			= "Etikettar";
  theUILang.rssPatternExample		= "Eksempel på regulært uttrykk";
 
+ theUILang.rssRequestTimedOut		= "RSS-førespurnaden fekk tidsavbrot.";
 
 thePlugins.get("rss").langLoaded();
