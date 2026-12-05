@@ -86,6 +86,30 @@ final class ErasedataManifestCodec
         return(true);
     }
 
+    // Whether $name can identify a download's own directory (one path component,
+    // without path separators, NUL or line breaks).
+    public static function isValidDownloadName($name)
+    {
+        return(is_string($name) && $name !== '' && $name !== '.' && $name !== '..'
+            && strpbrk($name, "/\r\n\0") === false);
+    }
+
+    // Whether the base path of a multi-file download is a directory of its own.
+    // rtorrent places a normal multi-file download in <directory>/<name>, while
+    // "Don't add the torrent's name to the path" makes <directory> itself the
+    // base. A manifest without a name (such as one queued before this change)
+    // has no own directory: its files are deleted and the base is kept.
+    public static function isOwnDirectory($name, $base)
+    {
+        if (!self::isValidDownloadName($name) || !is_string($base)) {
+            return(false);
+        }
+        $trimmed = rtrim($base, '/');
+        $slash = strrpos($trimmed, '/');
+        $leaf = $slash === false ? $trimmed : substr($trimmed, $slash + 1);
+        return($leaf === $name);
+    }
+
     public static function encode($hash, array $paths, $force, array $limits = [])
     {
         $normalizedForce = is_int($force) ? ($force === 1 || $force === 2 ? $force : null) : self::normalizeForce($force);
@@ -134,6 +158,12 @@ final class ErasedataManifestCodec
             }
         }
 
+        // Record the download's name for multi-file downloads when it can name
+        // a single directory component. A name that cannot be carried is left out,
+        // and the collector then keeps the base directory.
+        $name = ($multi && array_key_exists('name', $paths) && self::isValidDownloadName($paths['name']))
+            ? $paths['name'] : null;
+
         $marked = is_string($base) && strpos($base, '\\') !== false;
         if (!$marked) {
             foreach ($files as $f) {
@@ -152,6 +182,13 @@ final class ErasedataManifestCodec
             self::base64EncodedLength(strlen($base)),
             $maxManifestBytes,
         );
+        if ($manifestBytes !== false && $name !== null) {
+            $nameEncodedLength = self::base64EncodedLength(strlen($name));
+            $nameBytes = $nameEncodedLength === false ? false
+                : self::addWithinLimit(strlen('","name":"'), $nameEncodedLength, PHP_INT_MAX);
+            $manifestBytes = $nameBytes === false ? false
+                : self::addWithinLimit($manifestBytes, $nameBytes, $maxManifestBytes);
+        }
         if ($manifestBytes === false) {
             return(false);
         }
@@ -196,6 +233,11 @@ final class ErasedataManifestCodec
         $data += [
             "files" => $encodedFiles,
             "base" => base64_encode($base),
+        ];
+        if ($name !== null) {
+            $data["name"] = base64_encode($name);
+        }
+        $data += [
             "multi" => $multi,
             "force" => $normalizedForce,
         ];
@@ -774,8 +816,15 @@ final class ErasedataManifestCodec
         if (!is_array($record) || !empty($record['paths_ambiguous'])) {
             return(false);
         }
-        $payload = self::encode($canonicalExpectedHash, ['base' => $record['base'],
-            'files' => $record['files'], 'multi' => $record['multi']], $record['force']);
+        $reencodedPaths = [
+            'base' => $record['base'],
+            'files' => $record['files'],
+            'multi' => $record['multi'],
+        ];
+        if ($record['name'] !== null) {
+            $reencodedPaths['name'] = $record['name'];
+        }
+        $payload = self::encode($canonicalExpectedHash, $reencodedPaths, $record['force']);
         if (!is_string($payload) || $intent['digest'] !== hash('sha256', $payload)) {
             return(false);
         }
@@ -791,11 +840,16 @@ final class ErasedataManifestCodec
         if ($marked) {
             $expectedKeys[] = 'path_bytes';
         }
+        $hasName = array_key_exists('name', $json);
+        if ($hasName) {
+            $expectedKeys[] = 'name';
+        }
         if (!self::hasExactKeys($json, $expectedKeys) || $json['version'] !== self::VERSION
             || ($marked && $json['path_bytes'] !== self::PATH_BYTES_DAEMON)
             || !is_string($json['hash']) || !preg_match('/^[0-9A-F]{40}$/D', $json['hash'])
             || $json['hash'] !== $canonicalExpectedHash
             || $json['path_encoding'] !== 'base64' || !is_bool($json['multi'])
+            || ($hasName && !$json['multi'])
             || !is_int($json['force']) || ($json['force'] !== 1 && $json['force'] !== 2)) {
             return(false);
         }
@@ -803,6 +857,13 @@ final class ErasedataManifestCodec
         $baseRaw = self::decodeCanonicalBase64($json['base']);
         if ($baseRaw === false || !self::isValidManifestBase($baseRaw) || !is_array($json['files'])) {
             return(false);
+        }
+        $nameRaw = null;
+        if ($hasName) {
+            $nameRaw = self::decodeCanonicalBase64($json['name']);
+            if ($nameRaw === false || !self::isValidDownloadName($nameRaw)) {
+                return(false);
+            }
         }
         $numFiles = count($json['files']);
         if ($numFiles === 0 || $numFiles > self::MAX_FILES || array_keys($json['files']) !== range(0, $numFiles - 1)) {
@@ -836,9 +897,10 @@ final class ErasedataManifestCodec
             'hash' => $canonicalExpectedHash,
             'files' => $decodedFiles,
             'base' => $baseRaw,
+            'name' => $nameRaw,
             'multi' => $json['multi'],
             'force' => $json['force'],
-            'keep_base' => false,
+            'keep_base' => $json['multi'] && !self::isOwnDirectory($nameRaw, $baseRaw),
             'legacy' => false,
             // Paths are returned as written, never unescaped.
             'paths_ambiguous' => !$marked && $backslash,

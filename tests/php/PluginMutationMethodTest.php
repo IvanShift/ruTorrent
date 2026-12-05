@@ -91,7 +91,7 @@ STUB,
     {
         foreach (['setsettings' => 'setSettings', 'add' => 'add',
             'addgroup' => 'addGroup', 'edit' => 'change', 'clearhistory' => 'clearHistory',
-            'refresh' => 'updateRSS', 'get' => 'update', 'refreshgroup' => 'updateRSSGroup',
+            'refresh' => 'updateRSS', 'get' => 'get', 'refreshgroup' => 'updateRSSGroup',
             'toggle' => 'toggleStatus', 'setgroupstate' => 'setStatusGroup',
             'remove' => 'remove', 'removegroup' => 'removeGroup',
             'removegroupcontents' => 'removeGroupContents', 'setfilters' => 'setFilters',

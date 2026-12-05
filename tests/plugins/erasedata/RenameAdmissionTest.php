@@ -58,7 +58,7 @@ class RenameAdmissionTest extends TestCase
         rXMLRPCRequest::$requested = [];
         rXMLRPCRequest::$responses = [
             'system.client_version' => ['ok' => true, 'val' => ['0.16.24']],
-            'd.get_base_path' => ['ok' => true, 'val' => [$this->payload, 0, $this->payload]],
+            'd.get_base_path' => ['ok' => true, 'val' => [$this->payload, 0, 'payload', $this->payload]],
             'd.set_custom5' => ['ok' => true, 'val' => ['', '', '']],
             'schedule.if_absent' => ['ok' => true, 'val' => [0]],
             'schedule' => ['ok' => true, 'val' => [0], 'callback' => function () {
@@ -363,7 +363,7 @@ class RenameAdmissionTest extends TestCase
         $ack = rXMLRPCRequest::$responses['schedule']['callback'];
         rXMLRPCRequest::$responses['schedule']['callback'] = function () use ($ack, $next) {
             $ack();
-            rXMLRPCRequest::$responses['d.get_base_path']['val'] = [$next . '/payload', 0, $next . '/payload'];
+            rXMLRPCRequest::$responses['d.get_base_path']['val'] = [$next . '/payload', 0, 'payload', $next . '/payload'];
         };
         $this->assertTrue($this->admit($filesystem) === false, 'changed unsupported parent refuses before erase');
         $this->assertEquals([], rXMLRPCRequest::$erased, 'late preflight failure retains the torrent');

@@ -228,6 +228,22 @@ if (!class_exists('rXMLRPCRequest')) {
                 self::applySwap($response['swap']);
             }
             $this->val = isset($response["val"]) ? $response["val"] : [];
+            // A shared successor fixture holds [base, multi, ...files] for the
+            // 3-command physical query and attaches 'name' separately for the
+            // 4-command erasedataCollectPaths() query (which adds d.get_name).
+            if (array_key_exists('name', $response)
+                && count($this->commands) === 4
+                && in_array($first, [getCmd('d.get_base_path'), getCmd('d.get_directory')], true)
+                && $this->commands[1]->command === getCmd('d.is_multi_file')
+                && $this->commands[2]->command === getCmd('d.get_name')
+                && $this->commands[3]->command === getCmd('f.multicall')
+                && is_array($this->val) && count($this->val) >= 2) {
+                $this->val = array_merge(
+                    array_slice($this->val, 0, 2),
+                    [$response['name']],
+                    array_slice($this->val, 2),
+                );
+            }
             $this->responseValues = isset($response['responseValues']) ? $response['responseValues'] : $this->val;
             $this->responseTypes = isset($response['responseTypes']) ? $response['responseTypes']
                 : array_map(function ($value) {
@@ -1968,7 +1984,7 @@ class ErasedataProductionMirror
             . "function erasedataMirrorDaemonRoutes(array \$commands)\n"
             . "{\n"
             . "\t\$owned = array('d.hash' => true, 'd.get_base_path' => true,\n"
-            . "\t\t'd.is_multi_file' => true, 'f.multicall' => true,\n"
+            . "\t\t'd.is_multi_file' => true, 'd.get_name' => true, 'f.multicall' => true,\n"
             . "\t\t'd.get_directory' => true, 'd.set_custom5' => true,\n"
             . "\t\t'd.delete_tied' => true, 'd.erase' => true);\n"
             . "\tif(!count(\$commands)) return(false);\n"

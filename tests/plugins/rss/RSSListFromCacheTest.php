@@ -218,7 +218,7 @@ final class RSSListFromCacheTest extends TestCase
 
     private function actionCode(array $request)
     {
-        return '$_REQUEST = ' . var_export($request, true) . ';'
+        return '$_SERVER["REQUEST_METHOD"] = "POST"; $_REQUEST = ' . var_export($request, true) . ';'
             . 'chdir(' . var_export(realpath(__DIR__ . '/../../../plugins/rss'), true) . ');'
             . 'require "action.php";';
     }

@@ -15,14 +15,17 @@ function check_port_live_settings()
         $request->important = false;
         if (!$request->success()) {
             $reason = $request->transportFailure ?? 'RPC fault';
-        } elseif (!is_array($request->val) || count($request->val) !== 2) {
-            $reason = 'unexpected RPC response';
         } else {
-            $port = filter_var($request->val[0], FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 65535]]);
-            if ($port !== false) {
-                return [$port, rXMLRPCRequest::unescapeValue($request->val[1])];
+            $values = $request->val;
+            if (!is_array($values) || count($values) !== 2) {
+                $reason = 'unexpected RPC response';
+            } else {
+                $port = filter_var($values[0], FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 65535]]);
+                if ($port !== false) {
+                    return [$port, (string) $values[1]];
+                }
+                $reason = 'invalid listen port';
             }
-            $reason = 'invalid listen port';
         }
     } catch (Throwable $error) {
         $reason = $error->getMessage();
@@ -31,14 +34,16 @@ function check_port_live_settings()
     return null;
 }
 
-// $port is either a listen port or ['listen' => int, 'ipv4' => int, 'ipv6' => int].
+// $ports is ['listen' => int, 'ipv4' => int, 'ipv6' => int].
 // $unavailable names the families this server cannot check: ['ipv4' => bool, 'ipv6' => bool].
-function check_port_cache_key($port, $ip, $providers, $failovers, $timeout, $unavailable)
+function check_port_cache_key(array $ports, $ip, $providers, $failovers, $timeout, $unavailable)
 {
-    $ports = is_array($port)
-        ? ['listen' => (int) ($port['listen'] ?? 0), 'ipv4' => (int) ($port['ipv4'] ?? 0), 'ipv6' => (int) ($port['ipv6'] ?? 0)]
-        : ['listen' => (int) $port, 'ipv4' => (int) $port, 'ipv6' => (int) $port];
-    return ['ports' => $ports, 'ip' => $ip, 'providers' => $providers, 'failovers' => $failovers,
+    $normalized = [
+        'listen' => (int) ($ports['listen'] ?? 0),
+        'ipv4' => (int) ($ports['ipv4'] ?? 0),
+        'ipv6' => (int) ($ports['ipv6'] ?? 0),
+    ];
+    return ['ports' => $normalized, 'ip' => $ip, 'providers' => $providers, 'failovers' => $failovers,
         'timeout' => $timeout, 'unavailable' => $unavailable];
 }
 

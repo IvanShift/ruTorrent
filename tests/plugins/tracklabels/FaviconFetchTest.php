@@ -44,7 +44,7 @@ function faviconFreeAddress()
     return $address;
 }
 
-function faviconGet($address, $tracker)
+function faviconFetch($address, $tracker)
 {
     $peer = stream_socket_client('tcp://' . $address, $errno, $error, 3);
     if ($peer === false) {
@@ -53,6 +53,31 @@ function faviconGet($address, $tracker)
     // A name is looked up before the action decides, and a resolver that
     // cannot answer takes its own timeouts to say so.
     stream_set_timeout($peer, 180);
+    $body = 'fetch=1&tracker=' . rawurlencode($tracker);
+    fwrite(
+        $peer,
+        "POST / HTTP/1.0\r\nHost: " . $address
+        . "\r\nOrigin: http://" . $address
+        . "\r\nX-Requested-With: XMLHttpRequest"
+        . "\r\nContent-Type: application/x-www-form-urlencoded"
+        . "\r\nContent-Length: " . strlen($body)
+        . "\r\nConnection: close\r\n\r\n" . $body,
+    );
+    $response = stream_get_contents($peer);
+    fclose($peer);
+    if (!is_string($response) || strpos($response, "\r\n\r\n") === false) {
+        throw new RuntimeException('The action sent no complete response');
+    }
+    return explode("\r\n\r\n", $response, 2)[1];
+}
+
+function faviconGet($address, $tracker)
+{
+    $peer = stream_socket_client('tcp://' . $address, $errno, $error, 3);
+    if ($peer === false) {
+        throw new RuntimeException('Could not connect to the action: ' . $error);
+    }
+    stream_set_timeout($peer, 30);
     fwrite($peer, 'GET /?tracker=' . rawurlencode($tracker) . " HTTP/1.0\r\nHost: " . $address
         . "\r\nConnection: close\r\n\r\n");
     $response = stream_get_contents($peer);
@@ -204,14 +229,19 @@ while ($peer = @stream_socket_accept($server, -1)) {
         $count++;
         try {
             @unlink($directory . '/requests');
-            $body = faviconGet($address, $tracker);
+            $fetchedBody = faviconFetch($address, $tracker);
             $seen = is_file($directory . '/requests')
                 ? explode("\n", trim(file_get_contents($directory . '/requests'))) : [];
             if ($seen !== $requests) {
                 throw new RuntimeException('Requests sent: ' . json_encode($seen));
             }
+            $expectedFetch = ($expected === $icon) ? $icon : 'Favicon unavailable';
+            if ($fetchedBody !== $expectedFetch) {
+                throw new RuntimeException('Unexpected fetch response of ' . strlen($fetchedBody) . ' bytes');
+            }
+            $body = faviconGet($address, $tracker);
             if ($body !== $expected) {
-                throw new RuntimeException('Unexpected response of ' . strlen($body) . ' bytes');
+                throw new RuntimeException('Unexpected GET response of ' . strlen($body) . ' bytes');
             }
             $cached = false;
             foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator(

@@ -82,16 +82,16 @@ class DaemonPathParserTest extends TestCase
     {
         $dir = $this->dir;
         $multi = ['base' => $dir, 'multi' => '1',
-            'files' => [$dir . '/' . self::NAME, $dir . '/sub/b.bin']];
+            'files' => [$dir . '/' . self::NAME, $dir . '/sub/b.bin'], 'name' => self::DIRECTORY];
         $single = ['base' => $this->file, 'multi' => '0', 'files' => [$this->file]];
         $cases = [
             // An opened download answers its frozen paths.
-            'opened multi-file' => [[[$dir, 1, $dir . '/' . self::NAME, $dir . '/sub/b.bin']], $multi],
+            'opened multi-file' => [[[$dir, 1, self::DIRECTORY, $dir . '/' . self::NAME, $dir . '/sub/b.bin']], $multi],
             // One not opened since rTorrent started answers d.directory and f.path.
-            'unopened multi-file' => [[['', 1, '', ''], [$dir, 1, self::NAME, 'sub/b.bin']], $multi],
-            'opened single-file' => [[[$this->file, 0, $this->file]], $single],
-            'unopened single-file' => [[['', 0, ''],
-                [dirname($this->file), 0, self::SINGLE]], $single],
+            'unopened multi-file' => [[['', 1, '', '', ''], [$dir, 1, self::DIRECTORY, self::NAME, 'sub/b.bin']], $multi],
+            'opened single-file' => [[[$this->file, 0, self::SINGLE, $this->file]], $single],
+            'unopened single-file' => [[['', 0, '', ''],
+                [dirname($this->file), 0, self::SINGLE, self::SINGLE]], $single],
         ];
         foreach ($cases as $case => $plan) {
             list($replies, $expected) = $plan;
@@ -116,7 +116,7 @@ class DaemonPathParserTest extends TestCase
     {
         $dir = $this->dir;
         $answer = $this->driver->drive(
-            [[$dir, 1, $dir . '/' . self::NAME, $dir . '/sub/b.bin']],
+            [[$dir, 1, self::DIRECTORY, $dir . '/' . self::NAME, $dir . '/sub/b.bin']],
             'require_once(' . var_export($this->plugin(), true) . ");\n"
             . '$h = ' . var_export(self::HASH, true) . '; $paths = erasedataCollectPaths($h);'
             . ' $bytes = is_array($paths) ? ErasedataManifestCodec::encode($h, $paths, 1) : false;'
@@ -139,16 +139,16 @@ class DaemonPathParserTest extends TestCase
     {
         $dir = $this->dir;
         $cases = [
-            'a multi-file path outside the base' => [[$dir, 1, $dir . '/' . self::NAME,
+            'a multi-file path outside the base' => [[$dir, 1, self::DIRECTORY, $dir . '/' . self::NAME,
                 dirname($dir) . '/b.bin']],
-            'a multi-file path that is the base itself' => [[$dir, 1, $dir]],
-            'a path that climbs out of the base' => [[$dir, 1, $dir . '/../' . self::NAME]],
-            'a single file that is not the base' => [[$dir . '/a', 0, $dir . '/b']],
-            'a relative base' => [[self::DIRECTORY, 1, self::DIRECTORY . '/' . self::NAME]],
-            'the root as base' => [['/', 1, '/' . self::NAME]],
-            'a relative directory' => [['', 1, ''], [self::DIRECTORY, 1, self::NAME]],
-            'two files of a single-file download' => [['', 0, '', ''],
-                [$dir, 0, self::NAME, 'sub/b.bin']],
+            'a multi-file path that is the base itself' => [[$dir, 1, self::DIRECTORY, $dir]],
+            'a path that climbs out of the base' => [[$dir, 1, self::DIRECTORY, $dir . '/../' . self::NAME]],
+            'a single file that is not the base' => [[$dir . '/a', 0, 'a', $dir . '/b']],
+            'a relative base' => [[self::DIRECTORY, 1, self::DIRECTORY, self::DIRECTORY . '/' . self::NAME]],
+            'the root as base' => [['/', 1, self::DIRECTORY, '/' . self::NAME]],
+            'a relative directory' => [['', 1, '', ''], [self::DIRECTORY, 1, self::DIRECTORY, self::NAME]],
+            'two files of a single-file download' => [['', 0, '', '', ''],
+                [$dir, 0, self::SINGLE, self::NAME, 'sub/b.bin']],
         ];
         foreach ($cases as $case => $replies) {
             $answer = $this->collect($replies);

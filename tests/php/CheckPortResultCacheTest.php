@@ -92,9 +92,10 @@ class CheckPortResultCacheTest extends TestCase
             $GLOBALS['profileMask'] = 0640;
             try {
                 $cache = new rCache();
-                $key = check_port_cache_key(6881, '192.0.2.1', ['provider', false], [[], []], 15, ['ipv4' => false, 'ipv6' => true]);
+                $key = check_port_cache_key(['listen' => 6881, 'ipv4' => 6881, 'ipv6' => 6881], '192.0.2.1', ['provider', false], [[], []], 15, ['ipv4' => false, 'ipv6' => true]);
                 [, $token] = check_port_cache_begin($cache, 'mode.dat', $key, 3600, false);
                 check_port_cache_finish($cache, 'mode.dat', $key, $token, [
+                    'listen_port' => 6881,
                     'ipv4' => '192.0.2.1', 'ipv4_port' => 6881, 'ipv4_status' => 2,
                     'ipv6' => '-', 'ipv6_port' => 6881, 'ipv6_status' => -1,
                 ]);
@@ -182,6 +183,7 @@ class CheckPortResultCacheTest extends TestCase
             $settings = ['PRIMARY_IPV6' => 'v6'];
             [$failed] = $this->action($root, 'init', $settings, '', 'alice', 6882, '');
             $this->assertTrue($failed === [
+                'listen_port' => 6882,
                 'ipv4' => '-', 'ipv4_port' => 6882, 'ipv4_status' => -1,
                 'ipv6' => '2001:db8::1', 'ipv6_port' => 6882, 'ipv6_status' => 2,
             ], 'a failed IPv4 lookup reaches the caller');
@@ -193,6 +195,7 @@ class CheckPortResultCacheTest extends TestCase
         $this->withProfile(function ($root) {
             $failedIPv6 = ['PRIMARY_IPV6' => 'v6', 'IPV6_ADDRESS' => '198.51.100.7'];
             $expected = [
+                'listen_port' => 6882,
                 'ipv4' => '192.0.2.2', 'ipv4_port' => 6882, 'ipv4_status' => 2,
                 'ipv6' => '-', 'ipv6_port' => 6882, 'ipv6_status' => -1,
             ];
@@ -216,6 +219,7 @@ class CheckPortResultCacheTest extends TestCase
             $this->action($root, 'init', ['PRIMARY_IPV6' => 'v6'], '', 'alice', 6882, '192.0.2.2', '');
             [$cached] = $this->action($root, 'init', ['PRIMARY_IPV6' => 'v6'], '', 'alice', 6882, '192.0.2.2', '');
             $this->assertTrue($cached === [
+                'listen_port' => 6882,
                 'ipv4' => '-', 'ipv4_port' => 6882, 'ipv4_status' => -1,
                 'ipv6' => '2001:db8::1', 'ipv6_port' => 6882, 'ipv6_status' => 2,
             ], 'disabled IPv4 is reused as unavailable');
@@ -229,6 +233,7 @@ class CheckPortResultCacheTest extends TestCase
             $settings = ['PRIMARY_IPV6' => 'v6', 'CHECK_TIMEOUT' => '2', 'SPEND_IPV4_BUDGET' => '1'];
             [$response, $log] = $this->action($root, 'init', $settings, 'error_log');
             $this->assertTrue($response === [
+                'listen_port' => 6882,
                 'ipv4' => '192.0.2.2', 'ipv4_port' => 6882, 'ipv4_status' => 2,
                 'ipv6' => '-', 'ipv6_port' => 6882, 'ipv6_status' => 0,
             ], 'IPv6 skipped by the shared deadline stays Unknown');
@@ -327,6 +332,7 @@ class CheckPortResultCacheTest extends TestCase
             $this->action($root);
             [$response, $log] = $this->action($root, 'setport', ['READBACK_FAIL' => '1']);
             $this->assertTrue($response === [
+                'listen_port' => 0,
                 'ipv4' => '-', 'ipv4_port' => 0, 'ipv4_status' => 0,
                 'ipv6' => '-', 'ipv6_port' => 0, 'ipv6_status' => -1,
             ], 'unavailable readback marks the enabled family unknown and preserves disabled IPv6');
@@ -339,6 +345,7 @@ class CheckPortResultCacheTest extends TestCase
 
             [$ipv6Only] = $this->action($root, 'setport', ['READBACK_FAIL' => '1', 'PRIMARY_IPV6' => 'v6'], '', 'alice', 6882, '192.0.2.2', '');
             $this->assertTrue($ipv6Only === [
+                'listen_port' => 0,
                 'ipv4' => '-', 'ipv4_port' => 0, 'ipv4_status' => -1,
                 'ipv6' => '-', 'ipv6_port' => 0, 'ipv6_status' => 0,
             ], 'unavailable readback marks enabled IPv6 unknown and preserves disabled IPv4');
@@ -385,7 +392,7 @@ class CheckPortResultCacheTest extends TestCase
                     throw new RuntimeException('cache read failed');
                 }
             };
-            $key = check_port_cache_key(6881, '192.0.2.1', ['provider', false], [[], []], 15, ['ipv4' => false, 'ipv6' => true]);
+            $key = check_port_cache_key(['listen' => 6881, 'ipv4' => 6881, 'ipv6' => 6881], '192.0.2.1', ['provider', false], [[], []], 15, ['ipv4' => false, 'ipv6' => true]);
             $this->assertTrue(check_port_cache_begin($cache, 'test.dat', $key, 3600, true) === [null, null], 'a throwing cache operation refuses the cache');
             $this->assertTrue($this->messages(file_get_contents($log)) === ['test.dat cache operation failed (cache read failed); checking without result cache'], 'the failed cache operation keeps its cause');
         });
@@ -444,7 +451,7 @@ class CheckPortResultCacheTest extends TestCase
         $this->withCacheProfile(function () {
             $cache = new rCache();
             mkdir(FileUtil::getSettingsPath() . '/unavailable.dat.guard');
-            $key = check_port_cache_key(6881, '192.0.2.1', ['provider', false], [[], []], 15, ['ipv4' => false, 'ipv6' => true]);
+            $key = check_port_cache_key(['listen' => 6881, 'ipv4' => 6881, 'ipv6' => 6881], '192.0.2.1', ['provider', false], [[], []], 15, ['ipv4' => false, 'ipv6' => true]);
             [$missing, $missingToken] = check_port_cache_begin($cache, 'unavailable.dat', $key, 3600, false);
             $this->assertTrue($missing === null && $missingToken === null, 'unavailable guard refuses the check');
             $held = fopen(FileUtil::getSettingsPath() . '/busy.dat.guard', 'c');
@@ -460,6 +467,7 @@ class CheckPortResultCacheTest extends TestCase
             [$new, $newToken] = check_port_cache_begin($cache, 'test.dat', $key, 3600, false);
             $this->assertTrue($old === null && $new === null && $oldToken !== $newToken, 'requests have distinct generations');
             $response = [
+                'listen_port' => 6881,
                 'ipv4' => '192.0.2.1', 'ipv4_port' => 6881, 'ipv4_status' => 2,
                 'ipv6' => '-', 'ipv6_port' => 6881, 'ipv6_status' => -1,
             ];
@@ -474,8 +482,8 @@ class CheckPortResultCacheTest extends TestCase
     public function testIdentityAndAgeGateReuse()
     {
         $now = 1000;
-        $key = check_port_cache_key(6881, '192.0.2.1', ['provider', false], [['fallback'], []], 15, ['ipv4' => false, 'ipv6' => true]);
-        $response = ['ipv4' => '192.0.2.1', 'ipv4_port' => 6881, 'ipv4_status' => 2,
+        $key = check_port_cache_key(['listen' => 6881, 'ipv4' => 6881, 'ipv6' => 6881], '192.0.2.1', ['provider', false], [['fallback'], []], 15, ['ipv4' => false, 'ipv6' => true]);
+        $response = ['listen_port' => 6881, 'ipv4' => '192.0.2.1', 'ipv4_port' => 6881, 'ipv4_status' => 2,
             'ipv6' => '-', 'ipv6_port' => 6881, 'ipv6_status' => -1];
         $entry = ['key' => $key, 'time' => $now, 'response' => $response];
         $this->assertTrue(check_port_cached_result($entry, $key, $now + 3599, 3600) === $response, 'result is reused until the one-hour boundary');
@@ -490,7 +498,7 @@ class CheckPortResultCacheTest extends TestCase
         $badTime = $entry;
         $badTime['time'] = (string) $now;
         $this->assertTrue(check_port_cached_result($badTime, $key, $now, 3600) === null, 'a time that is not an integer misses');
-        $routed = check_port_cache_key(6881, '192.0.2.1', ['provider', 'provider'], [['fallback'], []], 15, ['ipv4' => false, 'ipv6' => false]);
+        $routed = check_port_cache_key(['listen' => 6881, 'ipv4' => 6881, 'ipv6' => 6881], '192.0.2.1', ['provider', 'provider'], [['fallback'], []], 15, ['ipv4' => false, 'ipv6' => false]);
         $this->assertTrue(check_port_cached_result(['key' => $routed] + $entry, $routed, $now, 3600) === null, 'unavailable IPv6 with a route misses');
         $badPort = $entry;
         $badPort['response']['ipv4_port'] = 7000;
@@ -517,6 +525,47 @@ class CheckPortResultCacheTest extends TestCase
         $extra = $entry;
         $extra['response']['extra'] = 'not in the check response';
         $this->assertTrue(check_port_cached_result($extra, $key, $now, 3600) === $response, 'only ordinary response fields are returned');
+        $badListen = $entry;
+        $badListen['response']['listen_port'] = 7000;
+        $this->assertTrue(check_port_cached_result($badListen, $key, $now, 3600) === null, 'wrong listen port misses');
+        $advKey = check_port_cache_key(['listen' => 6882, 'ipv4' => 6900, 'ipv6' => 6882], '192.0.2.1', ['provider', false], [['fallback'], []], 15, ['ipv4' => false, 'ipv6' => true]);
+        $advResp = ['listen_port' => 6882, 'ipv4' => '192.0.2.1', 'ipv4_port' => 6900, 'ipv4_status' => 2,
+            'ipv6' => '-', 'ipv6_port' => 6882, 'ipv6_status' => -1];
+        $this->assertTrue(check_port_cached_result(['key' => $advKey, 'time' => $now, 'response' => $advResp], $advKey, $now + 10, 3600) === $advResp, 'advertised per-family ports reuse cleanly');
+        $advMismatch = $advResp;
+        $advMismatch['ipv4_port'] = 6882;
+        $this->assertTrue(check_port_cached_result(['key' => $advKey, 'time' => $now, 'response' => $advMismatch], $advKey, $now + 10, 3600) === null, 'advertised port mismatch misses');
+    }
+
+    public function testBudgetReuseAndAdvertisedPortsCompose()
+    {
+        $this->withProfile(function ($root) {
+            $env = ['PRIMARY_IPV6' => 'v6', 'CHECK_TIMEOUT' => '2', 'ADVERTISED_IPV4' => '6900'];
+            [$first] = $this->action($root, 'init', ['SPEND_IPV4_BUDGET' => '1'] + $env);
+            $this->assertTrue($first['listen_port'] === 6882, 'budget-exhausted init keeps listen_port');
+            $this->assertTrue($first['ipv4_port'] === 6900 && $first['ipv4_status'] === 2, 'IPv4 uses its advertised port');
+            $this->assertTrue($first['ipv6_port'] === 6882 && $first['ipv6_status'] === 0 && $first['ipv6'] === '-', 'budget-skipped IPv6 is unknown');
+            $this->assertEquals(1, $this->providerCalls($root), 'skipped IPv6 does not call its provider');
+            $this->assertTrue(!array_key_exists('response', $this->readEntry($root)), 'partial budget-skipped result is never persisted');
+
+            [$second] = $this->action($root, 'init', $env);
+            $this->assertTrue($second['listen_port'] === 6882 && $second['ipv4_port'] === 6900 && $second['ipv6_port'] === 6882, 'full check keeps advertised and listen ports');
+            $this->assertTrue($second['ipv4_status'] === 2 && $second['ipv6_status'] === 2, 'both families succeed once budget allows');
+            $this->assertEquals(3, $this->providerCalls($root), 'second init probes both families');
+
+            [$third] = $this->action($root, 'init', $env);
+            $this->assertTrue($third === $second, 'third init reuses the stored advertised-port response');
+            $this->assertEquals(3, $this->providerCalls($root), 'reused response avoids provider calls');
+
+            [$changed] = $this->action($root, 'init', ['ADVERTISED_IPV4' => '6901'] + $env);
+            $this->assertTrue($changed['ipv4_port'] === 6901, 'changed advertised port updates response');
+            $this->assertEquals(5, $this->providerCalls($root), 'changed advertised port invalidates reuse');
+
+            [$unconfirmed] = $this->action($root, 'init', ['FAIL_ADVERTISED' => '1', 'ADVERTISED_IPV4' => '6901'] + $env);
+            $this->assertTrue($unconfirmed['ipv4_port'] === 6882, 'failed advertised port falls back to listen port');
+            $this->assertEquals(7, $this->providerCalls($root), 'unconfirmed advertised port bypasses reuse');
+            $this->assertTrue(!array_key_exists('response', $this->readEntry($root)), 'unconfirmed advertised port does not persist fallback');
+        });
     }
 
     private function withProfile($check)

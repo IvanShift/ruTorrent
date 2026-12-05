@@ -90,6 +90,7 @@ class PortSelectionTest extends TestCase
         $currentUseWebsiteIPv4 = 'fixture';
         $currentUseWebsiteIPv6 = 'fixture';
         $currentCheckPortTimeout = 1;
+        $currentCheckPortCacheTTL = 0;
         $originalRequest = $_REQUEST;
         $_REQUEST = [];
         try {

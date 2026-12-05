@@ -357,7 +357,7 @@ class ErasedataNativeRetryTest extends TestCase
         $g = $state['generation'];
         $base = $this->dir . '/missing/base';
         $payload = $base . '/payload';
-        $paths = ['base' => $base,'multi' => true,'files' => [$payload]];
+        $paths = ['base' => $base, 'multi' => true, 'name' => 'base', 'files' => [$payload]];
         $intent = ['incarnation' => str_repeat('a', 32),'nonce' => str_repeat('b', 32),'generation' => $g,
             'user' => 'rutorrent','digest' => hash('sha256', ErasedataManifestCodec::encode($hash, $paths, 1))];
         $path = $this->dir . '/' . $hash . '.' . $g . '.actor.list';

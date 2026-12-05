@@ -13895,7 +13895,7 @@ class RemoveWithDataTest extends TestCase
         $swapped = false;
         $collected = 0;
         rXMLRPCRequest::$responses['d.get_base_path'] = [
-            'ok' => true, 'val' => ['/d/name', 1, '/d/name/a.bin'],
+            'ok' => true, 'val' => ['/d/name', 1, 'name', '/d/name/a.bin'],
             'callback' => function ($commands) use ($queue, &$swapped, &$collected) {
                 if (++$collected < 2) {
                     return;
@@ -14805,7 +14805,7 @@ class RemoveWithDataTest extends TestCase
         $rewritten = false;
         $collected = 0;
         rXMLRPCRequest::$responses['d.get_base_path'] = [
-            'ok' => true, 'val' => ['/d/name', 1, '/d/name/a.bin'],
+            'ok' => true, 'val' => ['/d/name', 1, 'name', '/d/name/a.bin'],
             'callback' => function ($commands) use ($queue, &$identical, &$rewritten, &$collected) {
                 if (++$collected < 2) {
                     return;
@@ -14894,7 +14894,7 @@ class RemoveWithDataTest extends TestCase
         $replaced = false;
         $collected = 0;
         rXMLRPCRequest::$responses['d.get_base_path'] = [
-            'ok' => true, 'val' => ['/d/name', 1, '/d/name/a.bin'],
+            'ok' => true, 'val' => ['/d/name', 1, 'name', '/d/name/a.bin'],
             'callback' => function ($commands) use ($queue, $blocked, &$replaced, &$collected) {
                 // Both markers are already recorded by now; the staging of the
                 // first hash is done and the second is being collected.
@@ -17364,7 +17364,7 @@ class RemoveWithDataTest extends TestCase
         $mirror->scriptRpc([
             'schedule' => ['ok' => true, 'val' => [0]],
             'schedule_remove' => ['ok' => true, 'val' => [0]],
-            'd.get_base_path' => ['val' => ['/d/name', 1, '/d/name/a.bin']],
+            'd.get_base_path' => ['val' => ['/d/name', 1, 'name', '/d/name/a.bin']],
             'd.set_custom5' => ['val' => ['', '', '']],
         ]);
         $mirror->shortenAcknowledgementWait();
@@ -17950,7 +17950,7 @@ class RemoveWithDataTest extends TestCase
         $payload = $mirror->root . '/crashed-own-payload.bin';
         file_put_contents($payload, 'own payload must be collected');
         $script = $this->drainScript();
-        $script['d.get_base_path']['val'] = [$payload, 0, $payload];
+        $script['d.get_base_path']['val'] = [$payload, 0, basename($payload), $payload];
         // The death is OBSERVED, not merely scheduled. The producer announces
         // that it has reached the cut and waits there; the case reaps every
         // scheduler child it started for the acknowledgement first, and only
@@ -18038,7 +18038,7 @@ class RemoveWithDataTest extends TestCase
             'the crash did not delete any payload before recovery',
         );
         $recoveryScript = $this->drainScript();
-        $recoveryScript['d.get_base_path']['val'] = [$payload, 0, $payload];
+        $recoveryScript['d.get_base_path']['val'] = [$payload, 0, basename($payload), $payload];
         $mirror->scriptRpc($recoveryScript);
         $recovery = ErasedataTestProcess::start($mirror->drainCommand('drain'));
         $this->runChildren(['recovery' => $recovery], 30, $invariant);
@@ -18103,13 +18103,13 @@ class RemoveWithDataTest extends TestCase
             $mine[$hash] = $payload . '/' . $hash . '/name';
             mkdir($mine[$hash], 0777, true);
             file_put_contents($mine[$hash] . '/a.bin', 'payload of ' . $hash);
-            $byHash[$hash] = ['val' => [$mine[$hash], 1,
+            $byHash[$hash] = ['val' => [$mine[$hash], 1, 'name',
                 $mine[$hash] . '/a.bin']];
         }
         $decoy = $payload . '/unclaimed/name';
         mkdir($decoy, 0777, true);
         file_put_contents($decoy . '/a.bin', 'no member of this batch owns this');
-        $base = ['val' => [$decoy, 1, $decoy . '/a.bin'],
+        $base = ['val' => [$decoy, 1, 'name', $decoy . '/a.bin'],
             'byParam' => $byHash];
         $script = $this->drainScript();
         $script['d.get_base_path'] = $base;
@@ -19082,7 +19082,7 @@ class RemoveWithDataTest extends TestCase
         $payload = $mirror->root . '/single-user-payload.bin';
         file_put_contents($payload, 'the real child must collect this payload');
         $script = $this->drainScript();
-        $script['d.get_base_path']['val'] = [$payload, 0, $payload];
+        $script['d.get_base_path']['val'] = [$payload, 0, basename($payload), $payload];
         $mirror->scriptRpc($script);
         $door = $this->actionDoor($mirror, [$this->hash('C')], 1, 'single-user-door');
         $this->runChildrenScheduled($mirror, ['door' => $door], 40, $invariant);
@@ -21079,7 +21079,7 @@ class RemoveWithDataTest extends TestCase
         foreach ($bases as $hash => $base) {
             mkdir($base);
             file_put_contents($base . '/payload', $hash);
-            $responses[$hash] = ['ok' => true, 'val' => [$base, 1, $base . '/payload']];
+            $responses[$hash] = ['ok' => true, 'val' => [$base, 1, basename($base), $base . '/payload']];
         }
         rXMLRPCRequest::$responses['d.get_base_path'] = ['byHash' => $responses];
         $this->eraseOk();
@@ -22821,10 +22821,18 @@ class RemoveWithDataTest extends TestCase
 
     private function frozen($ok, $val)
     {
+        if (is_array($val) && count($val) >= 3) {
+            $name = is_string($val[0]) && $val[0] !== '' ? basename(rtrim($val[0], '/')) : '';
+            $val = array_merge([$val[0], $val[1], $name], array_slice($val, 2));
+        }
         rXMLRPCRequest::$responses["d.get_base_path"] = ["ok" => $ok, "val" => $val];
     }
     private function stored($ok, $val)
     {
+        if (is_array($val) && count($val) >= 3) {
+            $name = is_string($val[0]) && $val[0] !== '' ? basename(rtrim($val[0], '/')) : '';
+            $val = array_merge([$val[0], $val[1], $name], array_slice($val, 2));
+        }
         rXMLRPCRequest::$responses["d.get_directory"] = ["ok" => $ok, "val" => $val];
     }
     private function eraseOk($callback = null)
@@ -23052,7 +23060,11 @@ class RemoveWithDataTest extends TestCase
     private function writeManifestLines($name, $files, $base, $multi, $force)
     {
         $hash = preg_match('/^([0-9A-Fa-f]{40})/D', $name, $m) ? $m[1] : str_repeat('A', 40);
-        $content = ErasedataManifestCodec::encode($hash, ['files' => $files, 'base' => $base, 'multi' => (bool) $multi], $force);
+        $paths = ['files' => $files, 'base' => $base, 'multi' => (bool) $multi];
+        if ((bool) $multi) {
+            $paths['name'] = basename(rtrim((string) $base, '/'));
+        }
+        $content = ErasedataManifestCodec::encode($hash, $paths, $force);
         if ($content === false) {
             $lines = array_merge($files, [$base, (string) $multi, (string) $force]);
             $content = implode("\n", $lines) . "\n";
@@ -23171,9 +23183,11 @@ class RemoveWithDataTest extends TestCase
             $fixture = [
                 'source' => ['hash' => $hash, 'info' => $info],
                 'frozen' => ['ok' => true, 'fault' => false,
-                    'val' => array_merge([$owned['base'], $multi], $owned['files'])],
+                    'val' => array_merge([$owned['base'], $multi], $owned['files']),
+                    'name' => $info['name']],
                 'stored' => ['ok' => true, 'fault' => false,
-                    'val' => array_merge([$directory, $multi], $stored)],
+                    'val' => array_merge([$directory, $multi], $stored),
+                    'name' => $info['name']],
             ];
         }
         if (is_array($override)) {
@@ -24662,7 +24676,7 @@ class RemoveWithDataTest extends TestCase
         return([
             'schedule' => ['ok' => true, 'val' => [0]],
             'schedule_remove' => ['ok' => true, 'val' => [0]],
-            'd.get_base_path' => ['val' => ['/d/name', 1, '/d/name/a.bin']],
+            'd.get_base_path' => ['val' => ['/d/name', 1, 'name', '/d/name/a.bin']],
             'd.set_custom5' => ['val' => ['', '', '']],
             'd.multicall' => ['val' => []],
             'd.hash' => ['ok' => true, 'fault' => true,

@@ -244,7 +244,7 @@ class ManifestPathBytesTest extends TestCase
         ));
         $multi = $this->publish(self::MULTI, (string) ErasedataManifestCodec::encode(
             self::MULTI,
-            ['base' => $directory, 'files' => [$directory . '/Фильм.mkv'], 'multi' => true],
+            ['base' => $directory, 'name' => 'Сериал', 'files' => [$directory . '/Фильм.mkv'], 'multi' => true],
             1,
         ));
 
@@ -271,7 +271,7 @@ class ManifestPathBytesTest extends TestCase
         file_put_contents($this->data . '/sibling', 'sibling');
         $this->publish(self::MULTI, (string) ErasedataManifestCodec::encode(
             self::MULTI,
-            ['base' => $base . '//', 'files' => [$base . '/x'], 'multi' => true],
+            ['base' => $base . '//', 'name' => 'Name', 'files' => [$base . '/x'], 'multi' => true],
             2,
         ));
 

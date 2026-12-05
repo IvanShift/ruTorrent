@@ -33,7 +33,7 @@ if ($ok || $failure === 'recovery-in-flight') {
     $trks = rRetrackers::load();
     $jResult .= $trks->get();
     if ($ok && $trks->hasSuppressionSettings() && !RetrackersSuppression::refresh(false, $failure)) {
-        $jResult .= RetrackersSuppression::errorNotice($failure);
+        $jResult .= RetrackersSuppression::errorNotice($failure, true);
     }
     // Exhausted queue jobs are never retried on their own; init.js tells the
     // user once per session (one rows read, on the native queue only).

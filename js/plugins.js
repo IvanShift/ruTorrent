@@ -156,12 +156,15 @@ rPlugin.prototype.remove = function()
 	return(this);
 }
 
-rPlugin.prototype.showError = function(err)
+rPlugin.prototype.showError = function(err, detail)
 {
 	if( this.allStuffLoaded )
-		noty( eval(err), "error" );
+		noty( detail ? eval(err) + " (" + detail + ")" : eval(err), "error" );
 	else
-		setTimeout( 'thePlugins.get("'+this.name+'").showError("' + err + '")', 1000 );
+	{
+		var self = this;
+		setTimeout( function() { self.showError(err, detail); }, 1000 );
+	}
 }
 
 rPlugin.prototype.langLoaded = function()

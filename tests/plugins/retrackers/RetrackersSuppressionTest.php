@@ -12,7 +12,8 @@ class RetrackersSuppressionTest extends TestCase
     public function testNewSettingsHaveNeverSwitchedSuppressionOn()
     {
         $settings = new rRetrackers();
-        $this->assertTrue($settings->suppress === null);
+        $this->assertTrue($settings->suppress === 0);
+        $this->assertTrue(!$settings->hasSuppressionSettings());
         $this->assertTrue($settings->tosuppress === []);
     }
 
@@ -23,12 +24,18 @@ class RetrackersSuppressionTest extends TestCase
         $path = $settings . '/retrackers-suppression.lock';
         // flock() locks of two opens conflict, in one process too.
         $lock = fopen($path, 'c');
+        $cancelled = null;
         try {
             $this->assertTrue(flock($lock, LOCK_EX));
-            $this->assertTrue(RetrackersSuppression::whileReloading(static function () {
-                return(true);
-            }, $failure) === false);
-            $this->assertTrue($failure === 'suppression-lock-busy: ' . $path);
+            $this->assertTrue(RetrackersSuppression::runWorker(
+                static function () {
+                    return(true);
+                },
+                static function ($reason) use (&$cancelled) {
+                    $cancelled = $reason;
+                },
+            ) === false);
+            $this->assertTrue($cancelled === RetrackersSuppression::BUSY);
         } finally {
             fclose($lock);
             TestTree::remove(dirname($settings));
@@ -45,9 +52,9 @@ class RetrackersSuppressionTest extends TestCase
         $mask = umask(0077);
         try {
             $path = $settings . '/retrackers-suppression.lock';
-            $this->assertTrue(RetrackersSuppression::whileReloading(static function () {
+            $this->assertTrue(RetrackersSuppression::withLock(static function () {
                 return(true);
-            }));
+            }, true));
             $this->assertTrue((fileperms($path) & 0777) === 0660);
             $this->assertTrue(umask() === 0077, 'the process umask is restored');
         } finally {

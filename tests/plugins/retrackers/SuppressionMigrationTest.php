@@ -156,4 +156,144 @@ class RetrackersSuppressionMigrationTest extends TestCase
             'fixture',
         ), 'a stored list the form would refuse, such as an empty pattern that matches every URL, plans no load');
     }
+
+    public function testUnrepresentableAdditionUrlIsRefusedBeforeLoad()
+    {
+        $badUrl = "http://one.test/a\0b";
+        $this->assertTrue(
+            RetrackersTrackerURL::additionFailure($badUrl) !== null,
+            'a tracker URL carrying a NUL byte is refused as an addition',
+        );
+        $key = 'retrackers-suppressed-' . hash('sha256', 'fixture');
+        $snapshot = [
+            'family' => 2,
+            'scalar' => [
+                'directory_base' => '/synthetic', 'recovery_marker' => '', 'recovery_ack' => '',
+                'custom1' => '', 'custom2' => '', 'custom3' => '', 'custom4' => '', 'custom5' => '',
+                'throttle_name' => '', 'priority' => '1', 'trackers_use_udp' => '1',
+            ],
+            'generic_map' => [
+                ['name' => 'retrackers-recovery', 'value' => ''],
+                ['name' => 'retrackers-recovery-ack', 'value' => ''],
+                ['name' => $key, 'value' => ''],
+            ],
+            'tracker_topology' => [],
+            'tracker_enabled' => [],
+        ];
+        $failure = null;
+        $commands = RetrackersPostEraseObligation::nativeWorkerCommands(
+            $snapshot,
+            $failure,
+            ['announce' => $badUrl, 'announce_list' => [[$badUrl]]],
+            (object) ['suppress' => 1, 'tosuppress' => ['one.test']],
+            'fixture',
+        );
+        $this->assertSame(false, $commands, 'an unrepresentable candidate tracker URL plans no load');
+    }
+
+    public function testFlagsAndOwnershipAreCarriedToNormalizedLibtorrentUrl()
+    {
+        $url = 'http://one.test/announce';
+        $key = 'retrackers-suppressed-' . hash('sha256', 'fixture');
+        $snapshot = [
+            'family' => 2,
+            'scalar' => [
+                'directory_base' => '/synthetic', 'recovery_marker' => '', 'recovery_ack' => '',
+                'custom1' => '', 'custom2' => '', 'custom3' => '', 'custom4' => '', 'custom5' => '',
+                'throttle_name' => '', 'priority' => '1', 'trackers_use_udp' => '1',
+            ],
+            'generic_map' => [
+                ['name' => 'retrackers-recovery', 'value' => ''],
+                ['name' => 'retrackers-recovery-ack', 'value' => ''],
+                ['name' => $key, 'value' => $url . ' '],
+            ],
+            'tracker_topology' => [
+                ['group' => '0', 'url' => $url, 'type' => '1', 'extra' => '0'],
+            ],
+            'tracker_enabled' => [
+                ['url' => $url, 'multiplicity' => 1, 'state' => '0'],
+            ],
+        ];
+        $failure = null;
+        $commands = RetrackersPostEraseObligation::nativeWorkerCommands(
+            $snapshot,
+            $failure,
+            ['announce' => ' ' . $url . ' ', 'announce_list' => [[' ' . $url . ' ']]],
+            (object) ['suppress' => 1, 'tosuppress' => ['one.test']],
+            'fixture',
+        );
+        $this->assertTrue(is_array($commands) && $failure === null, 'whitespace-padded metainfo URL normalizes cleanly');
+        $this->assertTrue(
+            in_array(
+                't.multicall=,' . rTorrent::quoteCommandArg(RetrackersTrackerURL::switchAction($url, false)),
+                $commands,
+                true,
+            ),
+            'disabled flag is carried onto the normalized URL libtorrent reads',
+        );
+        $this->assertTrue(
+            in_array(
+                'd.custom.set=' . rTorrent::quoteCommandArg($key) . ',' . rTorrent::quoteCommandArg($url . ' '),
+                $commands,
+                true,
+            ),
+            'ownership marker is carried onto the normalized URL libtorrent reads',
+        );
+    }
+
+    public function testUncarriableSourceStateOrMarkerIsRefusedBeforeLoad()
+    {
+        $url = 'http://one.test/announce';
+        $fold = self::makeAccessible(new ReflectionMethod('RetrackersStableSourceSnapshot', 'trackers'));
+        // Row columns are [url, group, type, extra, enabled] with sample family 2.
+        $mixed = $fold->invoke(new RetrackersStableSourceSnapshot(), [
+            'family' => 2,
+            'rows' => [
+                [$url, '0', '1', '0', '1'],
+                [$url, '1', '1', '0', '0'],
+            ],
+        ]);
+        $this->assertTrue(
+            is_array($mixed) && $mixed['ambiguous'] === true,
+            'mixed enabled/disabled copies of one URL are flagged ambiguous for observe()/capture() refusal',
+        );
+
+        $badFlag = $fold->invoke(new RetrackersStableSourceSnapshot(), [
+            'family' => 2,
+            'rows' => [
+                [$url, '0', '1', '0', 'x'],
+            ],
+        ]);
+        $this->assertSame(false, $badFlag, 'non-boolean enabled flag in row[4] is rejected');
+
+        $key = 'retrackers-suppressed-' . hash('sha256', 'fixture');
+        $snapshot = [
+            'family' => 2,
+            'scalar' => [
+                'directory_base' => '/synthetic', 'recovery_marker' => '', 'recovery_ack' => '',
+                'custom1' => '', 'custom2' => '', 'custom3' => '', 'custom4' => '', 'custom5' => '',
+                'throttle_name' => '', 'priority' => '1', 'trackers_use_udp' => '1',
+            ],
+            'generic_map' => [
+                ['name' => 'retrackers-recovery', 'value' => ''],
+                ['name' => 'retrackers-recovery-ack', 'value' => ''],
+                ['name' => $key, 'value' => 'not-a-marker'],
+            ],
+            'tracker_topology' => [
+                ['group' => '0', 'url' => $url, 'type' => '1', 'extra' => '0'],
+            ],
+            'tracker_enabled' => [
+                ['url' => $url, 'multiplicity' => 1, 'state' => '1'],
+            ],
+        ];
+        $failure = null;
+        $commands = RetrackersPostEraseObligation::nativeWorkerCommands(
+            $snapshot,
+            $failure,
+            ['announce' => $url, 'announce_list' => [[$url]]],
+            (object) ['suppress' => 1, 'tosuppress' => ['one.test']],
+            'fixture',
+        );
+        $this->assertSame(false, $commands, 'an unreadable suppression marker is refused before load');
+    }
 }

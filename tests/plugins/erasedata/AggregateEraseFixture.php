@@ -263,6 +263,9 @@ class ErasedataAggregateEraseDaemon
             case 'd.is_multi_file':
                 $values = [empty($entry['multi']) ? '0' : '1'];
                 break;
+            case 'd.get_name':
+                $values = [$entry['name'] ?? basename(rtrim($entry['base'], '/'))];
+                break;
             case 'f.multicall':
                 $values = array_values($entry['files']);
                 break;

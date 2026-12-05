@@ -484,7 +484,9 @@ if ($png_name !== null) {
                                 }
                                 // No HTTP answer at all (target refused, DNS, connect, timeout or
                                 // reset): the other path is on the same host, so do not wait twice.
-                                if (!$fetched && $client->response_code === '') {
+                                // When the first path answered with a redirect (lastredirectaddr
+                                // set), still try the fallback path.
+                                if (!$fetched && $client->response_code === '' && $client->lastredirectaddr === '') {
                                     break;
                                 }
                             }

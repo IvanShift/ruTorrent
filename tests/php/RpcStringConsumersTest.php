@@ -66,7 +66,7 @@ class RpcStringConsumersTest extends TestCase
         'plugins/edit/action.php' => 19,
         'plugins/erasedata/outcome.php' => 9,
         // Physical paths now retain per-command XML types/table rows instead of flat values.
-        'plugins/erasedata/removewithdata.php' => 26,
+        'plugins/erasedata/removewithdata.php' => 28,
         // The loaded downloads' files (Novik #3514), read by erasedataAnswer():
         // hashes, directories, counts, sizes and paths, the paths in the
         // daemon's own bytes and only stat()ed and compared, never quoted.

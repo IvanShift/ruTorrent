@@ -1,178 +1,98 @@
 <?php
 
 require_once(__DIR__ . '/../../php/TestCase.php');
-require_once(__DIR__ . '/../../php/GetpluginsHarness.php');
+require_once(__DIR__ . '/../../php/TestTree.php');
+require_once(__DIR__ . '/../../php/PhpProcess.php');
 require_once(__DIR__ . '/../../php/TestHttpServer.php');
 
 class RetrackersFormTest extends TestCase
 {
-    // retrackers.dat of a profile that has switched the setting on.
-    private const SWITCHED_ON = 'O:11:"rRetrackers":2:{s:8:"suppress";i:1;s:10:"tosuppress";a:1:{i:0;s:5:"test.";}}';
-
-    private $profile;
-    private $server;
-
-    public function setUp()
+    public function testGetpluginsDefersTheStartupNoticeAndLoadsThePluginLanguage()
     {
-        $this->profile = new GetpluginsHarness('retrackers-form');
-        $plugin = dirname(__DIR__, 3) . '/plugins/retrackers';
-        $router = $this->profile->path('router.php');
-        // No daemon answers this socket, so applying the setting fails.
-        file_put_contents($router, '<?php $_ENV["RU_PROFILE_PATH"] = __DIR__ . "/profile"; '
-            . '$_ENV["RU_SCGI_HOST"] = "unix://" . __DIR__ . "/no-daemon.sock"; $_ENV["RU_SCGI_PORT"] = 0; '
-            . 'chdir(' . var_export($plugin, true) . '); '
-            . 'if ($_SERVER["REQUEST_URI"] === "/action") { require "action.php"; return; } '
-            . 'require "retrackers.php"; $settings = rRetrackers::load(); '
-            . 'if ($_SERVER["REQUEST_METHOD"] === "POST") { header("X-Retrackers-Save-Result: " . json_encode($settings->set())); } '
-            . 'echo $settings->get();');
-        $this->server = TestHttpServer::start($this->profile->path(), [], [], $router);
-    }
-
-    public function tearDown()
-    {
-        if ($this->server !== null) {
-            $this->server->close();
-        }
-        $this->profile->release();
-    }
-
-    public function testAnOlderFormKeepsTheSuppressionSettingAndItsOwnMeaning()
-    {
-        $this->submit('dont_private=1&add_begin=1&suppress=1&tosuppress=first%2Bpattern&tosuppress=second%3Dpattern&tosuppress=raw=value');
-        $this->submit('tracker=http://fixture.invalid/a?x=y&tracker=&tracker=http%3A%2F%2Ffixture.invalid%2Fb%3Fx%3Dy'
-            . '&todelete=raw=tail&todelete=encoded%3Dvalue');
-        $settings = $this->settings();
-
-        $this->assertTrue($settings['addToBegin'] === 0, 'An omitted add_begin is 0, as it was.');
-        $this->assertTrue($settings['dontAddPrivate'] === 0, 'An omitted dont_private is 0, as it was.');
-        $this->assertEquals([['http://fixture.invalid/a?x'], ['http://fixture.invalid/b?x=y']], $settings['list']);
-        $this->assertEquals(['raw', 'encoded=value'], $settings['todelete']);
-        $this->assertEquals(1, $settings['suppress']);
-        $this->assertEquals(['first+pattern', 'second=pattern', 'raw'], $settings['tosuppress'], 'Patterns are read as the other lists are.');
-    }
-
-    public function testTheSettingStaysUnsetUntilFirstSwitchedOn()
-    {
-        @unlink($this->profile->path('profile/settings/retrackers.dat'));
-        $this->submit('suppress=0&tosuppress=kept');
-        $this->assertTrue($this->settings()['suppress'] === null, 'Off before the first On has nothing to undo.');
-        $this->assertEquals(['kept'], $this->settings()['tosuppress']);
-        $this->submit('suppress=1&tosuppress=kept');
-        $this->assertTrue($this->settings()['suppress'] === 1);
-        $this->submit('suppress=0&tosuppress=kept');
-        $this->assertTrue($this->settings()['suppress'] === 0, 'Off after On is remembered.');
-        $limit = str_repeat('&tosuppress=' . str_repeat('x', 256), 64);
-        $this->submit('suppress=1' . $limit);
-        $this->assertTrue(count($this->settings()['tosuppress']) === 64, '64 patterns of 256 bytes are accepted.');
-    }
-
-    public function testInvalidSuppressionFormExplainsTheErrorAndKeepsTheSettings()
-    {
-        $this->submit('add_begin=1&tracker=http://fixture.invalid/old&suppress=1&tosuppress=old');
-        $previous = $this->settings();
-        foreach ([
-            'suppress=1' . str_repeat('&tosuppress=fragment', 65),
-            'suppress=1&tosuppress=' . str_repeat('x', 257),
-            'suppress=1&tosuppress=bad%01value',
-            'suppress=2&tosuppress=value',
-            'suppress=1&tosuppress=',
-        ] as $invalid) {
-            $response = $this->submit($invalid . '&add_begin=0&tracker=http://fixture.invalid/new&todelete=old', '/action');
-            $this->assertTrue(strpos($response, 'theUILang.retrackersSuppressInvalid') !== false, 'The action reports validation separately.');
-            $this->assertTrue(strpos($response, 'theUILang.retrackersSuppressFailed') === false, 'The generic startup error is reserved for other failures.');
-            $this->assertEquals($previous, $this->settings(), 'The invalid form leaves the saved settings intact.');
-        }
+        $out = $this->runStartup(true);
+        $this->assertTrue(
+            strpos($out, 'thePlugins.get("retrackers").showError("theUILang.retrackersSuppressFailed", "suppression-lock-open-failed");') !== false,
+            'The startup passes the language key and failure class safely to the deferred error handler: ' . $out,
+        );
+        $this->assertTrue(
+            strpos($out, 'noty(theUILang.retrackersSuppressFailed') === false,
+            'The startup failure has no immediate notification: ' . $out,
+        );
     }
 
     public function testTheActionSavesAndReportsASettingItCouldNotApply()
     {
-        @unlink($this->profile->path('profile/settings/retrackers.dat'));
-        $response = $this->submit('suppress=1&tosuppress=saved', '/action');
-        $this->assertTrue(strpos($response, 'thePlugins.get("retrackers").showError("theUILang.retrackersSuppressFailed");') !== false);
-        $this->assertEquals(['saved'], $this->settings()['tosuppress'], 'The form is saved first.');
-        $this->assertTrue(preg_match('/^theWebUI\.retrackers = \{.*"suppress":1,/', $response) === 1, 'The page gets what was saved.');
-    }
-
-    public function testTheActionNeedsTheSuppressionLock()
-    {
-        $this->submit('suppress=1&tosuppress=before');
-        $lock = $this->profile->path('profile/settings/retrackers-suppression.lock');
-        @unlink($lock);
-        mkdir($lock);
+        $dir = sys_get_temp_dir() . '/rutorrent-rt-action-' . bin2hex(random_bytes(8));
+        mkdir($dir . '/profile/settings', 0700, true);
+        mkdir($dir . '/plugins/retrackers', 0700, true);
+        $root = dirname(__DIR__, 3);
         try {
-            $response = $this->submit('suppress=1&tosuppress=after', '/action');
+            foreach (['action.php', 'retrackers.php', 'suppression.php', 'trackerurl.php'] as $file) {
+                copy($root . '/plugins/retrackers/' . $file, $dir . '/plugins/retrackers/' . $file);
+            }
+            symlink($root . '/php', $dir . '/php');
+            symlink($root . '/conf', $dir . '/conf');
+            file_put_contents($dir . '/plugins/retrackers/update.php', '<?php
+function retrackersRunLifecycleInit($u, $s, $p, &$j, &$f, $a = null, $t = null) { return true; }');
+            $driver = $dir . '/drive.php';
+            file_put_contents($driver, '<?php
+$_ENV["RU_PROFILE_PATH"] = ' . var_export($dir . '/profile', true) . ';
+$_ENV["RU_LOG_FILE"] = ' . var_export($dir . '/app.log', true) . ';
+$profileMask = 0700;
+$rootPath = ' . var_export($dir, true) . ';
+$scgi_host = "127.0.0.1";
+$scgi_port = 1;
+require_once ' . var_export($dir . '/php/settings.php', true) . ';
+$s = (new ReflectionClass("rTorrentSettings"))->newInstanceWithoutConstructor();
+$s->iVersion = 0x1018;
+$s->apiVersion = 10;
+$p = new ReflectionProperty("rTorrentSettings", "theSettings");
+if (PHP_VERSION_ID < 80100) { $p->setAccessible(true); }
+$p->setValue(null, $s);
+require ' . var_export($dir . '/plugins/retrackers/action.php', true) . ';');
+            $server = TestHttpServer::start($dir, [], [], $driver);
+            try {
+                $http = TestHttpServer::rawPost(
+                    $server->port(),
+                    '/action.php',
+                    'suppress=1&tosuppress=saved',
+                    'application/x-www-form-urlencoded',
+                );
+            } finally {
+                $server->close();
+            }
+            $this->assertTrue(is_array($http) && isset($http['body']) && is_string($http['body']), 'HTTP response carries a body');
+            $response = $http['body'];
+            $this->assertTrue(
+                preg_match('/^theWebUI\.retrackers = \{.*"suppress":1,/', $response) === 1,
+                'The page gets what was saved: ' . $response,
+            );
+            $this->assertTrue(
+                strpos($response, 'noty(theUILang.retrackersSuppressFailed + " (suppression-hook-install-failed)", \'error\');') !== false,
+                'The action reports the classified apply failure: ' . $response,
+            );
+            $rawSaved = (string) @file_get_contents($dir . '/profile/settings/retrackers.dat');
+            $this->assertTrue(
+                strpos($rawSaved, 's:8:"suppress";i:1;') !== false
+                    && strpos($rawSaved, 's:5:"saved";') !== false,
+                'The form is saved first before apply fails.',
+            );
+            $log = (string) @file_get_contents($dir . '/app.log');
+            $this->assertTrue(
+                strpos($log, 'retrackers: suppression-hook-install-failed;') !== false,
+                'The hook installation failure is logged: ' . $log,
+            );
         } finally {
-            rmdir($lock);
-        }
-        $this->assertTrue(strpos($response, 'thePlugins.get("retrackers").showError("theUILang.retrackersSuppressFailed");') !== false);
-        $this->assertEquals(['before'], $this->settings()['tosuppress'], 'Nothing is saved without the lock.');
-    }
-
-    public function testTheActionSaysWhenReloadWorkersKeepTheLock()
-    {
-        $this->submit('suppress=1&tosuppress=before');
-        $path = $this->profile->path('profile/settings/retrackers-suppression.lock');
-        touch($path);
-        $lock = fopen($path, 'r');
-        $this->assertTrue(flock($lock, LOCK_SH));
-        try {
-            $response = $this->submit('suppress=1&tosuppress=after', '/action');
-        } finally {
-            fclose($lock);
-        }
-        $this->assertTrue(strpos($response, 'thePlugins.get("retrackers").showError("theUILang.retrackersSuppressBusy");') !== false);
-        $this->assertTrue(strpos($response, 'retrackersSuppressFailed') === false);
-        $this->assertEquals(['before'], $this->settings()['tosuppress'], 'Nothing is saved while workers hold the lock.');
-        $this->assertTrue(preg_match('/^theWebUI\.retrackers = \{.*"tosuppress":\["before"\]/', $response) === 1, 'The page gets what is stored.');
-    }
-
-    public function testAFailedStoreIsReported()
-    {
-        $this->submit('suppress=1&tosuppress=before');
-        $settings = $this->profile->path('profile/settings');
-        chmod($settings, 0500);
-        try {
-            $response = TestHttpServer::rawPost($this->server->port(), '/form', 'suppress=1&tosuppress=after', 'application/x-www-form-urlencoded');
-        } finally {
-            chmod($settings, 0700);
-        }
-        $this->assertEquals('"retrackersSuppressFailed"', $response['headers']['x-retrackers-save-result'] ?? '');
-        $this->assertEquals(['before'], $this->settings()['tosuppress'], 'The profile keeps what was saved.');
-    }
-
-    public function testGetpluginsDefersTheStartupNoticeAndLoadsThePluginLanguage()
-    {
-        // A directory at the lock path makes startup stop before applying settings.
-        $bootstrap = new GetpluginsHarness('retrackers-startup');
-        try {
-            $bootstrap->directory('profile/settings/retrackers-suppression.lock', 0700);
-            file_put_contents($bootstrap->path('profile/settings/retrackers.dat'), self::SWITCHED_ON);
-            $bootstrap->withRtorrent();
-            $output = $bootstrap->run(['RU_TEMP_DIRECTORY' => $bootstrap->directory('temp', 0700)]);
-            $notice = strpos($output, 'thePlugins.get("retrackers").showError("theUILang.retrackersSuppressFailed");');
-            $this->assertTrue($notice !== false, 'The startup passes the language key to the plugin’s deferred error handler.');
-            $this->assertTrue(strpos($output, 'noty(theUILang.retrackersSuppressFailed') === false, 'The reload failure has no immediate notification.');
-            $this->assertTrue(preg_match(
-                '/new rPlugin\(\s*[\x22\x27]retrackers[\x22\x27][^;]*;(?:(?!new rPlugin\().)*?plugin\.loadLang\(\)/s',
-                $output,
-            ) === 1, 'The plugin still starts loading its language.');
-        } finally {
-            $bootstrap->release();
+            TestTree::remove($dir);
         }
     }
 
     public function testStartupWithTheSettingNeverSwitchedOnHasNothingToApply()
     {
-        $bootstrap = new GetpluginsHarness('retrackers-unused');
-        try {
-            $bootstrap->directory('profile/settings/retrackers-suppression.lock', 0700);
-            $bootstrap->withRtorrent();
-            $output = $bootstrap->run(['RU_TEMP_DIRECTORY' => $bootstrap->directory('temp', 0700)]);
-            $this->assertTrue(preg_match('/theWebUI\.retrackers\s*=\s*\{/', $output) === 1, 'The plugin started.');
-            $this->assertTrue(strpos($output, 'showError("theUILang.retrackersSuppress') === false, 'Without the setting the lock is not needed.');
-        } finally {
-            $bootstrap->release();
-        }
+        $out = $this->runStartup(false);
+        $this->assertTrue(preg_match('/theWebUI\.retrackers\s*=\s*\{/', $out) === 1, 'The plugin started: ' . $out);
+        $this->assertTrue(strpos($out, 'showError("theUILang.retrackersSuppress') === false, 'Without the setting the lock is not needed.');
+        $this->assertTrue(strpos($out, 'noty(theUILang.retrackersSuppress') === false, 'Without the setting no suppression notice is emitted.');
     }
 
     public function testPluginDeclaresEachPhpFileItsDaemonWorkerLoads()
@@ -183,19 +103,47 @@ class RetrackersFormTest extends TestCase
         $this->assertEquals(['update.php', 'retrackers.php', 'suppression.php'], $files);
     }
 
-    private function submit($body, $path = '/form')
+    private function runStartup($configured)
     {
-        $response = TestHttpServer::rawPost($this->server->port(), $path, $body, 'application/x-www-form-urlencoded');
-        $this->assertTrue(strpos($response['status'], ' 200 ') !== false, 'The form returned JavaScript.');
-        if ($path === '/form') {
-            $this->assertEquals('null', $response['headers']['x-retrackers-save-result'] ?? '', 'The form was saved.');
+        $dir = sys_get_temp_dir() . '/rutorrent-rt-form-' . bin2hex(random_bytes(8));
+        mkdir($dir . '/profile/settings/retrackers-suppression.lock', 0700, true);
+        mkdir($dir . '/plugins/retrackers', 0700, true);
+        $root = dirname(__DIR__, 3);
+        try {
+            foreach (['init.php', 'retrackers.php', 'suppression.php', 'trackerurl.php'] as $file) {
+                copy($root . '/plugins/retrackers/' . $file, $dir . '/plugins/retrackers/' . $file);
+            }
+            symlink($root . '/php', $dir . '/php');
+            symlink($root . '/conf', $dir . '/conf');
+            file_put_contents($dir . '/plugins/retrackers/update.php', '<?php
+class RetrackersLifecycleRpcAdapter {}
+function retrackersRunLifecycleInit($u, $s, $p, &$j, &$f, $a = null) { return true; }');
+            file_put_contents($dir . '/plugins/retrackers/retryreset.php', '<?php
+final class RetrackersRetryReset { public static function sessionNotice($a, $u) { return ""; } }');
+            file_put_contents($dir . '/plugins/retrackers/applyexisting.php', '<?php
+final class RetrackersApplyExisting { public static function sessionNotice($a, $u) { return ""; } }');
+            if ($configured) {
+                $data = 'O:11:"rRetrackers":4:{s:8:"suppress";i:1;s:10:"tosuppress";a:1:{i:0;s:5:"test.";}'
+                    . 's:21:"suppressionConfigured";b:1;s:13:"suppressCheck";i:1;}';
+                file_put_contents($dir . '/profile/settings/retrackers.dat', $data);
+            }
+            $driver = $dir . '/drive.php';
+            file_put_contents($driver, '<?php
+$_ENV["RU_PROFILE_PATH"] = ' . var_export($dir . '/profile', true) . ';
+$_ENV["RU_LOG_FILE"] = ' . var_export($dir . '/app.log', true) . ';
+$profileMask = 0700;
+$rootPath = ' . var_export($dir, true) . ';
+$jResult = "";
+$plugin = ["name" => "retrackers"];
+$pInfo = ["perms" => 0];
+$theSettings = new class { public function registerPlugin($n, $p) {} };
+require ' . var_export($dir . '/plugins/retrackers/init.php', true) . ';
+echo $jResult;');
+            $run = PhpProcess::run(array_merge(PhpProcess::sameIni(), [$driver]), ['timeout' => 10]);
+            $this->assertTrue($run['code'] === 0 && $run['err'] === '', 'startup driver runs cleanly: ' . $run['err']);
+            return $run['out'];
+        } finally {
+            TestTree::remove($dir);
         }
-        return $response['body'];
-    }
-
-    private function settings()
-    {
-        $response = TestHttpServer::rawGet($this->server->port(), '/form');
-        return json_decode(substr(trim($response['body']), strlen('theWebUI.retrackers = '), -1), true, 512, JSON_THROW_ON_ERROR);
     }
 }

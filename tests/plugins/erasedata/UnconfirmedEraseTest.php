@@ -621,7 +621,7 @@ class UnconfirmedEraseTest extends TestCase
         @mkdir(dirname($file), 0700, true);
         file_put_contents($file, 'single');
         $this->startDaemon(
-            [[self::HASH], [$file, 0, $file]],
+            [[self::HASH], [$file, 0, 'Single.bin', $file]],
             [self::HASH => ['directory' => dirname($file), 'files' => ['Single.bin' => 6]]],
         );
         $this->assertTrue(
@@ -832,7 +832,7 @@ class UnconfirmedEraseTest extends TestCase
      */
     private function pathsReply($download)
     {
-        return array_merge([$download['base'], 1], $download['files']);
+        return array_merge([$download['base'], 1, basename($download['base'])], $download['files']);
     }
 
     private function startDaemon($replies, array $fleet = [], array $faults = [])
@@ -904,7 +904,8 @@ class UnconfirmedEraseTest extends TestCase
             . '$__q = erasedataQueuePath();' . "\n"
             . '$__b = ErasedataManifestCodec::encode(' . var_export($hash, true) . ', array("base" => '
             . var_export($download['base'], true) . ', "multi" => '
-            . var_export(!isset($download['multi']) || $download['multi'], true) . ', "files" => '
+            . var_export(!isset($download['multi']) || $download['multi'], true) . ', "name" => '
+            . var_export(basename(rtrim($download['base'], '/')), true) . ', "files" => '
             . var_export($download['files'], true) . '), ' . (int) $force . ');' . "\n"
             . '$__n = $__q . "/" . ' . var_export($hash, true) . ' . "." . getmypid() . "." . uniqid("", true) . '
             . var_export('.' . $type, true) . ';' . "\n"

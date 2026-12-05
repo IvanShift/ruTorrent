@@ -286,7 +286,7 @@ if (!function_exists('erasedataCollectPhysicalPaths')) {
 // download: the base and every file absolute, without NUL or a '.' or '..'
 // component (the manifest's own rule), a multi-file download's files strictly
 // below its base and a single-file download's one file its base.
-function erasedataResolvedRemovalPaths($base, $multi, array $files)
+function erasedataResolvedRemovalPaths($base, $multi, array $files, $name = null)
 {
     if (!ErasedataManifestCodec::isValidAbsolutePath($base) || rtrim($base, '/') === '' || !count($files)) {
         return(false);
@@ -299,7 +299,11 @@ function erasedataResolvedRemovalPaths($base, $multi, array $files)
             return(false);
         }
     }
-    return(['base' => $base, 'multi' => $multi, 'files' => $files]);
+    $result = ['base' => $base, 'multi' => $multi, 'files' => $files];
+    if ($multi === '1' && ErasedataManifestCodec::isValidDownloadName($name)) {
+        $result['name'] = $name;
+    }
+    return($result);
 }
 
 if (!function_exists('erasedataCollectPaths')) {
@@ -324,15 +328,17 @@ if (!function_exists('erasedataCollectPaths')) {
         }
         // rXMLRPCRequest flattens every returned value into ->val, so query one
         // torrent per request, and keep the variable-length f.multicall last:
-        // val[0] = directory, val[1] = is_multi, val[2..] = each file path.
+        // val[0] = directory, val[1] = is_multi, val[2] = name,
+        // val[3..] = each file path.
         $frozen = new rXMLRPCRequest([
             new rXMLRPCCommand(getCmd("d.get_base_path"), $hash),
             new rXMLRPCCommand(getCmd("d.is_multi_file"), $hash),
+            new rXMLRPCCommand(getCmd("d.get_name"), $hash),
             new rXMLRPCCommand(getCmd("f.multicall"), [$hash, "", getCmd("f.get_frozen_path") . "="]),
         ]);
-        if ($frozen->success() && count($frozen->val) >= 3) {
+        if ($frozen->success() && count($frozen->val) >= 4) {
             $files = [];
-            foreach (array_slice($frozen->val, 2) as $path) {
+            foreach (array_slice($frozen->val, 3) as $path) {
                 if ($path !== '') {
                     $files[] = $path;
                 }
@@ -342,6 +348,7 @@ if (!function_exists('erasedataCollectPaths')) {
                     $frozen->val[0],
                     $frozen->val[1] ? "1" : "0",
                     $files,
+                    $frozen->val[2],
                 ));
             }
         }
@@ -349,9 +356,10 @@ if (!function_exists('erasedataCollectPaths')) {
         $stored = new rXMLRPCRequest([
             new rXMLRPCCommand(getCmd("d.get_directory"), $hash),
             new rXMLRPCCommand(getCmd("d.is_multi_file"), $hash),
+            new rXMLRPCCommand(getCmd("d.get_name"), $hash),
             new rXMLRPCCommand(getCmd("f.multicall"), [$hash, "", getCmd("f.get_path") . "="]),
         ]);
-        if (!$stored->success() || count($stored->val) < 3 || !is_string($stored->val[0])) {
+        if (!$stored->success() || count($stored->val) < 4 || !is_string($stored->val[0])) {
             return(false);
         }
         $dir = rtrim($stored->val[0], '/');
@@ -360,7 +368,7 @@ if (!function_exists('erasedataCollectPaths')) {
         }
         $isMulti = $stored->val[1] ? "1" : "0";
         $files = [];
-        foreach (array_slice($stored->val, 2) as $path) {
+        foreach (array_slice($stored->val, 3) as $path) {
             if ($path !== '') {
                 $files[] = is_string($path) ? $dir . '/' . $path : false;
             }
@@ -371,7 +379,7 @@ if (!function_exists('erasedataCollectPaths')) {
         // d.directory is the download's root directory, which for a single-file
         // torrent is the directory holding the file, not the file itself --
         // d.base_path returns the file. Mirror that here.
-        return(erasedataResolvedRemovalPaths($isMulti == "1" ? $dir : $files[0], $isMulti, $files));
+        return(erasedataResolvedRemovalPaths($isMulti == "1" ? $dir : $files[0], $isMulti, $files, $stored->val[2]));
     }
 }
 

@@ -9,7 +9,8 @@ if (in_array($mode, ['init', 'init-setport'], true)) {
     $_GET['init'] = '';
 }
 if ($mode === 'setport' || $mode === 'init-setport') {
-    $_REQUEST['setport'] = $livePort;
+    $_SERVER['REQUEST_METHOD'] = 'POST';
+    $_POST['setport'] = $livePort;
 }
 require $repo . '/php/cache.php';
 $forbidUserSettings = true;
@@ -18,17 +19,29 @@ if (PHP_VERSION_ID < 80100) {
     $profile->setAccessible(true);
 }
 $profile->setValue(null, null);
+require $repo . '/plugins/check_port/ports.php';
 require $repo . '/plugins/check_port/result-cache.php';
 class rTorrentSettings
 {
     public static function get()
     {
-        return (object) ['port' => (int) getenv('FALLBACK_PORT'), 'ip' => getenv('FALLBACK_IP')];
+        return (object) [
+            'port' => (int) getenv('FALLBACK_PORT'),
+            'ip' => getenv('FALLBACK_IP'),
+            'iVersion' => (int) (getenv('RTORRENT_VERSION') ?: 0x1018),
+        ];
     }
 }
 class rXMLRPCCommand
 {
-    public function __construct($name, $args = []) {}
+    public $command;
+    public $params;
+
+    public function __construct($name, $args = [])
+    {
+        $this->command = $name;
+        $this->params = $args;
+    }
 }
 class rXMLRPCRequest
 {
@@ -36,17 +49,27 @@ class rXMLRPCRequest
     public $important = true;
     public $transportFailure = null;
     private $live;
+    private $command;
     private static $setterAttempted = false;
 
     public function __construct($cmd)
     {
         $this->live = is_array($cmd);
+        $this->command = is_array($cmd) ? null : $cmd->command;
     }
 
     public function success()
     {
         global $profileRoot, $livePort, $liveIp;
         if (!$this->live) {
+            if ($this->command === 'network.local_port.ipv4' || $this->command === 'network.local_port.ipv6') {
+                if (getenv('FAIL_ADVERTISED') === '1') {
+                    return false;
+                }
+                $envName = $this->command === 'network.local_port.ipv4' ? 'ADVERTISED_IPV4' : 'ADVERTISED_IPV6';
+                $this->val = [(string) (getenv($envName) ?: '0')];
+                return true;
+            }
             file_put_contents($profileRoot . '/rpc-trace', 'S', FILE_APPEND);
             self::$setterAttempted = true;
             $outcome = getenv('SET_OUTCOME');

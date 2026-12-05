@@ -61,7 +61,7 @@ class CleanupRenamePreflightTest extends TestCase
         rXMLRPCRequest::$responses = [
             'system.client_version' => ['ok' => true, 'val' => ['0.16.25']],
             'd.hash' => ['ok' => true, 'val' => [$this->hash]],
-            'd.get_base_path' => ['ok' => true, 'val' => [$this->payload, 0, $this->payload]],
+            'd.get_base_path' => ['ok' => true, 'val' => [$this->payload, 0, 'payload', $this->payload]],
             'd.set_custom5' => ['ok' => true, 'val' => ['', '', '']],
             'schedule.if_absent' => ['ok' => true, 'val' => [0]],
             'schedule' => ['ok' => true, 'val' => [0], 'callback' => function () {
@@ -239,7 +239,7 @@ class CleanupRenamePreflightTest extends TestCase
         $ack = rXMLRPCRequest::$responses['schedule']['callback'];
         rXMLRPCRequest::$responses['schedule']['callback'] = function () use ($ack, $next) {
             $ack();
-            rXMLRPCRequest::$responses['d.get_base_path']['val'] = [$next . '/payload', 0, $next . '/payload'];
+            rXMLRPCRequest::$responses['d.get_base_path']['val'] = [$next . '/payload', 0, 'payload', $next . '/payload'];
         };
         $dependencies = ['listPath' => $this->queue, 'user' => User::getUser(),
             'filesystem' => $filesystem, 'log' => ['FileUtil', 'toLog'],

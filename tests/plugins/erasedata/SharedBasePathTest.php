@@ -1,113 +1,9 @@
 <?php
 
 require_once(__DIR__ . '/../../php/TestCase.php');
-
-// The writer runs here, against a stub of the RPC layer that answers each
-// command the way rtorrent would for the download a case describes, so the
-// list it records is the one production records, whatever it asks for.
-if (!class_exists('FileUtil')) {
-    class FileUtil
-    {
-        public static $settingsPath = null;
-        public static $log = [];
-        public static function getSettingsPath()
-        {
-            return self::$settingsPath;
-        }
-        public static function makeDirectory($dir)
-        {
-            return @mkdir($dir, 0777, true);
-        }
-        public static function toLog($msg)
-        {
-            self::$log[] = $msg;
-        }
-    }
-}
-if (!class_exists('rXMLRPCCommand')) {
-    class rXMLRPCCommand
-    {
-        public $command;
-        public $params;
-        public function __construct($command, $params = null)
-        {
-            $this->command = $command;
-            $this->params = $params;
-        }
-    }
-}
-if (!class_exists('rXMLRPCRequest')) {
-    class rXMLRPCRequest
-    {
-        /**
-         * The download rtorrent holds: base (d.base_path, '' when it has not
-         * been opened this session), directory (d.directory), multi, name and
-         * files (paths relative to the directory).
-         */
-        public static $download = null;
-
-        public $val = [];
-        private $commands = [];
-
-        public function __construct($commands = null)
-        {
-            if (is_array($commands)) {
-                $this->commands = $commands;
-            } elseif (!is_null($commands)) {
-                $this->commands = [$commands];
-            }
-        }
-        public static function unescapeValue($value)
-        {
-            return($value);
-        }
-        public function addCommand($command)
-        {
-            $this->commands[] = $command;
-        }
-        public function success($trusted = true)
-        {
-            $d = self::$download;
-            $this->val = [];
-            foreach ($this->commands as $c) {
-                switch ($c->command) {
-                    case 'd.get_base_path':
-                        $this->val[] = $d['base'];
-                        break;
-                    case 'd.get_directory':
-                        $this->val[] = $d['directory'];
-                        break;
-                    case 'd.is_multi_file':
-                        $this->val[] = $d['multi'];
-                        break;
-                    case 'd.get_name':
-                        $this->val[] = $d['name'];
-                        break;
-                    case 'f.multicall':
-                        foreach ($d['files'] as $path) {
-                            if ($c->params[2] === 'f.get_path=') {
-                                $this->val[] = $path;
-                            } else {
-                                $this->val[] = ($d['base'] === '') ? '' : $d['directory'] . '/' . $path;
-                            }
-                        }
-                        break;
-                    default:
-                        $this->val[] = 0;
-                }
-            }
-            return(true);
-        }
-    }
-}
-if (!function_exists('getCmd')) {
-    function getCmd($cmd)
-    {
-        return($cmd);
-    }
-}
-
+require_once(__DIR__ . '/CollectorFixture.php');
 require_once(__DIR__ . '/../../../plugins/erasedata/removewithdata.php');
+require_once(__DIR__ . '/../../../plugins/erasedata/collector.php');
 
 /**
  * Remove with data for a multi-file download whose base path is not a
@@ -121,9 +17,9 @@ require_once(__DIR__ . '/../../../plugins/erasedata/removewithdata.php');
  * removes the base whole, must fall back to deleting the download's own files.
  * A download in a directory of its own is deleted as before.
  *
- * Each case records the list through the real writer (removewithdata.php) and
- * applies it with the real collector (update.php), in a process of its own as
- * production runs it.
+ * Each case collects paths through the real erasedataCollectPaths(), encodes
+ * the manifest through ErasedataManifestCodec::encode(), and applies it with
+ * the real ErasedataCollector.
  */
 class SharedBasePathTest extends TestCase
 {
@@ -131,72 +27,15 @@ class SharedBasePathTest extends TestCase
 
     private $tree;
     private $listPath;
-    private $log;
     private $areas = 0;
 
     public function setUp()
     {
-        $this->tree = sys_get_temp_dir() . '/rutorrent-sharedbase-' . getmypid();
-        $this->wipe();
-        mkdir($this->tree . '/plugins/erasedata', 0777, true);
-        mkdir($this->tree . '/php', 0777, true);
-        mkdir($this->tree . '/settings/erasedata', 0777, true);
+        $this->tree = sys_get_temp_dir() . '/rutorrent-sharedbase-' . getmypid() . '-' . uniqid();
+        mkdir($this->tree . '/settings/erasedata', 0700, true);
         $this->listPath = $this->tree . '/settings/erasedata';
-        $this->log = $this->tree . '/collector.log';
         FileUtil::$settingsPath = $this->tree . '/settings';
-
-        foreach (['update.php', 'shared.php'] as $file) {
-            $source = dirname(dirname(dirname(__DIR__))) . '/plugins/erasedata/' . $file;
-            $target = $this->tree . '/plugins/erasedata/' . $file;
-            copy($source, $target);
-            if (hash_file('sha256', $source) !== hash_file('sha256', $target)) {
-                throw new Exception('could not copy ' . $file);
-            }
-        }
-        // The collector's daemon holds no other download.
-        file_put_contents($this->tree . '/php/xmlrpc.php', '<?php
-			require_once(' . var_export(__DIR__ . '/LoadedDownloads.php', true) . ');
-			class rXMLRPCCommand
-			{
-				public $command; public $params;
-				public function __construct($c, $p = null) { $this->command = $c; $this->params = (array) $p; }
-			}
-			class rXMLRPCRequest
-			{
-				public $val = array(); public $important = true; private $calls = array();
-				public function __construct($cmd = null) { if ($cmd) { $this->addCommand($cmd); } }
-				public function addCommand($cmd) { $this->calls[] = array($cmd->command, $cmd->params); }
-				public function success()
-				{
-					$this->val = array_map("strval", LoadedDownloads::answer(array(), $this->calls) ?: array());
-					return(true);
-				}
-				public static function unescapeValue($v) { return($v); }
-			}
-			function getCmd($c) { return($c); }
-		');
-        file_put_contents($this->tree . '/php/util.php', '<?php
-			class FileUtil
-			{
-				public static function getSettingsPath()
-				{
-					return(getenv("ERASEDATA_TEST_SETTINGS"));
-				}
-				public static function makeDirectory($dir)
-				{
-					return(@mkdir($dir, 0777, true));
-				}
-				public static function getPluginConf($name)
-				{
-					return(\'$erasedebug_enabled = true; $enableForceDeletion = \'.
-						(getenv("ERASEDATA_TEST_FORCE") === "1" ? "true" : "false").\';\');
-				}
-				public static function toLog($msg)
-				{
-					@file_put_contents(getenv("ERASEDATA_TEST_LOG"), $msg."\n", FILE_APPEND);
-				}
-			}
-		');
+        FileUtil::$log = [];
     }
 
     public function tearDown()
@@ -212,7 +51,7 @@ class SharedBasePathTest extends TestCase
         $bystanders = $this->bystanders($shared);
         $own = $this->download($shared, 'Pack', ['a.bin', 'sub/b.bin'], false);
 
-        $this->removeAndCollect($own, '1', false);
+        $this->removeAndCollect($own, 1, false);
 
         $this->assertGone($own);
         $this->assertTrue(!is_dir($shared . '/sub'), 'the subdirectory the download emptied is removed');
@@ -225,7 +64,7 @@ class SharedBasePathTest extends TestCase
         $shared = $this->area() . '/shared';
         $own = $this->download($shared, 'Pack', ['a.bin', 'sub/b.bin'], false);
 
-        $this->removeAndCollect($own, '1', false);
+        $this->removeAndCollect($own, 1, false);
 
         $this->assertGone($own);
         $this->assertTrue(is_dir($shared), 'the directory it was added to is kept although nothing is left in it');
@@ -237,7 +76,7 @@ class SharedBasePathTest extends TestCase
         $bystanders = $this->bystanders($shared);
         $own = $this->download($shared, 'Pack', ['a.bin', 'sub/b.bin'], false);
 
-        $this->removeAndCollect($own, '2', true);
+        $this->removeAndCollect($own, 2, true);
 
         $this->assertGone($own);
         $this->assertKept($bystanders);
@@ -257,7 +96,7 @@ class SharedBasePathTest extends TestCase
         $own = $this->download($shared, 'Pack', ['a.bin', 'sub/b.bin'], false);
         $own['base'] = '';
 
-        $this->removeAndCollect($own, '2', true);
+        $this->removeAndCollect($own, 2, true);
 
         $this->assertGone($own);
         $this->assertKept($bystanders);
@@ -266,13 +105,13 @@ class SharedBasePathTest extends TestCase
 
     public function testDeleteWithPathKeepsThemWhenTheNameCannotBeRecorded()
     {
-        // A name the list cannot carry on one line is left out of it, and a
-        // list without a name has no directory of its own.
+        // A name that cannot identify a directory component is left out of the
+        // manifest, and a manifest without a name has no directory of its own.
         $shared = $this->area() . '/shared';
         $bystanders = $this->bystanders($shared);
         $own = $this->download($shared, "Pa\nck", ['a.bin', 'sub/b.bin'], false);
 
-        $this->removeAndCollect($own, '2', true);
+        $this->removeAndCollect($own, 2, true);
 
         $this->assertGone($own);
         $this->assertKept($bystanders);
@@ -287,7 +126,7 @@ class SharedBasePathTest extends TestCase
         $bystanders = $this->bystanders($dir);
         $own = $this->download($dir, 'Pack', ['a.bin', 'sub/b.bin'], true);
 
-        $this->removeAndCollect($own, '1', false);
+        $this->removeAndCollect($own, 1, false);
 
         $this->assertGone($own);
         $this->assertTrue(!is_dir($dir . '/Pack'), 'its own directory is removed');
@@ -300,11 +139,11 @@ class SharedBasePathTest extends TestCase
         // layout: the base resolves to another path with the same name.
         $area = $this->area();
         $pool = $area . '/pool';
-        @mkdir($pool, 0777, true);
+        @mkdir($pool, 0700, true);
         symlink($pool, $area . '/link');
         $own = $this->download($area . '/link', 'Pack', ['a.bin', 'sub/b.bin'], true);
 
-        $this->removeAndCollect($own, '1', false);
+        $this->removeAndCollect($own, 1, false);
 
         $this->assertGone($own);
         $this->assertTrue(!is_dir($pool . '/Pack'), 'its own directory is removed');
@@ -320,7 +159,7 @@ class SharedBasePathTest extends TestCase
         // unpacked there -- is what "with path" is for.
         $this->file($dir . '/Pack/unpacked/extra.mkv');
 
-        $this->removeAndCollect($own, '2', true);
+        $this->removeAndCollect($own, 2, true);
 
         $this->assertTrue(!file_exists($dir . '/Pack'), 'its own directory is removed with everything in it');
         $this->assertKept($bystanders);
@@ -328,7 +167,7 @@ class SharedBasePathTest extends TestCase
 
     public function testASingleFileDownloadIsUnchanged()
     {
-        foreach (['1' => false, '2' => true] as $mode => $force) {
+        foreach ([1 => false, 2 => true] as $mode => $force) {
             $shared = $this->area() . '/single';
             $bystanders = $this->bystanders($shared);
             $own = $this->download($shared, 'movie.mkv', ['movie.mkv'], false, false);
@@ -351,7 +190,7 @@ class SharedBasePathTest extends TestCase
         $own = $this->download($dir . '/Renamed', 'Pack', ['a.bin', 'sub/b.bin'], false);
         $other = $this->file($dir . '/Renamed/not-of-this-download.bin');
 
-        $this->removeAndCollect($own, '2', true);
+        $this->removeAndCollect($own, 2, true);
 
         $this->assertGone($own);
         $this->assertTrue(is_file($other), 'a file the download does not list is kept');
@@ -360,11 +199,11 @@ class SharedBasePathTest extends TestCase
 
     public function testAListWithoutANameDeletesOnlyTheFilesItNames()
     {
-        // A list queued by an earlier version does not name its download.
+        // A manifest queued by an earlier version does not name its download.
         $shared = $this->area() . '/shared';
         $bystanders = $this->bystanders($shared);
         $own = $this->download($shared, 'Pack', ['a.bin', 'sub/b.bin'], false);
-        $this->queueUnnamed($own, '2');
+        $this->queueUnnamed($own, 2);
         $this->collect(true);
 
         $this->assertGone($own);
@@ -377,26 +216,138 @@ class SharedBasePathTest extends TestCase
         // Fewer deletions, never more: the emptied directory is left.
         $dir = $this->area() . '/downloads';
         $own = $this->download($dir, 'Pack', ['a.bin', 'sub/b.bin'], true);
-        $this->queueUnnamed($own, '1');
+        $this->queueUnnamed($own, 1);
         $this->collect(false);
 
         $this->assertGone($own);
         $this->assertTrue(is_dir($dir . '/Pack'), 'the directory is kept');
-        $this->assertTrue(count(glob($this->listPath . '/*.list2')) === 0, 'and the list is consumed');
+        $this->assertTrue(count(glob($this->listPath . '/*.list')) === 0, 'and the manifest is consumed');
+    }
+
+    public function testADirectoryOfItsOwnWithNonAsciiNameIsRemovedInCLocale()
+    {
+        $dir = $this->area() . '/downloads';
+        $own = $this->download($dir, 'Сериал', ['Фильм.mkv'], true);
+        $locale = setlocale(LC_CTYPE, '0');
+        setlocale(LC_CTYPE, 'C');
+        try {
+            $this->removeAndCollect($own, 1, false);
+        } finally {
+            setlocale(LC_CTYPE, $locale);
+        }
+        $this->assertGone($own);
+        $this->assertTrue(!is_dir($dir . '/Сериал'), 'non-ASCII own directory is removed even in C locale');
+    }
+
+    public function testV4BoundManifestBindsDownloadNameInDigest()
+    {
+        $paths = ['base' => '/downloads/Pack', 'multi' => '1', 'name' => 'Pack', 'files' => ['/downloads/Pack/a.bin']];
+        $payload = ErasedataManifestCodec::encode(self::HASH, $paths, 2);
+        $this->assertTrue(is_string($payload), 'V2 payload with name encodes cleanly');
+        $intent = [
+            'incarnation' => str_repeat('a', 32),
+            'nonce' => str_repeat('b', 32),
+            'generation' => '0000000000000001',
+            'user' => 'alice',
+            'digest' => hash('sha256', $payload),
+        ];
+        $bound = ErasedataManifestCodec::encodeBound(self::HASH, $paths, 2, $intent);
+        $this->assertTrue(is_string($bound), 'V4 bound manifest with name encodes cleanly');
+        $decoded = ErasedataManifestCodec::decodeBytes($bound, self::HASH);
+        $this->assertTrue(is_array($decoded) && $decoded['name'] === 'Pack' && $decoded['keep_base'] === false, 'V4 bound manifest round-trips name');
+        $tampered = json_decode($bound, true);
+        $tampered['name'] = base64_encode('Other');
+        $this->assertSame(
+            false,
+            ErasedataManifestCodec::decodeBytes(json_encode($tampered, JSON_UNESCAPED_SLASHES) . "\n", self::HASH),
+            'altering name breaks the V4 native digest',
+        );
+    }
+
+    public function testInvalidDownloadNameAndSingleFileNameAreRejected()
+    {
+        $this->assertSame(
+            false,
+            ErasedataManifestCodec::isValidDownloadName('nested/name'),
+            'a download name containing a path separator cannot identify a single directory component',
+        );
+        $this->assertSame(
+            false,
+            ErasedataManifestCodec::isValidDownloadName('..'),
+            'dot-dot is not a valid download name',
+        );
+        $encoded = ErasedataManifestCodec::encode(self::HASH, [
+            'base' => '/downloads/nested/name',
+            'multi' => '1',
+            'name' => 'nested/name',
+            'files' => ['/downloads/nested/name/a.bin'],
+        ], 1);
+        $this->assertTrue(is_string($encoded), 'manifest with invalid name still encodes without the name field');
+        $decoded = ErasedataManifestCodec::decodeBytes($encoded, self::HASH);
+        $this->assertTrue(
+            is_array($decoded) && $decoded['name'] === null && $decoded['keep_base'] === true,
+            'an invalid download name is omitted and keeps the base directory',
+        );
+        $single = ErasedataManifestCodec::encode(self::HASH, [
+            'base' => '/downloads/one.bin',
+            'multi' => '0',
+            'files' => ['/downloads/one.bin'],
+        ], 1);
+        $crafted = json_decode($single, true);
+        $crafted['name'] = base64_encode('one.bin');
+        $this->assertSame(
+            false,
+            ErasedataManifestCodec::decodeBytes(json_encode($crafted, JSON_UNESCAPED_SLASHES) . "\n", self::HASH),
+            'a single-file V2 manifest carrying a name field is rejected',
+        );
+    }
+
+    public function testInterruptedForcedRemovalOfUnnamedManifestCompletesInsteadOfStalling()
+    {
+        $dir = $this->area();
+        $own = $this->download($dir, 'PreUpgrade', ['a.bin'], true);
+        $extra = $this->file($own['base'] . '/extra.nfo', 'inside own dir');
+        $this->queueUnnamed($own, 2);
+
+        $item = $this->listPath . '/' . self::HASH . '.list';
+        $parent = dirname($own['base']);
+        $parentStat = stat($parent);
+        $targetStat = lstat($own['base']);
+        $intent = [
+            'version' => 2,
+            'manifest' => hash_file('sha256', $item),
+            'logical' => $own['base'],
+            'parent' => realpath($parent),
+            'parentDev' => (string) $parentStat['dev'],
+            'parentIno' => (string) $parentStat['ino'],
+            'targetDev' => (string) $targetStat['dev'],
+            'targetIno' => (string) $targetStat['ino'],
+            'phase' => 'prepared',
+            'reservation' => null,
+        ];
+        $intentPath = $this->listPath . '/.erasedata-rmdir-intent-' . hash('sha256', $item);
+        file_put_contents($intentPath, json_encode($intent, JSON_UNESCAPED_SLASHES) . "\n");
+
+        $this->collect(true);
+        $this->assertGone($own);
+        $this->assertTrue(!file_exists($extra), 'interrupted forced removal finishes deleting the whole directory');
+        $this->assertTrue(!is_dir($own['base']), 'the directory committed before upgrade is removed');
+        $this->assertTrue(!file_exists($item), 'the manifest is consumed instead of stalling on directory-intent-unresolved');
+        $this->assertTrue(!file_exists($intentPath), 'the directory intent sidecar is cleaned up');
+        $this->assertTrue(
+            strpos($this->logged(), 'shared-base-path') === false
+                && strpos($this->logged(), 'directory-intent-unresolved') === false,
+            'no shared-base fallback or intent stall is logged: ' . $this->logged(),
+        );
     }
 
     // -- helpers ------------------------------------------------------------
 
-    /** setUp() runs once per file, so each case works in a directory of its own. */
     private function area()
     {
         return $this->tree . '/data/' . (++$this->areas);
     }
 
-    /**
-     * Creates the files of a download in $dir and answers what rtorrent would
-     * report for it: with $addName, the base is $dir/$name.
-     */
     private function download($dir, $name, $files, $addName, $multi = true)
     {
         $root = $addName ? $dir . '/' . $name : $dir;
@@ -426,27 +377,66 @@ class SharedBasePathTest extends TestCase
     private function removeAndCollect($download, $mode, $force)
     {
         $this->reset();
-        rXMLRPCRequest::$download = $download;
-        $result = erasedataRemoveWithData([self::HASH], $mode);
-        $this->assertTrue($result !== false, 'the writer records the removal: ' . implode(' | ', FileUtil::$log));
-        $this->assertTrue(is_file($this->listPath . '/' . self::HASH . '.list2'), 'and publishes its list');
+        $frozenFiles = array_map(
+            function ($rel) use ($download) {
+                return $download['base'] === '' ? '' : $download['directory'] . '/' . $rel;
+            },
+            $download['files'],
+        );
+        rXMLRPCRequest::$responses = [
+            'd.get_base_path' => [
+                'ok' => true,
+                'val' => array_merge([$download['base'], $download['multi'], $download['name']], $frozenFiles),
+            ],
+            'd.get_directory' => [
+                'ok' => true,
+                'val' => array_merge([$download['directory'], $download['multi'], $download['name']], $download['files']),
+            ],
+        ];
+        $paths = erasedataCollectPaths(self::HASH);
+        $this->assertTrue(is_array($paths), 'erasedataCollectPaths reads the download paths and name');
+        $bytes = ErasedataManifestCodec::encode(self::HASH, $paths, $mode);
+        $this->assertTrue(is_string($bytes), 'manifest encodes cleanly');
+        file_put_contents($this->listPath . '/' . self::HASH . '.list', $bytes);
         $this->collect($force);
     }
 
-    /** A list as the writer before this change recorded it. */
+    /** A manifest as the writer before this change recorded it (without name). */
     private function queueUnnamed($download, $mode)
     {
         $this->reset();
-        $lines = $download['paths'];
-        $lines[] = $download['base'];
-        $lines[] = (string) $download['multi'];
-        $lines[] = $mode;
-        file_put_contents($this->listPath . '/' . self::HASH . '.list2', implode("\n", $lines) . "\n");
+        $bytes = ErasedataManifestCodec::encode(self::HASH, [
+            'base' => $download['base'],
+            'multi' => $download['multi'] ? '1' : '0',
+            'files' => $download['paths'],
+        ], $mode);
+        $this->assertTrue(is_string($bytes), 'unnamed manifest encodes cleanly');
+        file_put_contents($this->listPath . '/' . self::HASH . '.list', $bytes);
+    }
+
+    private function collect($force)
+    {
+        rXMLRPCRequest::$responses = [
+            'd.multicall2' => ['ok' => true, 'val' => []],
+        ];
+        $collector = new ErasedataCollector(
+            new ErasedataCollectorFixture([]),
+            function ($hash) {
+                return ERASEDATA_TORRENT_ABSENT;
+            },
+            function ($hash, $physicalOnly = false) {
+                return false;
+            },
+            function ($line) {},
+            $force,
+        );
+        $collector->run($this->listPath);
     }
 
     private function assertGone($download)
     {
         foreach ($download['paths'] as $path) {
+            clearstatcache(true, $path);
             $this->assertTrue(!file_exists($path), 'a file of the download is deleted: ' . $path);
         }
     }
@@ -454,6 +444,7 @@ class SharedBasePathTest extends TestCase
     private function assertKept($paths)
     {
         foreach ($paths as $path) {
+            clearstatcache(true, $path);
             $this->assertTrue(is_file($path), 'a file of something else is kept: ' . $path);
         }
     }
@@ -463,46 +454,20 @@ class SharedBasePathTest extends TestCase
         foreach (glob($this->listPath . '/*') as $f) {
             @unlink($f);
         }
-        @unlink($this->log);
         FileUtil::$log = [];
+        rXMLRPCRequest::$responses = [];
     }
 
     private function file($path, $content = 'x')
     {
-        @mkdir(dirname($path), 0777, true);
+        @mkdir(dirname($path), 0700, true);
         file_put_contents($path, $content);
         return $path;
     }
 
-    /** Run the shipped collector the way production runs it: its own process. */
-    private function collect($force)
-    {
-        $process = proc_open(
-            escapeshellarg(PHP_BINARY) . ' -d display_errors=1 update.php',
-            [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
-            $pipes,
-            $this->tree . '/plugins/erasedata',
-            [
-                'ERASEDATA_TEST_SETTINGS' => $this->tree . '/settings',
-                'ERASEDATA_TEST_LOG' => $this->log,
-                'ERASEDATA_TEST_FORCE' => $force ? '1' : '0',
-                'PATH' => getenv('PATH'),
-            ],
-        );
-        if (!is_resource($process)) {
-            throw new Exception('could not start the collector');
-        }
-        fclose($pipes[0]);
-        $out = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
-        fclose($pipes[1]);
-        fclose($pipes[2]);
-        proc_close($process);
-        $this->assertTrue($out === '', 'the collector runs without a diagnostic: ' . $out);
-    }
-
     private function logged()
     {
-        return is_file($this->log) ? file_get_contents($this->log) : '';
+        return implode("\n", FileUtil::$log);
     }
 
     private function wipe()

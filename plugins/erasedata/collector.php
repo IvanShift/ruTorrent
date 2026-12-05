@@ -2375,13 +2375,23 @@ final class ErasedataCollector
             return(null);
         }
         $force = $manifest['force'] === 2 && $this->enableForceDeletion && !empty($manifest['multi']);
+        // ErasedataManifestCodec owns the base-directory rule via keep_base.
+        $ownDir = !empty($manifest['multi']) && empty($manifest['keep_base']);
+        $intent = $force ? $this->readDirectoryIntent($item) : null;
+        $sharedBase = $force && !$ownDir && $intent === null;
         $narrowed = false;
-        if ($force && $this->readDirectoryIntent($item) === null) {
+        if ($force && !$sharedBase && $intent === null) {
             $base = $this->filesystem->pathIdentity($manifest['base']);
             $narrowed = count($owners['claimed']) || !is_array($base)
                 || count(erasedataDownloadsUnder($base['path'], $manifest['base'], $owners['downloads']));
         }
-        return(['claimed' => $owners['claimed'], 'force' => $force && !$narrowed, 'narrowed' => $narrowed]);
+        return([
+            'claimed' => $owners['claimed'],
+            'force' => $force && !$sharedBase && !$narrowed,
+            'narrowed' => $narrowed,
+            'shared_base' => $sharedBase,
+            'own_dir' => $ownDir,
+        ]);
     }
 
     // A fatal error while the loaded downloads are read -- an exhausted
@@ -3328,7 +3338,9 @@ final class ErasedataCollector
                         $this->filesystem->closeDirectoryReference($parent['reference']);
                     }
                 }
-                if ($baseState === 'unsafe') {
+                if (empty($shared['own_dir'])) {
+                    $this->log('Kept dir ' . $base_path . ', not a directory of its own');
+                } elseif ($baseState === 'unsafe') {
                     $this->logUnsafeManifestPath($item);
                     $complete = false;
                 } elseif (erasedataPathTouchesOwnedPaths($base_path, $ownedPaths)) {
@@ -3368,6 +3380,10 @@ final class ErasedataCollector
     // complete: counts and hashes, never a path (paths go to eLog()).
     private function reportSharedFiles($hash, array $shared)
     {
+        if (!empty($shared['shared_base'])) {
+            FileUtil::toLog('erasedata: the base path of ' . $hash . ' is not a directory of its own;'
+                . ' only its own files are deleted reason=shared-base-path');
+        }
         if ($shared['narrowed']) {
             FileUtil::toLog('erasedata: Delete Path of ' . $hash . ' removed only its own files, because another'
                 . ' loaded torrent lies in its directory or uses its files reason=delete-path-narrowed');

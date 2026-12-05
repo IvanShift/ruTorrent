@@ -111,9 +111,14 @@ final class RetrackersSuppression
         return($next);
     }
 
-    public static function errorNotice($failure)
+    public static function errorNotice($failure, $defer = false)
     {
-        return("noty(theUILang.retrackersSuppressFailed + " . JSON::safeEncode(' (' . $failure . ')') . ", 'error');");
+        if ($defer) {
+            return('thePlugins.get("retrackers").showError("theUILang.retrackersSuppressFailed", '
+                . JSON::safeEncode($failure) . ');');
+        }
+        return('noty(theUILang.retrackersSuppressFailed + '
+            . JSON::safeEncode(' (' . $failure . ')') . ", 'error');");
     }
 
     // A page load installs the insert hook and looks for work under the
@@ -240,6 +245,7 @@ final class RetrackersSuppression
         $changed = self::changedDownloads($marker, $patterns, $literal, $all ? null : self::checked($user, $check));
         if ($changed === false || !self::reconcileDownloads($marker, self::checkKey($user), $check, $changed, $patterns)) {
             $failure = 'suppression-reconcile-incomplete';
+            FileUtil::toLog('retrackers: suppression-reconcile-incomplete; suppression refresh incomplete; next refresh will retry');
             return(false);
         }
         // Off is done once no parked worker can still load a download with
@@ -251,6 +257,7 @@ final class RetrackersSuppression
             return(true);
         }, false, $parkedFailure, 'parked', 0) && !$settings->clearSuppressionPending()) {
             $failure = 'settings-store-failed';
+            FileUtil::toLog('retrackers: settings-store-failed; retrackers.dat could not clear pending suppression state; Off will retry');
             return(false);
         }
         $failure = $insertFailure;
@@ -301,6 +308,7 @@ final class RetrackersSuppression
         $literal = false;
         if (!is_array($patterns) || !self::validPatterns($patterns)) {
             $failure = 'tosuppress: invalid-patterns';
+            FileUtil::toLog('retrackers: tosuppress: invalid-patterns; retrackers.dat key tosuppress is invalid; suppression will not apply until settings are repaired');
             return(false);
         }
         $hook = ['retrackers_suppress' . $user];
@@ -317,6 +325,7 @@ final class RetrackersSuppression
         $install = new rXMLRPCRequest(rTorrentSettings::get()->getOnInsertCommand($hook));
         if (!$install->success()) {
             $failure = 'suppression-hook-install-failed';
+            FileUtil::toLog('retrackers: suppression-hook-install-failed; suppression insert hook could not be installed');
             return(false);
         }
         return(true);
