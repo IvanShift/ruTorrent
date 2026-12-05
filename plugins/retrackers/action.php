@@ -44,15 +44,18 @@ if ($form !== false) {
         if (!$settings->changesSuppression($form)) {
             return($save($settings, false));
         }
-        return(RetrackersSuppression::withLock(function () use ($save) {
+        return(RetrackersSuppression::whileSaving(function () use ($save) {
             return($save(rRetrackers::load(false), true));
-        }, false, $failure));
+        }, $failure));
     }, false, $failure, 'settings');
 }
 if (!$stored) {
     header('Content-Type: application/javascript');
     header('Cache-Control: no-store');
-    echo $trks->get() . 'noty(' . JSON::safeEncode('Retrackers settings unchanged: ' . $failure) . ', "error");';
+    // A lock that workers keep is no fault: the notice asks to try again.
+    $notice = $failure === RetrackersSuppression::BUSY ? 'theUILang.retrackersSuppressBusy'
+        : JSON::safeEncode('Retrackers settings unchanged: ' . $failure);
+    echo $trks->get() . 'noty(' . $notice . ', "error");';
     exit;
 }
 CachedEcho::send($trks->get() . $jResult, "application/javascript");

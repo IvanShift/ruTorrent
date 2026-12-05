@@ -176,6 +176,11 @@ class RetrackersSettingsValidationTest extends TestCase
         $this->assertSame(300, RETRACKERS_RELOAD_LOCK_WAIT);
     }
 
+    public function testASaveWaitsThreeSecondsForTheSuppressionLockByDefault()
+    {
+        $this->assertSame(3, RETRACKERS_SAVE_LOCK_WAIT);
+    }
+
     public function testOnlyAFormThatChangesTheAppliedPatternsChangesSuppression()
     {
         $settings = $this->settings();

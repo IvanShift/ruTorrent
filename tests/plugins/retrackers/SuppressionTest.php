@@ -2,6 +2,8 @@
 
 // A worker's wait for the lock, short enough to watch it end.
 define('RETRACKERS_RELOAD_LOCK_WAIT', 3);
+// A save's, still longer than rCache::flock() tries a lock.
+define('RETRACKERS_SAVE_LOCK_WAIT', 2);
 
 require_once(__DIR__ . '/../../php/TestCase.php');
 require_once(__DIR__ . '/../../php/PluginEntryDriver.php');
@@ -380,12 +382,16 @@ class RetrackersSuppressionTest extends TestCase
     {
         $settings = rRetrackers::load(false);
         $this->assertTrue($settings->set('suppress=1&tosuppress=test.%2B') && $settings->set('suppress=0'));
+        // The daemon starts first: a child started later would inherit the lock.
+        $this->startDaemon([[0], self::snapshot([]), [0], self::snapshot([])]);
         $parked = fopen($this->base . '/settings/retrackers-parked.lock', 'x+');
         $this->assertTrue(flock($parked, LOCK_SH | LOCK_NB));
-        $this->startDaemon([[0], self::snapshot([]), [0], self::snapshot([])]);
         try {
             $failure = 'unset';
+            $started = microtime(true);
             $this->assertTrue(RetrackersSuppression::apply($settings, false, $failure));
+            $took = microtime(true) - $started;
+            $this->assertTrue($took < 0.5, 'a parked worker keeps the parked lock, which is tried once: ' . $took);
             $this->assertSame(null, $failure);
             $this->assertTrue(rRetrackers::load(false)->hasSuppressionSettings(), 'its download may still appear after a restart');
         } finally {
@@ -447,13 +453,22 @@ class RetrackersSuppressionTest extends TestCase
                 self::params($daemon->bodies()[2])[2],
                 'the hook checks new downloads under the number the save stored',
             );
+            $started = microtime(true);
             $this->assertTrue(RetrackersSuppression::refresh(false, $failure));
+            $took = microtime(true) - $started;
+            $this->assertTrue($took < 0.5, 'a page load tries the exclusive lock once: ' . $took);
             $this->assertSame(null, $failure, 'work found beside a worker waits for the next page load');
             $this->assertSame(array_merge($calls, $calls), $daemon->calls());
+            $started = microtime(true);
             $this->assertTrue(!RetrackersSuppression::refresh(true, $failure), 'plugin teardown needs the downloads now');
+            $took = microtime(true) - $started;
+            $this->assertTrue($took >= 0.3, 'and keeps trying the lock for about a second: ' . $took);
             $this->assertSame('suppression-lock-busy', $failure);
             $this->assertTrue(flock($worker, LOCK_EX | LOCK_NB));
+            $started = microtime(true);
             $this->assertTrue(RetrackersSuppression::refresh(false, $failure), 'another apply does the work itself');
+            $took = microtime(true) - $started;
+            $this->assertTrue($took < 0.5, 'a page load tries the shared lock once: ' . $took);
             $this->assertSame(null, $failure);
             $this->assertSame(8, count($daemon->calls()));
         } finally {
@@ -681,7 +696,7 @@ echo var_export($result, true), " ", $failure;
             $started = microtime(true);
             $this->assertTrue(!RetrackersSuppression::withLock($callback, true, $failure));
             $this->assertSame('suppression-lock-busy', $failure);
-            $this->assertTrue(microtime(true) - $started < RETRACKERS_RELOAD_LOCK_WAIT, 'only a worker waits longer than a page load');
+            $this->assertTrue(microtime(true) - $started < RETRACKERS_RELOAD_LOCK_WAIT, 'the default wait is shorter than a worker\'s');
             $this->assertSame($log, file_get_contents($this->base . '/app.log'));
             $this->assertSame('ran', RetrackersSuppression::withLock(static function () {
                 return('ran');
@@ -796,6 +811,28 @@ echo var_export($result, true), " ", $failure;
             proc_close($holder);
         }
         $this->assertSame('', self::logLines());
+    }
+
+    public function testASaveThatWorkersKeepFromTheLockRunsNothing()
+    {
+        $worker = fopen($this->base . '/settings/retrackers-suppression.lock', 'x+');
+        $this->assertTrue(flock($worker, LOCK_SH | LOCK_NB));
+        $failure = null;
+        $started = microtime(true);
+        try {
+            $this->assertSame(false, RetrackersSuppression::whileSaving(function () {
+                throw new LogicException('a save ran beside a worker');
+            }, $failure));
+        } finally {
+            fclose($worker);
+        }
+        $waited = microtime(true) - $started;
+        $this->assertSame('suppression-lock-busy', $failure);
+        $this->assertTrue(
+            $waited >= RETRACKERS_SAVE_LOCK_WAIT && $waited < RETRACKERS_SAVE_LOCK_WAIT + 3,
+            'the save waits RETRACKERS_SAVE_LOCK_WAIT seconds: ' . $waited,
+        );
+        $this->assertSame('', self::logLines(), 'workers that keep the lock are no failure to log');
     }
 
     /** The CPU seconds this process has used. */

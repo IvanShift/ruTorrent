@@ -17,6 +17,7 @@
  theUILang.retrackersSuppress	= "Annoncér ikke til matchende trackere";
  theUILang.retrackersSuppressPatterns	= "URL-mønstre for trackere, der skal undertrykkes";
  theUILang.retrackersSuppressFailed	= "Kunne ikke anvende undertrykkelse af trackere.";
+ theUILang.retrackersSuppressBusy	= "Retrackers er i gang med at opdatere torrents; indstillingerne blev ikke gemt. Prøv igen om lidt.";
  theUILang.retrackersSuppressRestart	= "Efter en genstart af rTorrent annoncerer torrents, der tilføjes, før ruTorrent indlæser sine plugins igen (sammen med rTorrent via initplugins.php, eller når ruTorrent åbnes), til matchende trackere indtil da.";
 
 thePlugins.get("retrackers").langLoaded();

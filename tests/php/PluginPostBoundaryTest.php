@@ -1,6 +1,7 @@
 <?php
 
 require_once(__DIR__ . '/TestCase.php');
+require_once(__DIR__ . '/PhpProcess.php');
 
 class PluginPostBoundaryTest extends TestCase
 {
@@ -753,19 +754,43 @@ PHP,
         try {
             $this->assertTrue(flock($worker, LOCK_SH | LOCK_NB));
             $list = $this->request($route, 'POST', [], [], 'dont_private=1&suppress=1&tosuppress=fixture.invalid');
+            $bytes = file_get_contents($settings . '/retrackers.dat');
+            $started = microtime(true);
             $off = $this->request($route, 'POST', [], [], 'dont_private=1&suppress=0&tosuppress=fixture.invalid');
+            $waited = microtime(true) - $started;
         } finally {
             fclose($worker);
         }
-        $saved = static function ($result) {
-            return(preg_match('/^theWebUI\.retrackers = (\{.*\});$/m', $result['out'], $json) === 1
-                ? array_intersect_key(json_decode($json[1], true), ['dontAddPrivate' => 0, 'suppress' => 0]) : null);
-        };
         $this->assertSame(0, $list['exit'], $list['err']);
-        $this->assertSame(['suppress' => 1, 'dontAddPrivate' => 1], $saved($list), 'a running worker does not hold back other settings');
+        $this->assertSame(['suppress' => 1, 'dontAddPrivate' => 1], self::retrackersSaved($list), 'a running worker does not hold back other settings');
         $this->assertSame(0, $off['exit'], $off['err']);
-        $this->assertTrue(strpos($off['out'], 'Retrackers settings unchanged: suppression-lock-busy') !== false);
-        $this->assertSame(['suppress' => 1, 'dontAddPrivate' => 1], $saved($off), 'a policy change waits for the worker');
+        $this->assertTrue(strpos($off['out'], 'noty(theUILang.retrackersSuppressBusy, "error");') !== false, $off['out']);
+        $this->assertTrue(strpos($off['out'], 'Retrackers settings unchanged') === false, $off['out']);
+        $this->assertTrue($waited >= 3 && $waited < 6, 'a policy change waits RETRACKERS_SAVE_LOCK_WAIT seconds for the worker: ' . $waited);
+        $this->assertSame($bytes, file_get_contents($settings . '/retrackers.dat'), 'and stores nothing without the lock');
+        $this->assertSame(['suppress' => 1, 'dontAddPrivate' => 1], self::retrackersSaved($off), 'the page gets what is stored');
+    }
+
+    public function testRetrackersPolicyChangeWaitsForWorkersToLetGo()
+    {
+        $route = 'plugins/retrackers/action.php';
+        $lock = $this->scratch . '/profile/settings/retrackers-suppression.lock';
+        $on = $this->request($route, 'POST', [], [], 'suppress=1&tosuppress=fixture.invalid');
+        $this->assertSame(0, $on['exit'], $on['err']);
+        // Longer than rCache::flock() tries a lock, shorter than a save waits.
+        $holder = proc_open(array_merge([PHP_BINARY], PhpProcess::sameIni(), ['-r',
+            '$lock = fopen($argv[1], "r"); flock($lock, LOCK_SH); echo "held\n"; usleep(2000000);', $lock]), [1 => ['pipe', 'w']], $pipes);
+        try {
+            $this->assertSame("held\n", fgets($pipes[1]), 'the worker took the lock');
+            $off = $this->request($route, 'POST', [], [], 'suppress=0&tosuppress=fixture.invalid');
+        } finally {
+            fclose($pipes[1]);
+            proc_close($holder);
+        }
+        $this->assertSame(0, $off['exit'], $off['err']);
+        $this->assertTrue(strpos($off['out'], 'retrackersSuppressBusy') === false
+            && strpos($off['out'], 'Retrackers settings unchanged') === false, $off['out']);
+        $this->assertSame(0, self::retrackersSaved($off)['suppress'], 'the policy change is stored once the worker lets go');
     }
 
     public function testRetrackersSettingsPostsRunOneAtATime()
@@ -1153,6 +1178,13 @@ PHP,
     {
         list($proc, $pipes) = $this->startRequest($route, $method, $get, $post, $body, $headers);
         return $this->finishRequest($proc, $pipes);
+    }
+
+    // The settings a retrackers POST answers with, those it stored.
+    private static function retrackersSaved($result)
+    {
+        return(preg_match('/^theWebUI\.retrackers = (\{.*\});$/m', $result['out'], $json) === 1
+            ? array_intersect_key(json_decode($json[1], true), ['dontAddPrivate' => 0, 'suppress' => 0]) : null);
     }
 
     private function assertRefused($route, $get)

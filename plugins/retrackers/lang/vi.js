@@ -17,6 +17,7 @@
  theUILang.retrackersSuppress	= "Không gửi thông báo đến các trình theo dõi khớp mẫu";
  theUILang.retrackersSuppressPatterns	= "Mẫu URL của các trình theo dõi cần tắt";
  theUILang.retrackersSuppressFailed	= "Không áp dụng được tùy chọn tắt trình theo dõi.";
+ theUILang.retrackersSuppressBusy	= "Retrackers đang cập nhật torrent; chưa lưu cài đặt. Hãy thử lại sau giây lát.";
  theUILang.retrackersSuppressRestart	= "Sau khi khởi động lại rTorrent, các torrent được thêm trước khi ruTorrent tải lại các plugin của nó (cùng rTorrent qua initplugins.php, hoặc khi mở ruTorrent) sẽ gửi thông báo đến các trình theo dõi khớp mẫu cho đến lúc đó.";
 
 thePlugins.get("retrackers").langLoaded();

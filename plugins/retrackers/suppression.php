@@ -6,9 +6,19 @@
 if (!defined('RETRACKERS_RELOAD_LOCK_WAIT')) {
     define('RETRACKERS_RELOAD_LOCK_WAIT', 300);
 }
+// How long a save waits for reload workers to let go of the lock, in
+// seconds. The save then applies the form to every download, and the page
+// gives up on a request after webui.reqtimeout, 10 s by default.
+if (!defined('RETRACKERS_SAVE_LOCK_WAIT')) {
+    define('RETRACKERS_SAVE_LOCK_WAIT', 3);
+}
 
 final class RetrackersSuppression
 {
+    // A lock another holder keeps fails with its name and LOCK_BUSY; BUSY is
+    // that failure for the suppression lock.
+    public const BUSY = 'suppression' . self::LOCK_BUSY;
+    private const LOCK_BUSY = '-lock-busy';
     private const INSERT_EXCLUSIONS = 'retrackers.suppression.exclusions';
     private const MARKER_PREFIX = 'retrackers-suppressed-';
     // A download's check mark: the profile's suppressCheck once the insert
@@ -108,7 +118,8 @@ final class RetrackersSuppression
 
     // A page load installs the insert hook and looks for work under the
     // shared lock, beside workers. Only work found takes the lock exclusively,
-    // and while a worker runs it waits for the next page load. Teardown (stop)
+    // and while a worker runs it waits for the next page load. A page load
+    // tries each lock once, and a busy one is no failure. Teardown (stop)
     // applies under the exclusive lock directly.
     public static function refresh($stop = false, &$failure = null)
     {
@@ -119,8 +130,8 @@ final class RetrackersSuppression
         $looked = self::withLock(function () use (&$work, &$failure) {
             $settings = rRetrackers::load(false);
             return(!$settings->hasSuppressionSettings() || self::look($settings, $work, $failure));
-        }, true, $failure);
-        if ($failure === 'suppression-lock-busy') {
+        }, true, $failure, 'suppression', 0);
+        if ($failure === self::BUSY) {
             // An exclusive holder installs and reconciles a policy itself.
             $failure = null;
             return(true);
@@ -130,7 +141,7 @@ final class RetrackersSuppression
         }
         $lookFailure = $failure;
         $applied = self::applyLocked(false, $failure);
-        if ($failure === 'suppression-lock-busy') {
+        if ($failure === self::BUSY) {
             // A worker runs: the next page load applies the work found.
             $failure = $lookFailure;
             return($looked);
@@ -141,8 +152,9 @@ final class RetrackersSuppression
     // One lock file per name in the settings directory: 'suppression' orders
     // policy changes against workers (shared), 'settings' orders settings POSTs
     // through their lifecycle refresh, 'parked' marks parked workers. A busy
-    // lock is tried for about a second (rCache::flock()), or for $wait seconds.
-    public static function withLock(callable $callback, $shared = false, &$failure = null, $name = 'suppression', $wait = 0)
+    // lock is tried for about a second (rCache::flock()), or for $wait
+    // seconds: 0 tries it once.
+    public static function withLock(callable $callback, $shared = false, &$failure = null, $name = 'suppression', $wait = null)
     {
         $failure = null;
         $lock = self::acquire($name, $shared ? LOCK_SH : LOCK_EX, $failure, $wait);
@@ -178,6 +190,14 @@ final class RetrackersSuppression
             $cancel($failure);
         }
         return($result);
+    }
+
+    // A save that changes the policy waits RETRACKERS_SAVE_LOCK_WAIT seconds
+    // for workers to let go of the lock. Without the lock $callback does not
+    // run, and $failure says why.
+    public static function whileSaving(callable $callback, &$failure = null)
+    {
+        return(self::withLock($callback, false, $failure, 'suppression', RETRACKERS_SAVE_LOCK_WAIT));
     }
 
     public static function releaseWorkerLock()
@@ -224,9 +244,12 @@ final class RetrackersSuppression
         }
         // Off is done once no parked worker can still load a download with
         // the marker (parkWorker()); until then each refresh reconciles again.
+        // apply() runs under the exclusive suppression lock and a worker parks
+        // only under the shared one, keeping the parked lock until it ends: a
+        // busy parked lock is a parked worker, so it is tried once.
         if ($settings->suppressionPatterns() === [] && self::withLock(function () {
             return(true);
-        }, false, $parkedFailure, 'parked') && !$settings->clearSuppressionPending()) {
+        }, false, $parkedFailure, 'parked', 0) && !$settings->clearSuppressionPending()) {
             $failure = 'settings-store-failed';
             return(false);
         }
@@ -252,7 +275,7 @@ final class RetrackersSuppression
         return(self::withLock(function () use ($stop, &$failure) {
             $settings = rRetrackers::load(false);
             return(!$settings->hasSuppressionSettings() || self::apply($settings, $stop, $failure));
-        }, false, $failure));
+        }, false, $failure, 'suppression', $stop ? null : 0));
     }
 
     // Installs the insert hook and tells whether apply() has work: a download
@@ -455,7 +478,7 @@ final class RetrackersSuppression
             . self::quote('equal=' . self::quote($readMarker) . ',' . self::quote($disabled)));
     }
 
-    private static function acquire($name, $mode, &$failure, $wait = 0)
+    private static function acquire($name, $mode, &$failure, $wait = null)
     {
         $path = FileUtil::getSettingsPath() . '/retrackers-' . $name . '.lock';
         $lock = self::openLock($path, $reason);
@@ -464,13 +487,11 @@ final class RetrackersSuppression
             self::logLockFailure($failure, $path, $reason);
             return(false);
         }
-        $deadline = microtime(true) + $wait;
-        do {
-            $locked = rCache::flock($lock, $mode, $wouldBlock);
-        } while (!$locked && microtime(true) < $deadline);
+        $locked = $wait === null ? rCache::flock($lock, $mode, $wouldBlock)
+            : self::waitForLock($lock, $mode, $wait, $wouldBlock);
         if (!$locked) {
             fclose($lock);
-            $failure = $name . ($wouldBlock ? '-lock-busy' : '-lock-acquire-failed');
+            $failure = $name . ($wouldBlock ? self::LOCK_BUSY : '-lock-acquire-failed');
             if (!$wouldBlock) {
                 // flock() names no operating system error.
                 self::logLockFailure($failure, $path, 'flock refused without contention');
@@ -478,6 +499,20 @@ final class RetrackersSuppression
             return(false);
         }
         return($lock);
+    }
+
+    // flock() has no timeout, so the lock is tried without blocking until the
+    // deadline.
+    private static function waitForLock($lock, $operation, $seconds, &$wouldBlock)
+    {
+        $deadline = microtime(true) + $seconds;
+        while (!flock($lock, $operation | LOCK_NB, $wouldBlock)) {
+            if (microtime(true) >= $deadline) {
+                return(false);
+            }
+            usleep(100000);
+        }
+        return(true);
     }
 
     private static function openLock($path, &$reason)

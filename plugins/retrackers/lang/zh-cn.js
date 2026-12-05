@@ -17,6 +17,7 @@
  theUILang.retrackersSuppress	= "不向匹配的 Tracker 发送通告";
  theUILang.retrackersSuppressPatterns	= "要停用的 Tracker URL 匹配模式";
  theUILang.retrackersSuppressFailed	= "无法应用 Tracker 停用设置。";
+ theUILang.retrackersSuppressBusy	= "Retrackers 正在更新种子，设置未保存。请稍后重试。";
  theUILang.retrackersSuppressRestart	= "rTorrent 重启后，在 ruTorrent 再次加载其插件之前（随 rTorrent 通过 initplugins.php，或在打开 ruTorrent 时）添加的种子会在此之前向匹配的 Tracker 发送通告。";
 
 thePlugins.get("retrackers").langLoaded();
