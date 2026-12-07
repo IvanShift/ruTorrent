@@ -624,12 +624,14 @@ final class RetrackersSuppression
         foreach ($states as $url => $flags) {
             $enabled = count(array_keys($flags, '1', true));
             $wantDisabled = self::matches($url, $patterns);
-            if ($enabled < count($flags) && ($owned[$url] ?? 0) === count($flags)) {
-                if ($wantDisabled && $enabled > 0) {
-                    // URL ownership cannot name a remaining occurrence once a
-                    // manually enabled duplicate has been observed.
-                    $ambiguous = true;
-                } elseif ($wantDisabled) {
+            if ($wantDisabled && $enabled > 0 && $enabled < count($flags)) {
+                // Ownership counts the copies of a URL and cannot name one of
+                // them: copies that announce beside disabled ones, whoever
+                // switched or added them, keep their flags and leave the
+                // marker, and the download is reported.
+                $ambiguous = true;
+            } elseif ($enabled < count($flags) && ($owned[$url] ?? 0) === count($flags)) {
+                if ($wantDisabled) {
                     $next .= str_repeat($url . ' ', count($flags));
                 } else {
                     $body[] = self::trackerCommand(RetrackersTrackerURL::switchAction($url, true));
@@ -640,8 +642,13 @@ final class RetrackersSuppression
                 $checkUrls[$url] = true;
             }
         }
+        if ($ambiguous) {
+            FileUtil::toLog('retrackers: suppression-ownership-ambiguous: ' . $hash . '; a matching tracker URL has enabled'
+                . ' and disabled copies, which suppression leaves as they are, so the enabled ones keep announcing;'
+                . ' the next refresh reads this download again until its copies are all enabled or all disabled');
+        }
         if ($body === [] && $saved === $next) {
-            return(true);
+            return(!$ambiguous);
         }
         $body[] = '(d.custom.set,' . $marker . ',' . self::quote($next) . ')';
         // A change also drops the check mark. Switched on, apply() checks the
@@ -673,9 +680,6 @@ final class RetrackersSuppression
         } elseif ($request->val !== ['']) {
             FileUtil::toLog('retrackers: suppression-state-changed: ' . $hash . '; the next refresh retries this download');
             $applied = false;
-        }
-        if ($ambiguous) {
-            FileUtil::toLog('retrackers: suppression-ownership-ambiguous: ' . $hash);
         }
         return($applied && !$ambiguous);
     }

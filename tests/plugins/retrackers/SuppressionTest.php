@@ -355,11 +355,39 @@ class RetrackersSuppressionTest extends TestCase
         $this->assertSame('suppression-reconcile-incomplete', $failure);
         $this->assertSame('cat=(d.custom.set,' . self::MARKER . ',""),(d.custom.set,' . self::CHECK . ',"")', self::params($daemon->bodies()[5])[2]);
         $this->assertSame(6, count($daemon->bodies()), 'a download left ambiguous is not checked');
-        $this->assertSame(
-            'retrackers: suppression-ownership-ambiguous: ' . self::HASH . "\n"
-                . "retrackers: suppression-reconcile-incomplete; suppression refresh incomplete; next refresh will retry\n",
-            self::logLines(),
-        );
+        $this->assertSame(self::ambiguous(), self::logLines());
+    }
+
+    public function testAnEnabledCopyBesideADisabledOneIsAmbiguousWhenSuppressionDoesNotOwnBoth()
+    {
+        // A copy disabled by hand, or one added beside a copy suppression
+        // disabled: no copy is switched and the download is not checked, so
+        // the next page load reads and reports it again.
+        foreach (['', self::MANAGED . ' '] as $saved) {
+            $replies = [self::METHODS, [], [0], self::snapshot([[self::HASH, $saved, '1']]),
+                self::snapshot([[0, self::MANAGED], [1, self::MANAGED]])];
+            // A marker to drop costs a write; the last reply would answer a check mark.
+            $daemon = $this->startDaemon(array_merge($replies, $saved === '' ? [] : [['']], [[0]]));
+            $failure = null;
+            $this->assertTrue(
+                !RetrackersSuppression::apply(self::settings(['test.+']), false, $failure),
+                'the pass fails, marker ' . var_export($saved, true),
+            );
+            $this->assertSame('suppression-reconcile-incomplete', $failure);
+            $calls = ['system.listMethods', 'method.list_keys', 'system.method.set_key', 'd.multicall', 't.multicall'];
+            if ($saved !== '') {
+                $calls[] = 'branch';
+                $this->assertSame(
+                    'cat=(d.custom.set,' . self::MARKER . ',""),(d.custom.set,' . self::CHECK . ',"")',
+                    self::params($daemon->bodies()[5])[2],
+                    'a miscounted ownership is dropped and nothing is switched',
+                );
+            }
+            $this->assertSame($calls, $daemon->calls(), 'the download is not checked: ' . $saved);
+            $this->assertSame(self::ambiguous(), self::logLines());
+            $daemon->stop();
+            unlink($this->base . '/app.log');
+        }
     }
 
     public function testUnreadableMarkerNamesTheDownloadAndTheKeyAndKeepsOffPending()
@@ -1017,6 +1045,15 @@ echo var_export($result, true), " ", $failure;
     private function logLines()
     {
         return(preg_replace('/^\[[^]]*\] /m', '', (string) @file_get_contents($this->base . '/app.log')));
+    }
+
+    // The log of a pass that leaves the copies of a URL in self::HASH as they are.
+    private static function ambiguous()
+    {
+        return('retrackers: suppression-ownership-ambiguous: ' . self::HASH . '; a matching tracker URL has enabled'
+            . " and disabled copies, which suppression leaves as they are, so the enabled ones keep announcing;"
+            . " the next refresh reads this download again until its copies are all enabled or all disabled\n"
+            . "retrackers: suppression-reconcile-incomplete; suppression refresh incomplete; next refresh will retry\n");
     }
 
     private static function settings(array $patterns)
