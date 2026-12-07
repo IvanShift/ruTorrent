@@ -18,6 +18,7 @@
  theUILang.retrackersSuppressPatterns	= "Patrones de URL de los rastreadores que se desactivarán";
  theUILang.retrackersSuppressFailed	= "No se pudo aplicar la desactivación de rastreadores.";
  theUILang.retrackersSuppressBusy	= "Retrackers está actualizando torrents; la configuración no se ha guardado. Inténtalo de nuevo en un momento.";
+ theUILang.retrackersSettingsBusy	= "Ya hay otro guardado de la configuración de Retrackers en curso; la configuración no se ha guardado. Inténtalo de nuevo en un momento.";
  theUILang.retrackersSuppressRestart	= "Tras reiniciar rTorrent, los torrents añadidos antes de volver a abrir ruTorrent, o antes de que se ejecute php/initplugins.php si rTorrent lo inicia, envían anuncios a los rastreadores coincidentes hasta entonces.";
 
 thePlugins.get("retrackers").langLoaded();

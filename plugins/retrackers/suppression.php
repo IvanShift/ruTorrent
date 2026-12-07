@@ -16,8 +16,9 @@ if (!defined('RETRACKERS_SAVE_LOCK_WAIT')) {
 final class RetrackersSuppression
 {
     // A lock another holder keeps fails with its name and LOCK_BUSY; BUSY is
-    // that failure for the suppression lock.
+    // that failure for the suppression lock, SETTINGS_BUSY for settings POSTs.
     public const BUSY = 'suppression' . self::LOCK_BUSY;
+    public const SETTINGS_BUSY = 'settings' . self::LOCK_BUSY;
     private const LOCK_BUSY = '-lock-busy';
     private const INSERT_EXCLUSIONS = 'retrackers.suppression.exclusions';
     private const MARKER_PREFIX = 'retrackers-suppressed-';

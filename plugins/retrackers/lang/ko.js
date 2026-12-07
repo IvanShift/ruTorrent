@@ -18,6 +18,7 @@
  theUILang.retrackersSuppressPatterns	= "비활성화할 트래커 URL 패턴";
  theUILang.retrackersSuppressFailed	= "트래커 비활성화를 적용하지 못했습니다.";
  theUILang.retrackersSuppressBusy	= "Retrackers가 토렌트를 업데이트하는 중이라 설정을 저장하지 않았습니다. 잠시 후 다시 시도하세요.";
+ theUILang.retrackersSettingsBusy	= "다른 Retrackers 설정 저장이 이미 진행 중이라 설정을 저장하지 않았습니다. 잠시 후 다시 시도하세요.";
  theUILang.retrackersSuppressRestart	= "rTorrent를 다시 시작한 뒤 ruTorrent를 다시 열기 전에, 또는 rTorrent가 php/initplugins.php를 실행한다면 그것이 실행되기 전에 추가된 토렌트는 그때까지 일치하는 트래커에 알립니다.";
 
 thePlugins.get("retrackers").langLoaded();

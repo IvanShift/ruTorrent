@@ -18,6 +18,7 @@
  theUILang.retrackersSuppressPatterns	= "Обрасци URL адреса трекера за искључивање";
  theUILang.retrackersSuppressFailed	= "Није могуће применити искључивање трекера.";
  theUILang.retrackersSuppressBusy	= "Retrackers тренутно ажурира торенте; подешавања нису сачувана. Покушајте поново за тренутак.";
+ theUILang.retrackersSettingsBusy	= "Друго чување подешавања Retrackers је већ у току; подешавања нису сачувана. Покушајте поново за тренутак.";
  theUILang.retrackersSuppressRestart	= "После поновног покретања rTorrent-а, торенти додати пре следећег отварања ruTorrent-а или пре извршавања php/initplugins.php, ако га покреће rTorrent, до тада шаљу најаве одговарајућим трекерима.";
 
 thePlugins.get("retrackers").langLoaded();

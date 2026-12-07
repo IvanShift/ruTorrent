@@ -52,9 +52,14 @@ if ($form !== false) {
 if (!$stored) {
     header('Content-Type: application/javascript');
     header('Cache-Control: no-store');
-    // A lock that workers keep is no fault: the notice asks to try again.
-    $notice = $failure === RetrackersSuppression::BUSY ? 'theUILang.retrackersSuppressBusy'
-        : JSON::safeEncode('Retrackers settings unchanged: ' . $failure);
+    // Contended locks are no fault: each notice asks to try again.
+    if ($failure === RetrackersSuppression::BUSY) {
+        $notice = 'theUILang.retrackersSuppressBusy';
+    } elseif ($failure === RetrackersSuppression::SETTINGS_BUSY) {
+        $notice = 'theUILang.retrackersSettingsBusy';
+    } else {
+        $notice = JSON::safeEncode('Retrackers settings unchanged: ' . $failure);
+    }
     echo $trks->get() . 'noty(' . $notice . ', "error");';
     exit;
 }

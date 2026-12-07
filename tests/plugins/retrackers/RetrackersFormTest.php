@@ -97,10 +97,35 @@ require ' . var_export($dir . '/plugins/retrackers/action.php', true) . ';');
 
     public function testPluginDeclaresEachPhpFileItsDaemonWorkerLoads()
     {
-        $info = file_get_contents(dirname(__DIR__, 3) . '/plugins/retrackers/plugin.info');
-        preg_match('/^rtorrent\.php\.error:\s*(.*)$/m', $info, $found);
-        $files = explode(',', $found[1] ?? '');
-        $this->assertEquals(['update.php', 'retrackers.php', 'suppression.php'], $files);
+        require_once(dirname(__DIR__, 3) . '/php/plugininfo.php');
+        $dir = dirname(__DIR__, 3) . '/plugins/retrackers';
+        $info = PluginInfo::parse(file($dir . '/plugin.info'), ['rtorrent.php.error' => []]);
+        $declared = $info['rtorrent.php.error'];
+        $queue = ['update.php', 'dispatch.php'];
+        $needed = [];
+        while ($queue !== []) {
+            $file = array_shift($queue);
+            if (isset($needed[$file])) {
+                continue;
+            }
+            $needed[$file] = true;
+            $source = file_get_contents($dir . '/' . $file);
+            if (preg_match_all(
+                '/(?:__DIR__|dirname\(__FILE__\))\s*\.\s*[\'"]\/([A-Za-z0-9_.-]+\.php)[\'"]|require(?:_once)?\s*\(\s*[\'"]([A-Za-z0-9_.-]+\.php)[\'"]\s*\)/',
+                $source,
+                $matches,
+            )) {
+                foreach (array_merge($matches[1], $matches[2]) as $dep) {
+                    if ($dep !== '' && is_file($dir . '/' . $dep) && !isset($needed[$dep])) {
+                        $queue[] = $dep;
+                    }
+                }
+            }
+        }
+        $needed = array_keys($needed);
+        sort($needed);
+        sort($declared);
+        $this->assertSame($needed, $declared, 'rtorrent.php.error lists exactly the files the daemon entry points load');
     }
 
     private function runStartup($configured)

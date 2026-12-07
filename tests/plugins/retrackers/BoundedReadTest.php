@@ -102,6 +102,37 @@ class BoundedReadTest extends TestCase
         }
     }
 
+    public function testSuppressionLockFailuresKeepTheirClassifiedDiagnostic()
+    {
+        $hash = str_repeat('A', 40);
+        $localId = str_repeat('B', 40);
+        $codes = ['suppression-lock-busy', 'suppression-lock-open-failed', 'suppression-lock-acquire-failed'];
+        FileUtil::$messages = [];
+        try {
+            foreach ($codes as $code) {
+                $this->assertSame($code, retrackersBoundedFailureReason($code), $code . ' is not collapsed to lifecycle-unsupported');
+                $this->assertSame('preflight-refused', RetrackersQueueRetry::category($code), $code . ' stays a counted preflight refusal');
+                $adapter = new RetrackersWorkerRpcAdapter($hash, 'alice');
+                $this->assertTrue(
+                    RetrackersRecoveryCoordinator::cancelBeforeStart($hash, 'invalid', $localId, $adapter, $code) === false,
+                    'cancelBeforeStart returns false after recording ' . $code,
+                );
+                $this->assertSame($code, $adapter->recoveryFailure(), 'cancelBeforeStart preserves ' . $code);
+                $this->assertTrue(
+                    in_array('retrackers-recovery: ' . $hash . ' ' . $code, FileUtil::$messages, true),
+                    'operator log records ' . $code,
+                );
+            }
+            $this->assertSame(
+                'lifecycle-unsupported',
+                retrackersBoundedFailureReason('unknown-suppression-reason'),
+                'unclassified failure codes still map to lifecycle-unsupported',
+            );
+        } finally {
+            FileUtil::$messages = [];
+        }
+    }
+
     public function testSourceSnapshotsKeepCompleteWrongFramesOutOfTransportRetries()
     {
         global $scgi_host, $scgi_port;

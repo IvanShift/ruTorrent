@@ -18,6 +18,7 @@
  theUILang.retrackersSuppressPatterns	= "URL-mönster för spårare som ska inaktiveras";
  theUILang.retrackersSuppressFailed	= "Det gick inte att tillämpa inaktivering av spårare.";
  theUILang.retrackersSuppressBusy	= "Retrackers uppdaterar torrenter just nu; inställningarna sparades inte. Försök igen om en stund.";
+ theUILang.retrackersSettingsBusy	= "En annan sparning av Retrackers-inställningar pågår redan; inställningarna sparades inte. Försök igen om en stund.";
  theUILang.retrackersSuppressRestart	= "Efter en omstart av rTorrent skickar torrenter som läggs till innan ruTorrent öppnas igen, eller innan php/initplugins.php körs om rTorrent startar det, annonseringar till matchande spårare fram till dess.";
 
 thePlugins.get("retrackers").langLoaded();

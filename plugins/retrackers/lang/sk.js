@@ -18,6 +18,7 @@
  theUILang.retrackersSuppressPatterns	= "Vzory URL trackerov, ktoré sa majú vypnúť";
  theUILang.retrackersSuppressFailed	= "Nepodarilo sa vypnúť trackery.";
  theUILang.retrackersSuppressBusy	= "Retrackers práve aktualizuje torrenty; nastavenia sa neuložili. Skúste to znova o chvíľu.";
+ theUILang.retrackersSettingsBusy	= "Práve prebieha iné ukladanie nastavení Retrackers; nastavenia sa neuložili. Skúste to znova o chvíľu.";
  theUILang.retrackersSuppressRestart	= "Po reštarte rTorrentu torrenty pridané pred ďalším otvorením ruTorrentu alebo pred spustením php/initplugins.php, ak ho spúšťa rTorrent, dovtedy oznamujú zodpovedajúcim trackerom.";
 
 thePlugins.get("retrackers").langLoaded();

@@ -808,7 +808,9 @@ PHP,
             fclose($lock);
         }
         $this->assertSame(0, $busy['exit'], $busy['err']);
-        $this->assertTrue(strpos($busy['out'], 'Retrackers settings unchanged: settings-lock-busy') !== false);
+        $this->assertTrue(strpos($busy['out'], 'noty(theUILang.retrackersSettingsBusy, "error");') !== false, $busy['out']);
+        $this->assertTrue(strpos($busy['out'], 'Retrackers settings unchanged') === false, $busy['out']);
+        $this->assertSame(['suppress' => 0, 'dontAddPrivate' => 1], self::retrackersSaved($busy), 'the page gets what is stored');
         $this->assertSame(
             $bytes,
             file_get_contents($settings . '/retrackers.dat'),

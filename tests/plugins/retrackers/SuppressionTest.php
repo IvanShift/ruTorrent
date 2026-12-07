@@ -694,6 +694,44 @@ class RetrackersSuppressionTest extends TestCase
         $this->assertSame('', self::logLines());
     }
 
+    public function testAlreadyDisabledOwnedDuplicatesKeepEveryCopyInTheMarker()
+    {
+        $owned = self::MANAGED . ' ' . self::MANAGED . ' ';
+        $daemon = $this->startDaemon([
+            self::METHODS, [], [0],
+            self::snapshot([[self::HASH, $owned, '1']]),
+            self::snapshot([[0, self::MANAGED], [0, self::MANAGED]]),
+            [0],
+        ]);
+        $failure = null;
+        $this->assertTrue(RetrackersSuppression::apply(self::settings(['fixture.invalid']), false, $failure));
+        $this->assertSame(null, $failure);
+        $this->assertSame(
+            ['system.listMethods', 'method.list_keys', 'system.method.set_key', 'd.multicall', 't.multicall', 'd.custom.set'],
+            $daemon->calls(),
+            'already-disabled owned duplicates need no tracker or marker rewrite',
+        );
+        $this->assertSame(self::marks([self::HASH]), self::params($daemon->bodies()[5]));
+        $this->daemon->stop();
+        $this->daemon = null;
+
+        $second = 'http://second.test.invalid/announce';
+        $daemon = $this->startDaemon([
+            self::METHODS, [], [0],
+            self::snapshot([[self::HASH, $owned, '1']]),
+            self::snapshot([[0, self::MANAGED], [0, self::MANAGED], [1, $second]]),
+            [''], [0],
+        ]);
+        $this->assertTrue(RetrackersSuppression::apply(self::settings(['fixture.invalid', 'second.test']), false, $failure));
+        $this->assertSame(null, $failure);
+        $params = self::params($daemon->bodies()[5]);
+        $expectedMarker = self::MANAGED . ' ' . self::MANAGED . ' ' . $second . ' ';
+        $this->assertTrue(
+            strpos($params[2], '(d.custom.set,' . self::MARKER . ',' . self::q($expectedMarker) . ')') !== false,
+            'every already-disabled owned duplicate copy is preserved in the saved marker: ' . $params[2],
+        );
+    }
+
     public function testMissingExclusionsCommandIsCreatedAndSetupFailureIsClassified()
     {
         $daemon = $this->startDaemon([

@@ -413,6 +413,7 @@ with open(log_path, "w") as log:
     process = subprocess.Popen(
         [script, "local"], stdout=log, stderr=subprocess.STDOUT,
         env={**os.environ, "HOME": home}, start_new_session=True,
+        preexec_fn=lambda: signal.signal(signal.SIGHUP, signal.SIG_DFL),
     )
     child_pid = None
     try:
