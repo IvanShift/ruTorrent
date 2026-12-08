@@ -2049,7 +2049,7 @@ class XMLRPCProxyEntrypointTest extends TestCase
 
     private function runUnreadable($door, $logging)
     {
-        return ExpectedDiagnostics::expect(['/^Warning: file_get_contents\(php:\/\/input\): .*failed to open stream/i'], function () use ($door, $logging) {
+        return ExpectedDiagnostics::expect(['/^Warning: file_get_contents\((?:php:\/\/input)?\): .*failed to open stream: (?:"|&quot;)EntrypointUnreadableInput::stream_open(?:"|&quot;) call failed/i'], function () use ($door, $logging) {
             return $this->runEntrypoint($door, 'unreadable', $logging);
         });
     }

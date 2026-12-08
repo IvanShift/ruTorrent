@@ -2854,6 +2854,96 @@ upTest($suite, 'Kinozal dispatches thirty-five due topics by default and preserv
     } finally { strictSetPrivateStatic('KinozalCheckImpl', $flag, $savedFlag); }
 });
 
+upTest($suite, 'object and object-method cycleQuota callables keep distinct cached buckets', function () {
+    upWithRegistry(function () {
+        $calls = array('invokable' => 0, 'closure' => 0, 'method' => 0, 'second' => 0);
+        $holder = new class($calls) {
+            private $calls;
+            public function __construct(&$calls)
+            {
+                $this->calls =& $calls;
+            }
+            public function __invoke()
+            {
+                $this->calls['invokable']++;
+                return 1;
+            }
+            public function altQuota()
+            {
+                $this->calls['method']++;
+                return 2;
+            }
+        };
+        $other = new class($calls) {
+            private $calls;
+            public function __construct(&$calls)
+            {
+                $this->calls =& $calls;
+            }
+            public function altQuota()
+            {
+                $this->calls['second']++;
+                return 3;
+            }
+        };
+        $closure = function () use (&$calls) {
+            $calls['closure']++;
+            return 2;
+        };
+        ruTrackerChecker::registerTracker('/quota-invokable\./', '/quota-invokable\./', 'noop',
+            null, '/^https:\/\/quota-invokable\.example\/t=[0-9]+$/', $holder);
+        ruTrackerChecker::registerTracker('/quota-closure\./', '/quota-closure\./', 'noop',
+            null, '/^https:\/\/quota-closure\.example\/t=[0-9]+$/', $closure);
+        ruTrackerChecker::registerTracker('/quota-method\./', '/quota-method\./', 'noop',
+            null, '/^https:\/\/quota-method\.example\/t=[0-9]+$/', array($holder, 'altQuota'));
+        ruTrackerChecker::registerTracker('/quota-other\./', '/quota-other\./', 'noop',
+            null, '/^https:\/\/quota-other\.example\/t=[0-9]+$/', array($other, 'altQuota'));
+
+        $quotas = array();
+        $qInvokable = strictInvoke('RuTrackerUpdatePass', 'cycleQuotaFor', array('https://quota-invokable.example/t=1', &$quotas));
+        $qClosure = strictInvoke('RuTrackerUpdatePass', 'cycleQuotaFor', array('https://quota-closure.example/t=1', &$quotas));
+        $qMethod = strictInvoke('RuTrackerUpdatePass', 'cycleQuotaFor', array('https://quota-method.example/t=1', &$quotas));
+        strictAssertSame(1, $qInvokable['limit'], 'invokable object callable returns its quota');
+        strictAssertSame(2, $qClosure['limit'], 'closure callable returns its quota');
+        strictAssertSame(2, $qMethod['limit'], 'object-method callable returns its quota');
+        strictAssertTrue($qInvokable['key'] !== $qClosure['key'], 'distinct object callables use distinct keys');
+        strictAssertTrue($qInvokable['key'] !== $qMethod['key'], 'invokable object and method on same object use distinct keys');
+
+        $calls = array('invokable' => 0, 'closure' => 0, 'method' => 0, 'second' => 0);
+        $now = time();
+        $rows = array();
+        for ($i = 1; $i <= 3; $i++)
+            $rows[] = upParsedRow(sprintf('%040X', 200 + $i), 'http://tr.quota-invokable.example/ann|1|1|0#',
+                'https://quota-invokable.example/t=' . $i, array('state' => ruTrackerChecker::STE_CANT_REACH_TRACKER, 'time' => $now - 3600));
+        for ($i = 1; $i <= 3; $i++)
+            $rows[] = upParsedRow(sprintf('%040X', 250 + $i), 'http://tr.quota-closure.example/ann|1|1|0#',
+                'https://quota-closure.example/t=' . $i, array('state' => ruTrackerChecker::STE_CANT_REACH_TRACKER, 'time' => $now - 3600));
+        for ($i = 1; $i <= 4; $i++)
+            $rows[] = upParsedRow(sprintf('%040X', 300 + $i), 'http://tr.quota-method.example/ann|1|1|0#',
+                'https://quota-method.example/t=' . $i, array('state' => ruTrackerChecker::STE_CANT_REACH_TRACKER, 'time' => $now - 3600));
+        for ($i = 1; $i <= 4; $i++)
+            $rows[] = upParsedRow(sprintf('%040X', 400 + $i), 'http://tr.quota-other.example/ann|1|1|0#',
+                'https://quota-other.example/t=' . $i, array('state' => ruTrackerChecker::STE_CANT_REACH_TRACKER, 'time' => $now - 3600));
+
+        $checked = array();
+        strictSetPrivateStatic('RuTrackerUpdatePass', 'rotationPass', 0);
+        upRunPass($rows, $checked);
+
+        strictAssertSame(array('invokable' => 1, 'closure' => 1, 'method' => 1, 'second' => 1), $calls,
+            'each object-backed cycleQuota callable is queried once per pass');
+        $invChecked = 0; $cloChecked = 0; $methChecked = 0; $otherChecked = 0;
+        foreach ($checked as $hash) {
+            $n = hexdec($hash);
+            if ($n >= 201 && $n <= 203) $invChecked++;
+            elseif ($n >= 251 && $n <= 253) $cloChecked++;
+            elseif ($n >= 301 && $n <= 304) $methChecked++;
+            elseif ($n >= 401 && $n <= 404) $otherChecked++;
+        }
+        strictAssertSame(array(1, 2, 2, 3), array($invChecked, $cloChecked, $methChecked, $otherChecked),
+            'each object and object-method callable enforces its own independent quota');
+    });
+});
+
 // In view order a handler cut off after a few topics answered the same head
 // every time; on 2026-10-18 the 39 Kinozal topics up to date were the first 39
 // of 127 in the seeding view. Pass 2 turns the foreign rows round each pass.

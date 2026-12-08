@@ -13554,7 +13554,7 @@ class RetrackersWholeRunTestAdapter extends RetrackersRecoveryTestAdapter
 				$callback = $plan instanceof RetrackersCandidateCleanupPlan ?
 					$plan->callback() : null;
 				if ($callback instanceof RetrackersCandidateCleanupCallback) {
-					$this->sealedCleanupCallbacks[spl_object_hash($callback)] =
+					$this->sealedCleanupCallbacks[spl_object_id($callback)] =
 						hash('sha256', $callback->wire());
 				}
 			}
@@ -13620,7 +13620,7 @@ class RetrackersWholeRunTestAdapter extends RetrackersRecoveryTestAdapter
 	public function executeCandidateCleanup(RetrackersCandidateCleanupCallback $callback,
 		&$failure = null)
 	{
-		$id = spl_object_hash($callback);
+		$id = spl_object_id($callback);
 		if (!isset($this->sealedCleanupCallbacks[$id]) ||
 			hash('sha256', $callback->wire()) !== $this->sealedCleanupCallbacks[$id]) {
 			$this->usedOnlySealedCallbacks = false;

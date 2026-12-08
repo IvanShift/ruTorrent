@@ -567,9 +567,9 @@ class RuTrackerUpdatePass
         if ($owner === null || empty($owner['cycleQuota'])) return null;
         $callable = $owner['cycleQuota'];
         if (is_string($callable)) $key = $callable;
-        elseif (is_object($callable)) $key = spl_object_hash($callable);
+        elseif (is_object($callable)) $key = spl_object_id($callable);
         elseif (is_array($callable) && count($callable) === 2 && is_string($callable[1] ?? null))
-            $key = (is_object($callable[0] ?? null) ? spl_object_hash($callable[0]) : (string) ($callable[0] ?? ''))
+            $key = (is_object($callable[0] ?? null) ? spl_object_id($callable[0]) : (string) ($callable[0] ?? ''))
                 . '::' . $callable[1];
         else return null;
         if (!array_key_exists($key, $quotas)) {

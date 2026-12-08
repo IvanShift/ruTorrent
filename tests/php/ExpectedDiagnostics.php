@@ -9,8 +9,12 @@
  * A pattern is a PCRE matched against "<Type>: <message>", the type as PHP
  * names it (Warning, Notice, Deprecated, Fatal error, ...) and the message as
  * PHP writes it, which may end in " in <file> on line <n>". PHP 7.4 and 8
- * spell some messages differently ("failed"/"Failed to open stream"), so a
- * pattern usually wants the i flag.
+ * spell some messages differently ("failed"/"Failed to open stream"), and
+ * PHP 8.6 omits the path argument inside warning parentheses for filesystem
+ * functions (fopen(), copy(), file_get_contents(), unlink(), rename(),
+ * rmdir(), opendir(), file(), file_put_contents(), ...), so patterns for
+ * those warnings want the i flag, an optional path group, and an extra marker
+ * (reason or file location) that stays present on 8.6.
  */
 final class ExpectedDiagnostics
 {

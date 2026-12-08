@@ -169,8 +169,11 @@ echo (int)((microtime(true) - $start) * 1000);';
     {
         // FileUtil::toLog() may warn when it opens the intentionally
         // read-only log under unprivileged PHP. Capture only that warning.
-        set_error_handler(function ($severity, $message) {
-            return $severity === E_WARNING && strpos($message, 'read-only.log') !== false;
+        $fileUtil = realpath(__DIR__ . '/../../php/utility/fileutil.php');
+        set_error_handler(function ($severity, $message, $file = '') use ($fileUtil) {
+            return $severity === E_WARNING
+                && $file === $fileUtil
+                && preg_match('/^fopen\((?:.*read-only\.log)?\): failed to open stream: Permission denied$/i', $message) === 1;
         });
         try {
             $log = $this->logAfterFirstWrite(0444, 'read-only.log');
@@ -246,8 +249,13 @@ echo (int)((microtime(true) - $start) * 1000);';
         }
         $errors = is_file($errorLog) ? file_get_contents($errorLog) : '';
         $this->assertEquals('', $response, 'An unwritable log emits no response output');
+        $fileUtil = preg_quote((string) realpath(__DIR__ . '/../../php/utility/fileutil.php'), '/');
         $this->assertTrue(
-            strpos($errors, 'fopen(/proc/version)') !== false,
+            preg_match(
+                '/fopen\((?:\/proc\/version)?\): failed to open stream: Permission denied in '
+                . $fileUtil . ' on line [0-9]+/i',
+                $errors,
+            ) === 1,
             'An unwritable log remains visible in the PHP error log',
         );
     }
