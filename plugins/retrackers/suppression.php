@@ -20,6 +20,7 @@ final class RetrackersSuppression
     public const BUSY = 'suppression' . self::LOCK_BUSY;
     public const SETTINGS_BUSY = 'settings' . self::LOCK_BUSY;
     private const LOCK_BUSY = '-lock-busy';
+    private const AMBIGUOUS = 'suppression-ownership-ambiguous';
     private const INSERT_EXCLUSIONS = 'retrackers.suppression.exclusions';
     private const MARKER_PREFIX = 'retrackers-suppressed-';
     // A download's check mark: the profile's suppressCheck once the insert
@@ -114,12 +115,13 @@ final class RetrackersSuppression
 
     public static function errorNotice($failure, $defer = false)
     {
+        $ambiguous = $failure === self::AMBIGUOUS;
+        $message = $ambiguous ? 'theUILang.retrackersSuppressAmbiguous' : 'theUILang.retrackersSuppressFailed';
         if ($defer) {
-            return('thePlugins.get("retrackers").showError("theUILang.retrackersSuppressFailed", '
-                . JSON::safeEncode($failure) . ');');
+            return('thePlugins.get("retrackers").showError(' . JSON::safeEncode($message)
+                . ($ambiguous ? '' : ', ' . JSON::safeEncode($failure)) . ');');
         }
-        return('noty(theUILang.retrackersSuppressFailed + '
-            . JSON::safeEncode(' (' . $failure . ')') . ", 'error');");
+        return('noty(' . $message . ($ambiguous ? '' : ' + ' . JSON::safeEncode(' (' . $failure . ')')) . ", 'error');");
     }
 
     // A page load installs the insert hook and looks for work under the
@@ -244,7 +246,10 @@ final class RetrackersSuppression
         }
         $insertFailure = $failure;
         $changed = self::changedDownloads($marker, $patterns, $literal, $all ? null : self::checked($user, $check));
-        if ($changed === false || !self::reconcileDownloads($marker, self::checkKey($user), $check, $changed, $patterns)) {
+        $ambiguous = [];
+        $reconciled = $changed !== false && self::reconcileDownloads($marker, self::checkKey($user), $check, $changed, $patterns, $ambiguous);
+        self::logAmbiguous($ambiguous);
+        if (!$reconciled) {
             $failure = 'suppression-reconcile-incomplete';
             FileUtil::toLog('retrackers: suppression-reconcile-incomplete; suppression refresh incomplete; next refresh will retry');
             return(false);
@@ -261,7 +266,7 @@ final class RetrackersSuppression
             FileUtil::toLog('retrackers: settings-store-failed; retrackers.dat could not clear pending suppression state; Off will retry');
             return(false);
         }
-        $failure = $insertFailure;
+        $failure = $ambiguous === [] ? $insertFailure : self::AMBIGUOUS;
         return($failure === null);
     }
 
@@ -286,8 +291,8 @@ final class RetrackersSuppression
         }, false, $failure, 'suppression', $stop ? null : 0));
     }
 
-    // Installs the insert hook and tells whether apply() has work: a download
-    // not checked yet, Off to finish, or a reply it reports.
+    // An unchecked download may be left alone because its copies are mixed.
+    // Inspect it under the shared lock before paying for an exclusive pass.
     private static function look(rRetrackers $settings, &$work, &$failure)
     {
         $user = User::getUser();
@@ -296,7 +301,19 @@ final class RetrackersSuppression
         if (!self::install($user, $patterns, $check, $failure, $literal)) {
             return(false);
         }
-        $work = $patterns === [] || self::changedDownloads(self::marker($user), $patterns, $literal, self::checked($user, $check)) !== [];
+        if ($patterns === []) {
+            $work = true;
+        } else {
+            $marker = self::marker($user);
+            $changed = self::changedDownloads($marker, $patterns, $literal, self::checked($user, $check));
+            $ambiguous = [];
+            $work = $changed === false
+                || !self::reconcileDownloads($marker, self::checkKey($user), $check, $changed, $patterns, $ambiguous, true);
+            if (!$work && $ambiguous !== []) {
+                self::logAmbiguous($ambiguous);
+                $failure = self::AMBIGUOUS;
+            }
+        }
         return($failure === null);
     }
 
@@ -367,13 +384,17 @@ final class RetrackersSuppression
         return($changed);
     }
 
-    private static function reconcileDownloads($marker, $checkKey, $check, array $changed, array $patterns)
+    // An inspection returns false as soon as a write or a failed read needs
+    // an exclusive pass. It uses the same tracker grouping as the writer.
+    private static function reconcileDownloads($marker, $checkKey, $check, array $changed, array $patterns, array &$ambiguous, $inspect = false)
     {
         $ok = true;
         $checked = $reads = [];
         foreach ($changed as $hash => [$saved, $read]) {
             if ($read) {
                 $reads[$hash] = $saved;
+            } elseif ($inspect) {
+                return(false);
             } else {
                 $checked[] = $hash;
             }
@@ -396,18 +417,31 @@ final class RetrackersSuppression
                 if ($state === null && $read->fault) {
                     // A download removed since the list was read is left out.
                     $failed = $failed ?? (self::gone($read, $hash) ? null : $hash);
-                } elseif (self::reconcile($hash, $marker, $checkKey, $saved, $state, $patterns)) {
-                    $checked[] = $hash;
-                } else {
+                    continue;
+                }
+                $mixed = false;
+                $reconciled = self::reconcile($hash, $marker, $checkKey, $saved, $state, $patterns, $mixed, $inspect);
+                if ($mixed) {
+                    $ambiguous[] = $hash;
+                }
+                if (!$reconciled) {
+                    if ($inspect) {
+                        return(false);
+                    }
                     $ok = false;
+                } elseif (!$mixed) {
+                    $checked[] = $hash;
                 }
             }
             if ($failed !== null) {
+                if ($inspect) {
+                    return(false);
+                }
                 FileUtil::toLog('retrackers: suppression-read-failed: ' . $failed);
                 $ok = false;
             }
         }
-        if ($patterns !== []) {
+        if (!$inspect && $patterns !== []) {
             self::markChecked($checked, $checkKey, $check);
         }
         return($ok);
@@ -598,12 +632,26 @@ final class RetrackersSuppression
         return(array_count_values($urls));
     }
 
-    private static function reconcile($hash, $marker, $checkKey, $saved, $state, array $patterns)
+    private static function logAmbiguous(array $hashes)
+    {
+        foreach ($hashes as $hash) {
+            FileUtil::toLog('retrackers: ' . self::AMBIGUOUS . ': ' . $hash . '; a matching tracker URL has enabled'
+                . ' and disabled copies, which suppression leaves as they are, so the enabled ones keep announcing;'
+                . ' the next refresh reads this download again until its copies are all disabled or all enabled.'
+                . ' If all are enabled, suppression disables them and takes ownership.'
+                . ' To allow this tracker to announce, change the suppression patterns or turn suppression off.'
+                . ' Removing the duplicate only clears this report, and suppression keeps the remaining copy off.');
+        }
+    }
+
+    private static function reconcile($hash, $marker, $checkKey, $saved, $state, array $patterns, &$ambiguous, $inspect)
     {
         $owned = self::ownership($saved);
         if ($owned === false) {
-            FileUtil::toLog('retrackers: suppression-state-unreadable: ' . $hash . '; d.custom ' . $marker
-                . ' is not a list of tracker URLs; suppression changes nothing on this download until that key is cleared');
+            if (!$inspect) {
+                FileUtil::toLog('retrackers: suppression-state-unreadable: ' . $hash . '; d.custom ' . $marker
+                    . ' is not a list of tracker URLs; suppression changes nothing on this download until that key is cleared');
+            }
             return(false);
         }
         if (!is_array($state)) {
@@ -619,7 +667,6 @@ final class RetrackersSuppression
             $states[$url][] = $flag;
         }
         $next = '';
-        $ambiguous = false;
         $body = [];
         $checkUrls = $owned;
         foreach ($states as $url => $flags) {
@@ -643,13 +690,12 @@ final class RetrackersSuppression
                 $checkUrls[$url] = true;
             }
         }
-        if ($ambiguous) {
-            FileUtil::toLog('retrackers: suppression-ownership-ambiguous: ' . $hash . '; a matching tracker URL has enabled'
-                . ' and disabled copies, which suppression leaves as they are, so the enabled ones keep announcing;'
-                . ' the next refresh reads this download again until its copies are all enabled or all disabled');
-        }
         if ($body === [] && $saved === $next) {
-            return(!$ambiguous);
+            // A resolved download still needs a check mark.
+            return(!$inspect || $ambiguous);
+        }
+        if ($inspect) {
+            return(false);
         }
         $body[] = '(d.custom.set,' . $marker . ',' . self::quote($next) . ')';
         // A change also drops the check mark. Switched on, apply() checks the
@@ -682,6 +728,6 @@ final class RetrackersSuppression
             FileUtil::toLog('retrackers: suppression-state-changed: ' . $hash . '; the next refresh retries this download');
             $applied = false;
         }
-        return($applied && !$ambiguous);
+        return($applied);
     }
 }

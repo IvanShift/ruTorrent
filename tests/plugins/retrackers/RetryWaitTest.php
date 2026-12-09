@@ -80,6 +80,73 @@ class RetryWaitTest extends TestCase
         );
     }
 
+    public function testRepeatedSuppressionLockWaitsPreserveTheLastCountedAttempt()
+    {
+        $result = $this->simulate(true, function ($elapsed) {
+            if ($elapsed < 62) {
+                return('procfd-preflight-failed');
+            }
+            return($elapsed < 1900 ? 'suppression-lock-busy' : null);
+        }, 2200);
+        $busyStarts = [];
+        foreach ($result['attempts'] as [$elapsed, $reason]) {
+            if ($reason === 'suppression-lock-busy') {
+                $busyStarts[] = $elapsed;
+            }
+        }
+        $this->assertSame([62, 362, 662, 962, 1262, 1562, 1862], $busyStarts, 'the dispatcher backs off 300 seconds after each lock timeout');
+        $this->assertTrue(
+            $result['done'] && $result['worst'] === 5 && end($result['attempts']) === [2162, null],
+            'more than six lock timeouts leave the sixth counted attempt available and the job completes',
+        );
+        $this->assertSame(
+            'retrackers-recovery: ' . str_repeat('A', 40) . ' suppression-lock-busy',
+            end($result['log']),
+            'the operator sees the lock reason without an exhaustion notice',
+        );
+    }
+
+    public function testSuppressionLockTimeoutWithoutASafeWaitKeepsTheClaimRetryable()
+    {
+        foreach (['empty receipt', 'absent capability', 'disabled capability', 'unconfirmed capability'] as $case) {
+            [$wire, $hash] = $this->activeQueue($case !== 'absent capability');
+            $claim = $wire->torrents[$hash]['claim'];
+            if ($case !== 'empty receipt') {
+                $wire->torrents[$hash]['retry'] = 'r1:' . $claim['queue_id'] . ':5:' . ($wire->now - 1) . ':capture-refused';
+            }
+            if ($case === 'disabled capability') {
+                $wire->waitsValue = '0';
+            }
+            if ($case === 'unconfirmed capability') {
+                $wire->fail['system.retrackers.retry_waits'] = array_fill(0, 500, 'read-timeout');
+            }
+            $before = $wire->torrents[$hash];
+            $worker = new RetrackersWireWorkerAdapter($wire, $hash, 'alice');
+            FileUtil::$messages = [];
+            $this->assertSame(false, RetrackersRecoveryCoordinator::cancelBeforeStart(
+                $hash,
+                $wire->marker($hash),
+                $claim['local_id'],
+                $worker,
+                'suppression-lock-busy',
+            ));
+            $this->assertSame($before, $wire->torrents[$hash], $case . ': no receipt is spent and the same uncaptured claim and Q remain');
+            $this->assertTrue(
+                !isset($wire->payloads['d.retrackers.defer_original']) && !isset($wire->payloads['d.retrackers.cancel_original']),
+                $case . ': no native cancellation was attempted',
+            );
+            $this->assertSame(['retrackers-recovery: ' . $hash . ' suppression-lock-busy'], FileUtil::$messages, $case . ': the lock timeout stays visible');
+
+            // Once the worker has exited, a due original claim goes straight
+            // back to a worker with the same T/I and no new enqueue.
+            $queue = new RetrackersWireQueueAdapter($wire);
+            $result = RetrackersBoundedDispatcher::run($queue, 'alice', $wire->now);
+            $this->assertSame(['errors' => []], $result, $case . ': the dispatcher accepts the retained queue state');
+            $this->assertSame([$hash], $wire->started, $case . ': the retained original is eligible again');
+            $this->assertSame($claim, $wire->torrents[$hash]['claim'], $case . ': the restart keeps the original claim');
+        }
+    }
+
     public function testOldNativeKeepsTheCountedRule()
     {
         $result = $this->simulate(false, function ($elapsed) {
@@ -194,11 +261,7 @@ class RetryWaitTest extends TestCase
         $this->assertTrue(count($own->last) === RetrackersWaitReasons::LIMIT && end($own->last) === 'y'
             && !isset($own->last['H:0']), 'the merged record stays bounded and keeps the newest entries');
     }
-    /**
-     * $reasonAt maps elapsed seconds to the failure of an attempt started then,
-     * or null when the source is ready and the attempt succeeds.
-     */
-    private function simulate($waits, callable $reasonAt, $limit, $waitReasons = null)
+    private function activeQueue($waits)
     {
         $wire = new RetrackersWireFake();
         $wire->waits = $waits;
@@ -206,11 +269,17 @@ class RetryWaitTest extends TestCase
         $wire->add($hash, str_repeat('C', 40), 'alice', '1');
         $wire->ledger = array_merge($wire->ledger, ['pv:' . str_repeat('1', 32),
             'pf:' . hash('sha256', 'alice') . ':' . str_repeat('2', 64)]);
+        return([$wire, $hash]);
+    }
+
+    /**
+     * $reasonAt maps elapsed seconds to the failure of an attempt started then,
+     * or null when the source is ready and the attempt succeeds.
+     */
+    private function simulate($waits, callable $reasonAt, $limit, $waitReasons = null)
+    {
+        [$wire, $hash] = $this->activeQueue($waits);
         $queue = new RetrackersWireQueueAdapter($wire);
-        $method = new ReflectionMethod('RetrackersRecoveryCoordinator', 'finishPreFenceFailure');
-        if (PHP_VERSION_ID < 80100) {
-            $method->setAccessible(true);
-        }
         FileUtil::$messages = [];
         $start = $wire->now;
         $attempts = [];
@@ -232,7 +301,7 @@ class RetryWaitTest extends TestCase
                 if ($waitReasons !== null) {
                     $worker->waitReasons = $waitReasons;
                 }
-                $method->invoke(null, $reason, $claim['tx'], $hash, $wire->marker($hash), $claim['local_id'], $worker);
+                RetrackersRecoveryCoordinator::cancelBeforeStart($hash, $wire->marker($hash), $claim['local_id'], $worker, $reason);
                 $state = RetrackersQueueRetry::parse($wire->torrents[$hash]['retry'], substr($wire->torrents[$hash]['queued'], 68));
                 $worst = max($worst, $state['attempt']);
             }

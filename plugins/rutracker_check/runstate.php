@@ -1,6 +1,7 @@
 <?php
 
 require_once(__DIR__ . "/../../php/commandargs.php");
+require_once(__DIR__ . "/../../php/utility/hashfault.php");
 
 /**
  * One grammar for replacement ownership shared by the real checker, the
@@ -319,6 +320,10 @@ class RuTrackerAtomicOwnership
     public const SENTINEL_SPENT = 'RUT_ATOMIC_SPENT';
     public const SENTINEL_REVIVED = 'RUT_ATOMIC_REVIVED';
 
+    // Exact rTorrent native fault when retrackers holds an original preclaim on
+    // the torrent (src/command_download.cc apply_d_custom).
+    public const FAULT_RR_ORIGINAL_CLAIM_CHECKER_MARKER = 'RR original claim protects checker marker; use native finish.';
+
     private static $allowedCustomKeys = [
         'chk-replacement',
         'chk-reuse',
@@ -368,10 +373,17 @@ class RuTrackerAtomicOwnership
     }
 
     /** Release a replacement, disposing only a stopped copy created by us. */
-    public static function closeReplacement($hash, $marker, $record, $expectedValues = [], $discard = false)
-    {
+    public static function closeReplacement(
+        $hash,
+        $marker,
+        $record,
+        $expectedValues = [],
+        $discard = false,
+        &$detail = null
+    ) {
+        $detail = null;
         if (!self::validateExpectedValues($expectedValues) || !is_bool($discard)) {
-            return self::UNKNOWN;
+            return self::invalidArguments($detail);
         }
         $pair = ['chk-replacement' => $marker, 'chk-replaces' => $record];
         $reuseValues = $expectedValues;
@@ -383,7 +395,7 @@ class RuTrackerAtomicOwnership
         );
         if ($reuse === null || $ordinary === null || !RuTrackerReplacementRecord::isPluginMarker($marker)
             || RuTrackerReplacementRecord::decode($record) === null) {
-            return self::UNKNOWN;
+            return self::invalidArguments($detail);
         }
         // Reuse is written first on claim and cleared last on release: a
         // partially executed command never makes an existing torrent disposable.
@@ -402,7 +414,7 @@ class RuTrackerAtomicOwnership
         if ($discard) {
             $replies[self::SENTINEL_ERASED] = self::ACTED;
         }
-        return self::executeBranch($hash, $reuse, $clear, $fallback, $replies);
+        return self::executeBranch($hash, $reuse, $clear, $fallback, $replies, $detail);
     }
 
     /**
@@ -524,27 +536,28 @@ class RuTrackerAtomicOwnership
     /**
      * Conditionally open/start a download and verify immediate daemon postcondition.
      */
-    public static function runState($hash, $expectedCustoms, $wantStarted, $expectedValues = [], $afterSuccess = [])
+    public static function runState($hash, $expectedCustoms, $wantStarted, $expectedValues = [], $afterSuccess = [], &$detail = null)
     {
+        $detail = null;
         if (!is_bool($wantStarted)) {
-            return self::UNKNOWN;
+            return self::invalidArguments($detail);
         }
         if (!is_array($expectedCustoms)
             || (array_key_exists('chk-reuse', $expectedCustoms) && $expectedCustoms['chk-reuse'] !== '')) {
-            return self::UNKNOWN;
+            return self::invalidArguments($detail);
         }
         $expectedCustoms['chk-reuse'] = '';
         if (!is_array($afterSuccess)) {
-            return self::UNKNOWN;
+            return self::invalidArguments($detail);
         }
         foreach ($afterSuccess as $k => $v) {
             if (!self::validateCustomKeyAndValue($k, $v)) {
-                return self::UNKNOWN;
+                return self::invalidArguments($detail);
             }
         }
         $condStr = self::buildCondition($expectedCustoms, $expectedValues);
         if ($condStr === null) {
-            return self::UNKNOWN;
+            return self::invalidArguments($detail);
         }
 
         $afterParts = [];
@@ -573,7 +586,22 @@ class RuTrackerAtomicOwnership
             self::SENTINEL_ACTED => self::ACTED,
             self::SENTINEL_SKIPPED => self::SKIPPED,
             self::SENTINEL_UNCONFIRMED => self::UNCONFIRMED,
-        ]);
+        ], $detail);
+    }
+
+    public static function isRetrackersMarkerProtectionFault($detail)
+    {
+        return is_array($detail)
+            && ($detail['kind'] ?? null) === 'fault'
+            && ($detail['summary'] ?? null) === 'rr-original-claim';
+    }
+
+    public static function formatDiagnosticDetail($detail)
+    {
+        if (!is_array($detail) || !isset($detail['kind'], $detail['summary'])) {
+            return '';
+        }
+        return $detail['kind'] . '=' . $detail['summary'];
     }
 
     /**
@@ -805,19 +833,107 @@ class RuTrackerAtomicOwnership
         }, $conditions));
     }
 
-    private static function executeBranch($hash, $condStr, $trueBody, $falseBody, $allowedReplies)
+    private static function invalidArguments(&$detail)
     {
+        $detail = ['kind' => 'invalid-arguments', 'summary' => 'invalid-arguments'];
+        return self::UNKNOWN;
+    }
+
+    // Map known native/rTorrent faults to fixed diagnostic labels and collapse
+    // everything else to code + length so raw daemon text never reaches logs.
+    private static function classifyFault($rawFault, $code)
+    {
+        if (strpos($rawFault, self::FAULT_RR_ORIGINAL_CLAIM_CHECKER_MARKER) !== false) {
+            return 'rr-original-claim';
+        }
+        if (strpos($rawFault, 'stop claim:') === 0) {
+            return 'stop-claim';
+        }
+        if (HashFault::isMissing(null, $rawFault)) {
+            return 'info-hash-not-found';
+        }
+        if ($rawFault === 'The download was erased by an earlier command.') {
+            return 'download-erased';
+        }
+        if (preg_match('/^Command "[^"]+" does not exist\.$/D', $rawFault) === 1) {
+            return 'unknown-command';
+        }
+        if ($rawFault === 'Exceeded max line length.') {
+            return 'max-line-length';
+        }
+        if ($code === -507) {
+            return 'rpc-unsafe-command';
+        }
+        return 'fault-unclassified code=' . ($code !== null ? (string) $code : 'unknown') . ' len=' . strlen($rawFault);
+    }
+
+    private static function classifyTransportFailure($transport)
+    {
+        return preg_match('/^[a-z0-9][a-z0-9-]{0,63}$/D', $transport) === 1
+            ? $transport : 'transport-error';
+    }
+
+    private static function classifyRpcFailure($faultString)
+    {
+        if ($faultString === 'rpc-response-unavailable') {
+            return 'rpc-response-unavailable';
+        }
+        if (strpos($faultString, 'Refused:') === 0) {
+            return 'rpc-request-refused';
+        }
+        if (preg_match('/^rpc-[a-z0-9][a-z0-9-]{0,63}$/D', $faultString) === 1) {
+            return $faultString;
+        }
+        return 'rpc-failed';
+    }
+
+    private static function executeBranch($hash, $condStr, $trueBody, $falseBody, $allowedReplies, &$detail = null)
+    {
+        $detail = null;
         if (!self::isValidHash($hash) || $condStr === null || !is_array($allowedReplies)) {
-            return self::UNKNOWN;
+            return self::invalidArguments($detail);
         }
         $cmd = new rXMLRPCCommand('branch', [$hash, $condStr, $trueBody, $falseBody]);
         $req = new rXMLRPCRequest([$cmd]);
         $req->important = false;
-        if (!$req->success() || $req->fault || !is_array($req->val) || count($req->val) !== 1) {
+        if (!$req->success() || $req->fault) {
+            $transport = is_string($req->transportFailure) && $req->transportFailure !== ''
+                ? $req->transportFailure : null;
+            $rawFault = is_string($req->rawFaultString) && trim($req->rawFaultString) !== ''
+                ? trim($req->rawFaultString) : null;
+            $faultString = is_string($req->faultString) && trim($req->faultString) !== ''
+                ? trim($req->faultString) : null;
+            if ($transport !== null) {
+                $detail = ['kind' => 'transport', 'summary' => self::classifyTransportFailure($transport)];
+            } elseif ($req->fault && $rawFault !== null) {
+                $faultCode = is_array($req->val) && isset($req->val[0])
+                    ? RuTrackerRpcValue::canonicalSignedInt32($req->val[0]) : null;
+                $detail = [
+                    'kind' => 'fault',
+                    'summary' => self::classifyFault($rawFault, $faultCode),
+                ];
+            } elseif ($faultString !== null) {
+                $detail = ['kind' => 'rpc-failure', 'summary' => self::classifyRpcFailure($faultString)];
+            } else {
+                $detail = ['kind' => 'rpc-failure', 'summary' => 'rpc-failed'];
+            }
+            return self::UNKNOWN;
+        }
+        if (!is_array($req->val) || count($req->val) !== 1) {
+            $detail = [
+                'kind' => 'reply',
+                'summary' => 'unexpected-value-count=' . (is_array($req->val) ? count($req->val) : gettype($req->val)),
+            ];
             return self::UNKNOWN;
         }
         $sentinel = $req->val[0];
         if (!is_string($sentinel) || !array_key_exists($sentinel, $allowedReplies)) {
+            $detail = [
+                'kind' => 'reply',
+                'summary' => is_string($sentinel)
+                    ? 'unexpected-reply len=' . strlen($sentinel)
+                    : 'unexpected-reply-type=' . gettype($sentinel),
+            ];
             return self::UNKNOWN;
         }
         return $allowedReplies[$sentinel];

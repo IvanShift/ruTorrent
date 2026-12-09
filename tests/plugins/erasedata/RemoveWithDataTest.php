@@ -6452,7 +6452,7 @@ class RemoveWithDataTest extends TestCase
                 $kind . ' transition executes at the final unlink seam',
             );
             $this->assertTrue(in_array(
-                'erasedata: cleanup retained ' . $oldHash . ' unsafe-path',
+                'erasedata: cleanup retained ' . $oldHash . ' successor-changing',
                 $this->collectorLogs($output),
                 true,
             ), $kind . ' is retained as changed successor identity');
@@ -6486,7 +6486,7 @@ class RemoveWithDataTest extends TestCase
         );
         $this->assertTrue(is_file($new), 'the successor transition executes before any OLD unlink');
         $this->assertTrue(in_array(
-            'erasedata: cleanup retained ' . $oldHash . ' unsafe-path',
+            'erasedata: cleanup retained ' . $oldHash . ' successor-changing',
             $this->collectorLogs($output),
             true,
         ), 'the batched final guard reports changed successor identity');
@@ -6566,7 +6566,7 @@ class RemoveWithDataTest extends TestCase
             $this->assertTrue($kind === 'alias-to-distinct' ? is_file($new) && file_get_contents($new) === 'distinct'
                 : !file_exists($new) && !is_link($new), $kind . ' transition executes before alias completion');
             $this->assertTrue(in_array(
-                'erasedata: cleanup retained ' . $oldHash . ' unsafe-path',
+                'erasedata: cleanup retained ' . $oldHash . ' successor-changing',
                 $this->collectorLogs($output),
                 true,
             ), $kind . ' is retained as changed successor identity');
@@ -21262,9 +21262,15 @@ class RemoveWithDataTest extends TestCase
                 strpos($wakes[0]['argv'][3] ?? '', "/update.php' 'rutorrent' 'rearm' ") !== false,
                 'the wake targets the guarded CLI and exact profile',
             );
-            $this->assertTrue(
-                strpos(implode("\n", FileUtil::$log), 'consequence=startup-recovery-retry-scheduled') !== false,
-                'the startup diagnostic identifies the accepted one-shot wake',
+            $this->assertSame(
+                [],
+                FileUtil::$log,
+                'a confirmed one-shot startup retry is self-healing and emits no log noise',
+            );
+            $this->assertSame(
+                'rearm-state-busy',
+                erasedataAdmissionRefusalReason(),
+                'the internal refusal reason still records lock contention',
             );
         } finally {
             erasedataReleaseDrainStateLock($held);

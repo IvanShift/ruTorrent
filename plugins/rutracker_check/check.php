@@ -656,11 +656,7 @@ class ruTrackerChecker
         if (!self::isPluginReplacementMarker($marker) || self::decodeInheritance($record) === null) {
             return(null);
         }
-        $read = new rXMLRPCRequest([
-            new rXMLRPCCommand(getCmd('d.get_custom'), [$hash, self::REPLACEMENT_MARKER_KEY]),
-            new rXMLRPCCommand(getCmd('d.get_custom'), [$hash, self::INHERIT_KEY]),
-            new rXMLRPCCommand(getCmd('d.get_custom'), [$hash, self::REUSE_KEY]),
-        ]);
+        $read = new rXMLRPCRequest(self::replacementOwnershipCommands($hash));
         $read->important = false;
         if (!$read->success() || $read->fault || !is_array($read->val) || count($read->val) !== 3
             || $read->val[0] !== $marker || $read->val[1] !== $record || !is_string($read->val[2])) {
@@ -701,8 +697,10 @@ class ruTrackerChecker
         $hash,
         $marker = null,
         $record = null,
-        $expectedValues = []
+        $expectedValues = [],
+        &$detail = null
     ) {
+        $detail = null;
         if ($marker === null || $record === null
             || (string) $marker === '' || (string) $record === '') {
             return(false);
@@ -712,6 +710,8 @@ class ruTrackerChecker
             (string) $marker,
             (string) $record,
             $expectedValues,
+            false,
+            $detail,
         ) === RuTrackerAtomicOwnership::ACTED);
     }
 
@@ -1037,6 +1037,7 @@ class ruTrackerChecker
                     return self::STE_ERROR;
                 }
                 if ($reconciled === 'committed') {
+                    $keysRetained = false;
                     if ($stagedState !== 0 || $stagedOpen !== 0) {
                         if (self::clearReplacementRecord(
                             $newHash,
@@ -1053,7 +1054,10 @@ class ruTrackerChecker
                         $stagedRecord['run']['started'],
                         (string) $markerReq->val[0],
                         $rawStagedRecord,
-                    )) {
+                        true,
+                        false,
+                        $keysRetained,
+                    ) && !$keysRetained) {
                         self::logReplacementComplete($hash, $newHash);
                     }
                     self::clearLocalRefusal($hash, $newHash);
@@ -1507,6 +1511,7 @@ class ruTrackerChecker
             }
         }
 
+        $keysRetained = false;
         $activated = self::activateReplacement(
             $newHash,
             $wasOpen,
@@ -1515,6 +1520,7 @@ class ruTrackerChecker
             $stagedRecordStr,
             $closeTransaction,
             $reuse !== null,
+            $keysRetained,
         );
         // The transaction is closed only once the daemon has been seen in the
         // intended state. An unconfirmed activation keeps both keys, so the
@@ -1527,7 +1533,7 @@ class ruTrackerChecker
             self::logCleanupFailure('targeted obsolete cleanup kick failed for ' . $hash
                 . '; the published job remains scheduled for retry');
         }
-        if ($activated && $closeTransaction) {
+        if ($activated && $closeTransaction && !$keysRetained) {
             self::logReplacementComplete($hash, $newHash, $reuse !== null);
         }
         self::clearLocalRefusal($hash, $newHash);
@@ -3012,6 +3018,36 @@ class ruTrackerChecker
         return($status === RuTrackerAtomicOwnership::ACTED);
     }
 
+    private static function replacementOwnershipCommands($hash)
+    {
+        return([
+            new rXMLRPCCommand(getCmd('d.get_custom'), [$hash, self::REPLACEMENT_MARKER_KEY]),
+            new rXMLRPCCommand(getCmd('d.get_custom'), [$hash, self::INHERIT_KEY]),
+            new rXMLRPCCommand(getCmd('d.get_custom'), [$hash, self::REUSE_KEY]),
+        ]);
+    }
+
+    private static function confirmActivatedOwnedReplacement($hash, $wasStarted, $marker, $record)
+    {
+        $commands = self::replacementOwnershipCommands($hash);
+        $commands[] = new rXMLRPCCommand(getCmd('d.get_state'), $hash);
+        $commands[] = new rXMLRPCCommand(getCmd('d.is_open'), $hash);
+        $read = new rXMLRPCRequest($commands);
+        $read->important = false;
+        if (!$read->success() || $read->fault || !is_array($read->val) || count($read->val) !== 5) {
+            return(false);
+        }
+        if ($read->val[0] !== $marker || $read->val[1] !== $record || $read->val[2] !== '') {
+            return(false);
+        }
+        $state = RuTrackerRpcValue::canonicalNonnegativeInteger($read->val[3]);
+        $open = RuTrackerRpcValue::canonicalNonnegativeInteger($read->val[4]);
+        if (!in_array($state, [0, 1], true) || !in_array($open, [0, 1], true)) {
+            return(false);
+        }
+        return($wasStarted ? $state === 1 : $open === 1);
+    }
+
     // Runs after the commit point: failures are logged and the replacement is
     // left stopped rather than reported as a failed check.
     private static function activateReplacement(
@@ -3021,10 +3057,25 @@ class ruTrackerChecker
         $marker = null,
         $record = null,
         $closeTransaction = true,
-        $reused = false
+        $reused = false,
+        &$keysRetained = false
     ) {
+        $keysRetained = false;
         if ($reused) {
-            return(!$closeTransaction || self::clearReplacementRecord($hash, $marker, $record));
+            if (!$closeTransaction) {
+                return(true);
+            }
+            $detail = null;
+            if (self::clearReplacementRecord($hash, $marker, $record, [], $detail)) {
+                return(true);
+            }
+            if (RuTrackerAtomicOwnership::isRetrackersMarkerProtectionFault($detail)) {
+                $keysRetained = true;
+                self::logDebug("activateReplacement: replacement keys for " . $hash
+                    . " retained for sweep while retrackers original claim is active (reused)");
+                return(true);
+            }
+            return(false);
         }
         if (!$wasOpen && !$wasStarted) {
             // Deliberate: a torrent the user had stopped must not be
@@ -3039,12 +3090,23 @@ class ruTrackerChecker
             if (!$closeTransaction) {
                 return(true);
             }
-            return(self::clearReplacementRecord(
+            $detail = null;
+            if (self::clearReplacementRecord(
                 $hash,
                 $marker,
                 $record,
                 ['state' => 0, 'is_open' => 0],
-            ));
+                $detail,
+            )) {
+                return(true);
+            }
+            if (RuTrackerAtomicOwnership::isRetrackersMarkerProtectionFault($detail)) {
+                $keysRetained = true;
+                self::logDebug("activateReplacement: replacement keys for " . $hash
+                    . " retained for sweep while retrackers original claim is active (stopped)");
+                return(true);
+            }
+            return(false);
         }
         if ($marker === null || $record === null
             || (string) $marker === '' || (string) $record === '') {
@@ -3056,6 +3118,7 @@ class ruTrackerChecker
             self::REUSE_KEY => '',
         ];
         $expectedValues = ['state' => 0, 'is_open' => 0];
+        $detail = null;
         $status = $closeTransaction
             ? RuTrackerAtomicOwnership::runState(
                 $hash,
@@ -3063,10 +3126,41 @@ class ruTrackerChecker
                 $wasStarted,
                 $expectedValues,
                 [self::INHERIT_KEY => '', self::REPLACEMENT_MARKER_KEY => ''],
+                $detail,
             )
-            : RuTrackerAtomicOwnership::runState($hash, $expectedCustoms, $wasStarted, $expectedValues);
+            : RuTrackerAtomicOwnership::runState(
+                $hash,
+                $expectedCustoms,
+                $wasStarted,
+                $expectedValues,
+                [],
+                $detail,
+            );
         if ($status === RuTrackerAtomicOwnership::ACTED) {
             return(true);
+        }
+        // Native rTorrent refuses clearing checker_marker_key() keys (including
+        // chk-replaces and chk-replacement) while retrackers holds an original
+        // preclaim on the newly loaded successor, even after d.open and d.start
+        // succeeded inside the same branch. Confirm the exact owned row's run
+        // state read-only; sweepReplacements retires the keys once retrackers
+        // releases its claim.
+        if ($closeTransaction
+            && $status === RuTrackerAtomicOwnership::UNKNOWN
+            && RuTrackerAtomicOwnership::isRetrackersMarkerProtectionFault($detail)
+            && self::confirmActivatedOwnedReplacement($hash, $wasStarted, (string) $marker, (string) $record)) {
+            $keysRetained = true;
+            self::logDebug("activateReplacement: activation of " . $hash
+                . " confirmed (" . ($wasStarted ? "started" : "open")
+                . "); replacement keys retained for sweep while retrackers original claim is active");
+            return(true);
+        }
+        $detailSuffix = '';
+        if ($status === RuTrackerAtomicOwnership::UNKNOWN) {
+            $formatted = RuTrackerAtomicOwnership::formatDiagnosticDetail($detail);
+            if ($formatted !== '') {
+                $detailSuffix = ', ' . $formatted;
+            }
         }
         // One line per outcome. A SKIPPED used to log both "Skipped" and
         // "Could not confirm" for the same status, which reads as a
@@ -3075,8 +3169,8 @@ class ruTrackerChecker
         // matches, anything else is an attempt whose result was not readable.
         self::logDebug("activateReplacement: activation of " . $hash
             . ($status === RuTrackerAtomicOwnership::SKIPPED
-                ? " was skipped: the row no longer carries the expected ownership or run state"
-                : " could not be confirmed"));
+                ? " was skipped (status=" . $status . "): the row no longer carries the expected ownership or run state"
+                : " could not be confirmed (status=" . $status . $detailSuffix . ")"));
         return(false);
     }
 

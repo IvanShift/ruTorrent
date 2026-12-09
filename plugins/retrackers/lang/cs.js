@@ -17,6 +17,7 @@
  theUILang.retrackersSuppress	= "Neoznamovat odpovídajícím trackerům";
  theUILang.retrackersSuppressPatterns	= "Vzory URL trackerů k potlačení";
  theUILang.retrackersSuppressFailed	= "Potlačení trackerů se nepodařilo použít.";
+ theUILang.retrackersSuppressAmbiguous	= "Některé kopie stejného trackeru jsou zapnuté a jiné vypnuté. Podrobnosti najdete v protokolu. Vypněte všechny kopie, nebo odstraňte duplicitu či upravte vzory potlačení.";
  theUILang.retrackersSuppressBusy	= "Retrackers právě aktualizuje torrenty; nastavení nebylo uloženo. Zkuste to za chvíli znovu.";
  theUILang.retrackersSettingsBusy	= "Právě probíhá jiné ukládání nastavení Retrackers; nastavení nebylo uloženo. Zkuste to za chvíli znovu.";
  theUILang.retrackersSuppressRestart	= "Po restartu rTorrentu se torrenty přidané před dalším otevřením ruTorrentu nebo před spuštěním php/initplugins.php, pokud jej spouští rTorrent, do té doby ohlašují odpovídajícím trackerům.";

@@ -10112,6 +10112,376 @@ class CheckerTest
         }
     }
 
+    public function testActivateReplacementLogsStatusAndClassifiedUnknownDetail()
+    {
+        $hash = self::NEW_HASH;
+        $marker = self::PLUGIN_MARKER;
+        $record = self::OLD_HASH . '-started-1786899620';
+
+        // 1. UNCONFIRMED logs status=unconfirmed without fault/reply noise.
+        $this->resetFakes();
+        rXMLRPCRequest::queue('branch', true, false, [RuTrackerAtomicOwnership::SENTINEL_UNCONFIRMED]);
+        $this->withDebugLog(function () use ($hash, $marker, $record) {
+            strictAssertSame(
+                false,
+                strictInvoke('ruTrackerChecker', 'activateReplacement', [$hash, true, true, $marker, $record]),
+                'UNCONFIRMED returns false',
+            );
+        });
+        $lines = array_values(array_filter(FileUtil::$log, function ($line) {
+            return strpos($line, 'rutracker_check: activateReplacement: ') === 0;
+        }));
+        strictAssertSame(1, count($lines), 'UNCONFIRMED logs one line');
+        strictAssertTrue(strpos($lines[0], 'status=unconfirmed') !== false, 'UNCONFIRMED names status: ' . $lines[0]);
+
+        // 2a. Known stop-claim fault logs classified token fault=stop-claim without raw text.
+        $this->resetFakes();
+        rXMLRPCRequest::queue(
+            'branch',
+            true,
+            true,
+            ['-500'],
+            'stop claim: download is reserved for a file operation',
+        );
+        $this->withDebugLog(function () use ($hash, $marker, $record) {
+            strictAssertSame(
+                false,
+                strictInvoke('ruTrackerChecker', 'activateReplacement', [$hash, true, true, $marker, $record]),
+                'stop-claim fault returns false without readback',
+            );
+        });
+        strictAssertSame(1, count(rXMLRPCRequest::$requests), 'non-RR fault performs no readback');
+        $lines = array_values(array_filter(FileUtil::$log, function ($line) {
+            return strpos($line, 'rutracker_check: activateReplacement: ') === 0;
+        }));
+        strictAssertSame(1, count($lines), 'stop-claim UNKNOWN logs one line');
+        strictAssertTrue(
+            strpos($lines[0], 'could not be confirmed (status=unknown, fault=stop-claim)') !== false,
+            'stop-claim UNKNOWN names classified token: ' . $lines[0],
+        );
+
+        // 2b. Unclassified fault carrying pk=, uk%3D, path and URL never leaks raw text.
+        $secretFault = 'error /data/downloads/Private/a.mkv https://bt2.t-ru.org/ann?pk=0a1b2c3d4e&uk%3DK0I5ZrJ6If1 ' . $marker;
+        $this->resetFakes();
+        rXMLRPCRequest::queue('branch', true, true, ['-500'], $secretFault);
+        $this->withDebugLog(function () use ($hash, $marker, $record) {
+            strictAssertSame(
+                false,
+                strictInvoke('ruTrackerChecker', 'activateReplacement', [$hash, true, true, $marker, $record]),
+                'unclassified fault returns false without readback',
+            );
+        });
+        $lines = array_values(array_filter(FileUtil::$log, function ($line) {
+            return strpos($line, 'rutracker_check: activateReplacement: ') === 0;
+        }));
+        strictAssertSame(1, count($lines), 'unclassified fault logs one line');
+        strictAssertTrue(
+            strpos($lines[0], 'status=unknown, fault=fault-unclassified code=-500 len=' . strlen($secretFault)) !== false,
+            'unclassified fault logs only code and len: ' . $lines[0],
+        );
+        foreach (['pk=', '0a1b2c3d4e', 'uk%3D', 'K0I5ZrJ6If1', '/data/downloads', 'bt2.t-ru.org', $marker] as $leak) {
+            strictAssertTrue(strpos($lines[0], $leak) === false, 'unclassified fault never leaks ' . $leak . ': ' . $lines[0]);
+        }
+
+        // 3. UNKNOWN with unexpected reply logs only length -- never raw reply text.
+        $secretReply = '0RUT_ATOMIC_ACTED /data/secret/a.mkv https://bt2.t-ru.org/ann?pk=LEAK1&uk%3DLEAK2 ' . $marker;
+        $this->resetFakes();
+        rXMLRPCRequest::queue('branch', true, false, [$secretReply]);
+        $this->withDebugLog(function () use ($hash, $marker, $record) {
+            strictAssertSame(
+                false,
+                strictInvoke('ruTrackerChecker', 'activateReplacement', [$hash, true, true, $marker, $record]),
+                'unexpected reply returns false',
+            );
+        });
+        $lines = array_values(array_filter(FileUtil::$log, function ($line) {
+            return strpos($line, 'rutracker_check: activateReplacement: ') === 0;
+        }));
+        strictAssertSame(1, count($lines), 'reply UNKNOWN logs one line');
+        strictAssertTrue(
+            strpos($lines[0], 'status=unknown, reply=unexpected-reply len=' . strlen($secretReply)) !== false,
+            'reply UNKNOWN logs only length: ' . $lines[0],
+        );
+        foreach (['RUT_ATOMIC', 'LEAK1', 'LEAK2', 'bt2.t-ru.org', '/data/secret', $marker] as $leak) {
+            strictAssertTrue(strpos($lines[0], $leak) === false, 'reply UNKNOWN never leaks ' . $leak . ': ' . $lines[0]);
+        }
+
+        // 4. SKIPPED stays a refusal naming status=skipped.
+        $this->resetFakes();
+        rXMLRPCRequest::queue('branch', true, false, [RuTrackerAtomicOwnership::SENTINEL_SKIPPED]);
+        $this->withDebugLog(function () use ($hash, $marker, $record) {
+            strictAssertSame(
+                false,
+                strictInvoke('ruTrackerChecker', 'activateReplacement', [$hash, true, true, $marker, $record]),
+                'SKIPPED remains a refusal',
+            );
+        });
+        strictAssertSame(1, count(rXMLRPCRequest::$requests), 'SKIPPED performs no readback');
+        $lines = array_values(array_filter(FileUtil::$log, function ($line) {
+            return strpos($line, 'rutracker_check: activateReplacement: ') === 0;
+        }));
+        strictAssertSame(1, count($lines), 'SKIPPED logs one line');
+        strictAssertTrue(
+            strpos($lines[0], 'was skipped') !== false && strpos($lines[0], 'status=skipped') !== false,
+            'SKIPPED names status: ' . $lines[0],
+        );
+    }
+
+    public function testActivateReplacementConfirmsStartedAndOpenWhenRetrackersClaimProtectsMarkerClear()
+    {
+        $rrFault = 'RR original claim protects checker marker; use native finish.';
+        $readKey = implode('|', [
+            getCmd('d.get_custom'),
+            getCmd('d.get_custom'),
+            getCmd('d.get_custom'),
+            getCmd('d.get_state'),
+            getCmd('d.is_open'),
+        ]);
+
+        // Happy paths through createTorrent(): both started (1,1) and open-only (0,1).
+        foreach ([
+            'started' => ['started' => 1, 'open' => 1, 'readState' => '1', 'readOpen' => '1'],
+            'open-only' => ['started' => 0, 'open' => 1, 'readState' => '0', 'readOpen' => '1'],
+        ] as $label => $case) {
+            $this->resetFakes();
+            $this->stageHappyReplacement(sys_get_temp_dir(), $case['started'], $case['open']);
+            $capturedMarker = null;
+            $capturedRecord = null;
+            rXMLRPCRequest::queue('branch', true, true, ['-500'], $rrFault);
+            rXMLRPCRequest::queue($readKey, true, false, function () use (&$capturedMarker, &$capturedRecord, $case) {
+                $branches = rXMLRPCRequest::requestsFor('branch');
+                $cond = $branches[count($branches) - 1]['commands'][0]->params[1];
+                preg_match('/chk-replacement,cat=([0-9a-f]{32})/', $cond, $m);
+                preg_match('/chk-replaces,cat=([0-9A-F]{40}-[a-z]+-[0-9]+)/', $cond, $r);
+                $capturedMarker = $m[1];
+                $capturedRecord = $r[1];
+                return [$capturedMarker, $capturedRecord, '', $case['readState'], $case['readOpen']];
+            });
+            $this->withDebugLog(function () use ($label) {
+                strictAssertSame(
+                    null,
+                    ruTrackerChecker::createTorrent(checkerParsed('new-torrent'), self::OLD_HASH),
+                    $label . ': replacement commits cleanly when activation is confirmed under RR claim',
+                );
+            });
+            $log = implode("\n", FileUtil::$log);
+            strictAssertTrue(
+                strpos($log, 'could not be confirmed') === false,
+                $label . ': confirmed activation does not log false could not be confirmed: ' . $log,
+            );
+            strictAssertTrue(
+                strpos($log, 'activation was not confirmed') === false,
+                $label . ': createTorrent does not log false activation was not confirmed: ' . $log,
+            );
+            strictAssertTrue(
+                strpos($log, 'replacement keys retained for sweep') !== false,
+                $label . ': log notes keys retained for sweep: ' . $log,
+            );
+            strictAssertTrue(
+                strpos($log, 'replacement complete') === false,
+                $label . ': replacement complete is deferred until sweep retires the retained keys: ' . $log,
+            );
+        }
+
+        // Fail-closed guards: mismatched ownership, still-stopped state, noncanonical state,
+        // failed readback, or closeTransaction=false must remain unconfirmed.
+        $hash = self::NEW_HASH;
+        $marker = self::PLUGIN_MARKER;
+        $record = self::OLD_HASH . '-started-1786899620';
+        $badReadbacks = [
+            'state still 0 for started' => [true, true, false, [$marker, $record, '', '0', '1']],
+            'open still 0 for open-only' => [false, true, false, [$marker, $record, '', '0', '0']],
+            'wrong marker' => [true, true, false, [str_repeat('f', 32), $record, '', '1', '1']],
+            'wrong record' => [true, true, false, [$marker, str_repeat('F', 40) . '-started-1786899620', '', '1', '1']],
+            'nonempty reuse' => [true, true, false, [$marker, $record, $marker, '1', '1']],
+            'noncanonical state' => [true, true, false, [$marker, $record, '', '01', '1']],
+            'readback fault' => [true, true, true, []],
+            'readback transport failure' => [true, false, false, []],
+        ];
+        foreach ($badReadbacks as $label => $bad) {
+            $this->resetFakes();
+            rXMLRPCRequest::queue('branch', true, true, ['-500'], $rrFault);
+            rXMLRPCRequest::queue($readKey, $bad[1], $bad[2], $bad[3]);
+            $this->withDebugLog(function () use ($hash, $marker, $record, $bad, $label) {
+                strictAssertSame(
+                    false,
+                    strictInvoke('ruTrackerChecker', 'activateReplacement', [$hash, true, $bad[0], $marker, $record]),
+                    $label . ': fails closed',
+                );
+            });
+            $log = implode("\n", FileUtil::$log);
+            strictAssertTrue(
+                strpos($log, 'could not be confirmed (status=unknown, fault=rr-original-claim)') !== false,
+                $label . ': logs unconfirmed with status=unknown and classified rr-original-claim: ' . $log,
+            );
+        }
+
+        // closeTransaction=false sent no marker clear, so RR marker fault cannot confirm.
+        $this->resetFakes();
+        rXMLRPCRequest::queue('branch', true, true, ['-500'], $rrFault);
+        $this->withDebugLog(function () use ($hash, $marker, $record) {
+            strictAssertSame(
+                false,
+                strictInvoke('ruTrackerChecker', 'activateReplacement', [$hash, true, true, $marker, $record, false]),
+                'closeTransaction=false never confirms on RR marker fault',
+            );
+        });
+        strictAssertSame(1, count(rXMLRPCRequest::$requests), 'closeTransaction=false issues no readback');
+    }
+
+    public function testStoppedAndReusedActivationRetainKeysForSweepUnderRetrackersClaim()
+    {
+        $rrFault = RuTrackerAtomicOwnership::FAULT_RR_ORIGINAL_CLAIM_CHECKER_MARKER;
+
+        // 1. Stopped predecessor through createTorrent(): RR fault on clearReplacementRecord
+        // must report keys retained for sweep, not false "activation was not confirmed" or early completion.
+        $this->resetFakes();
+        $this->stageHappyReplacement(sys_get_temp_dir(), 0, 0);
+        rXMLRPCRequest::queue('branch', true, true, ['-500'], $rrFault);
+        $this->withDebugLog(function () {
+            strictAssertSame(
+                null,
+                ruTrackerChecker::createTorrent(checkerParsed('new-torrent'), self::OLD_HASH),
+                'stopped replacement commits cleanly under RR original claim',
+            );
+        });
+        $log = implode("\n", FileUtil::$log);
+        strictAssertTrue(
+            strpos($log, 'activation was not confirmed') === false,
+            'stopped replacement under RR claim does not log false activation was not confirmed: ' . $log,
+        );
+        strictAssertTrue(
+            strpos($log, 'retained for sweep while retrackers original claim is active (stopped)') !== false,
+            'stopped replacement logs keys retained for sweep: ' . $log,
+        );
+        strictAssertTrue(
+            strpos($log, 'replacement complete') === false,
+            'stopped replacement defers replacement complete until sweep: ' . $log,
+        );
+
+        // 1b. Stopped predecessor with non-RR failures (transport error or another fault):
+        // must NOT claim keys retained for RR; activateReplacement returns false, keysRetained=false,
+        // and createTorrent logs "activation was not confirmed".
+        $hash = self::NEW_HASH;
+        $marker = self::PLUGIN_MARKER;
+        $record = self::OLD_HASH . '-stopped-1786899620';
+        $nonRrCases = [
+            'transport connect-failed' => [false, false, [], null, 'connect-failed'],
+            'fault info-hash-not-found' => [true, true, ['-500'], 'invalid parameters: info-hash not found', null],
+        ];
+        foreach ($nonRrCases as $label => $queued) {
+            $this->resetFakes();
+            $this->stageHappyReplacement(sys_get_temp_dir(), 0, 0);
+            rXMLRPCRequest::queue('branch', $queued[0], $queued[1], $queued[2], $queued[3], $queued[4]);
+            $this->withDebugLog(function () use ($label) {
+                strictAssertSame(
+                    null,
+                    ruTrackerChecker::createTorrent(checkerParsed('new-torrent'), self::OLD_HASH),
+                    'stopped ' . $label . ': committed replacement still returns null',
+                );
+            });
+            $log = implode("\n", FileUtil::$log);
+            strictAssertTrue(
+                strpos($log, 'activation was not confirmed') !== false,
+                'stopped ' . $label . ': createTorrent logs activation was not confirmed: ' . $log,
+            );
+            strictAssertTrue(
+                strpos($log, 'retained for sweep while retrackers original claim is active') === false,
+                'stopped ' . $label . ': must not blame retrackers original claim: ' . $log,
+            );
+            strictAssertTrue(
+                strpos($log, 'replacement complete') === false,
+                'stopped ' . $label . ': must not log replacement complete: ' . $log,
+            );
+
+            $this->resetFakes();
+            rXMLRPCRequest::queue('branch', $queued[0], $queued[1], $queued[2], $queued[3], $queued[4]);
+            $keysRetained = true;
+            $this->withDebugLog(function () use ($hash, $marker, $record, &$keysRetained, $label) {
+                strictAssertSame(
+                    false,
+                    strictInvoke('ruTrackerChecker', 'activateReplacement', [$hash, false, false, $marker, $record, true, false, &$keysRetained]),
+                    'stopped ' . $label . ': activateReplacement returns false',
+                );
+            });
+            strictAssertSame(false, $keysRetained, 'stopped ' . $label . ': keysRetained stays false');
+        }
+
+        // 2. Reused successor branch in activateReplacement(): RR fault retains keys for sweep;
+        // SKIPPED and non-RR UNKNOWN failures (transport or other fault) stay false with keysRetained=false.
+        $record = self::OLD_HASH . '-started-1786899620';
+
+        $this->resetFakes();
+        rXMLRPCRequest::queue('branch', true, true, ['-500'], $rrFault);
+        $keysRetained = false;
+        $this->withDebugLog(function () use ($hash, $marker, $record, &$keysRetained) {
+            strictAssertSame(
+                true,
+                strictInvoke('ruTrackerChecker', 'activateReplacement', [$hash, true, true, $marker, $record, true, true, &$keysRetained]),
+                'reused activation confirms under RR original claim',
+            );
+        });
+        strictAssertSame(true, $keysRetained, 'reused branch marks keysRetained=true on RR fault');
+        $log = implode("\n", FileUtil::$log);
+        strictAssertTrue(
+            strpos($log, 'retained for sweep while retrackers original claim is active (reused)') !== false,
+            'reused branch logs keys retained for sweep: ' . $log,
+        );
+
+        $reusedRefusals = array_merge(
+            ['SKIPPED' => [true, false, [RuTrackerAtomicOwnership::SENTINEL_SKIPPED], null, null]],
+            $nonRrCases,
+        );
+        foreach ($reusedRefusals as $label => $queued) {
+            $this->resetFakes();
+            rXMLRPCRequest::queue('branch', $queued[0], $queued[1], $queued[2], $queued[3], $queued[4]);
+            $keysRetained = true;
+            $this->withDebugLog(function () use ($hash, $marker, $record, &$keysRetained, $label) {
+                strictAssertSame(
+                    false,
+                    strictInvoke('ruTrackerChecker', 'activateReplacement', [$hash, true, true, $marker, $record, true, true, &$keysRetained]),
+                    'reused ' . $label . ': activateReplacement returns false',
+                );
+            });
+            strictAssertSame(false, $keysRetained, 'reused ' . $label . ': keysRetained stays false');
+            $log = implode("\n", FileUtil::$log);
+            strictAssertTrue(
+                strpos($log, 'retained for sweep while retrackers original claim is active') === false,
+                'reused ' . $label . ': must not blame retrackers original claim: ' . $log,
+            );
+        }
+
+        // 3. Reconcile committed path ($exists === true, committed, staged stopped):
+        // RR fault confirms activation read-only and must NOT emit premature replacement complete.
+        $readKey = implode('|', [
+            getCmd('d.get_custom'),
+            getCmd('d.get_custom'),
+            getCmd('d.get_custom'),
+            getCmd('d.get_state'),
+            getCmd('d.is_open'),
+        ]);
+        $this->resetFakes();
+        $this->queueExistingGeneration(0, 0, false);
+        rXMLRPCRequest::queue('branch', true, true, ['-500'], $rrFault);
+        rXMLRPCRequest::queue($readKey, true, false, [self::PLUGIN_MARKER, self::OLD_HASH . '-started-1787587200', '', '1', '1']);
+        $this->withDebugLog(function () {
+            strictAssertSame(
+                null,
+                ruTrackerChecker::createTorrent(checkerParsed('new-torrent'), self::OLD_HASH),
+                'committed reconcile confirms activation under RR claim',
+            );
+        });
+        $log = implode("\n", FileUtil::$log);
+        strictAssertTrue(
+            strpos($log, 'replacement keys retained for sweep') !== false,
+            'committed reconcile logs keys retained for sweep: ' . $log,
+        );
+        strictAssertTrue(
+            strpos($log, 'replacement complete') === false,
+            'committed reconcile does not emit premature replacement complete while keys are retained: ' . $log,
+        );
+    }
+
 
     private static function queueStateRead($ok, $fault, $values = [])
     {

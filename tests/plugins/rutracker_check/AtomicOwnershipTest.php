@@ -984,4 +984,132 @@ $suite->test('RuTrackerReplacementRecord::encode rejects invalid or non-40-hex h
     }
 });
 
+$suite->test('runState and closeReplacement classify UNKNOWN detail without leaking daemon text', function () use ($validHash, $validMarker, $validRecord) {
+    $customs = ['chk-replacement' => $validMarker, 'chk-replaces' => $validRecord];
+
+    // ACTED / SKIPPED / UNCONFIRMED clear detail.
+    foreach ([
+        RuTrackerAtomicOwnership::SENTINEL_ACTED => RuTrackerAtomicOwnership::ACTED,
+        RuTrackerAtomicOwnership::SENTINEL_SKIPPED => RuTrackerAtomicOwnership::SKIPPED,
+        RuTrackerAtomicOwnership::SENTINEL_UNCONFIRMED => RuTrackerAtomicOwnership::UNCONFIRMED,
+    ] as $sentinel => $expected) {
+        rXMLRPCRequest::reset();
+        rXMLRPCRequest::queue('branch', true, false, [$sentinel]);
+        $detail = 'stale';
+        $status = RuTrackerAtomicOwnership::runState($validHash, $customs, true, ['state' => 0, 'is_open' => 0], [], $detail);
+        strictAssertSame($expected, $status, 'sentinel maps to ' . $expected);
+        strictAssertSame(null, $detail, 'non-UNKNOWN clears detail');
+    }
+
+    // Known native/rTorrent faults map to fixed classified tokens.
+    $knownFaults = [
+        ['RR original claim protects checker marker; use native finish.', ['-500'], 'fault=rr-original-claim', true],
+        ['stop claim: checker marker write refused during file operation', ['-500'], 'fault=stop-claim', false],
+        ['stop claim: download is reserved for a file operation', ['-500'], 'fault=stop-claim', false],
+        ['invalid parameters: info-hash not found', ['-500'], 'fault=info-hash-not-found', false],
+        ['Could not find info-hash.', ['-501'], 'fault=info-hash-not-found', false],
+        ['The download was erased by an earlier command.', ['-500'], 'fault=download-erased', false],
+        ['Command "d.nonexistent" does not exist.', ['-503'], 'fault=unknown-command', false],
+        ['Exceeded max line length.', ['-500'], 'fault=max-line-length', false],
+        ['Method not marked safe', ['-507'], 'fault=rpc-unsafe-command', false],
+    ];
+    foreach ($knownFaults as $case) {
+        rXMLRPCRequest::reset();
+        rXMLRPCRequest::queue('branch', true, true, $case[1], $case[0]);
+        $detail = null;
+        $status = RuTrackerAtomicOwnership::runState($validHash, $customs, true, ['state' => 0, 'is_open' => 0], [], $detail);
+        strictAssertSame(RuTrackerAtomicOwnership::UNKNOWN, $status, 'fault maps to UNKNOWN: ' . $case[0]);
+        strictAssertSame($case[3], RuTrackerAtomicOwnership::isRetrackersMarkerProtectionFault($detail), 'RR marker classification: ' . $case[0]);
+        strictAssertSame($case[2], RuTrackerAtomicOwnership::formatDiagnosticDetail($detail), 'classified token: ' . $case[0]);
+    }
+
+    // closeReplacement() also propagates classified detail and recognizes the RR marker fault.
+    rXMLRPCRequest::reset();
+    rXMLRPCRequest::queue('branch', true, true, ['-500'], RuTrackerAtomicOwnership::FAULT_RR_ORIGINAL_CLAIM_CHECKER_MARKER);
+    $detail = 'stale';
+    $closeStatus = RuTrackerAtomicOwnership::closeReplacement($validHash, $validMarker, $validRecord, ['state' => 0, 'is_open' => 0], false, $detail);
+    strictAssertSame(RuTrackerAtomicOwnership::UNKNOWN, $closeStatus, 'closeReplacement fault maps to UNKNOWN');
+    strictAssertTrue(RuTrackerAtomicOwnership::isRetrackersMarkerProtectionFault($detail), 'closeReplacement exposes RR marker fault');
+    strictAssertSame('fault=rr-original-claim', RuTrackerAtomicOwnership::formatDiagnosticDetail($detail), 'closeReplacement formats rr-original-claim');
+
+    // Unclassified fault emits only code and byte length -- never pk=, uk%3D, URLs, paths, or daemon text.
+    $secretFault = 'error on /data/downloads/Private/file.mkv at https://bt2.t-ru.org/ann?pk=0a1b2c3d4e&uk%3DK0I5ZrJ6If1 ' . $validMarker;
+    rXMLRPCRequest::reset();
+    rXMLRPCRequest::queue('branch', true, true, ['-500'], $secretFault);
+    $detail = null;
+    RuTrackerAtomicOwnership::runState($validHash, $customs, true, ['state' => 0, 'is_open' => 0], [], $detail);
+    strictAssertSame(false, RuTrackerAtomicOwnership::isRetrackersMarkerProtectionFault($detail), 'unclassified fault is not RR marker fault');
+    $formatted = RuTrackerAtomicOwnership::formatDiagnosticDetail($detail);
+    strictAssertSame('fault=fault-unclassified code=-500 len=' . strlen($secretFault), $formatted, 'unclassified fault reports only code and length');
+    foreach (['bt2.t-ru.org', '0a1b2c3d4e', 'K0I5ZrJ6If1', '/data/downloads', 'Private', $validMarker] as $leak) {
+        strictAssertTrue(strpos($formatted, $leak) === false, 'unclassified fault never leaks ' . $leak);
+    }
+
+    // Unclassified fault without a numeric faultCode reports code=unknown.
+    rXMLRPCRequest::reset();
+    rXMLRPCRequest::queue('branch', true, true, [], $secretFault);
+    $detail = null;
+    RuTrackerAtomicOwnership::runState($validHash, $customs, true, ['state' => 0, 'is_open' => 0], [], $detail);
+    strictAssertSame('fault=fault-unclassified code=unknown len=' . strlen($secretFault), RuTrackerAtomicOwnership::formatDiagnosticDetail($detail), 'missing fault code reports unknown');
+
+    // Unexpected string reply reports only length -- never raw reply text, pk=, uk%3D, URLs, or paths.
+    $secretReply = '0RUT_ATOMIC_ACTED /data/secret/a.mkv https://bt2.t-ru.org/ann?pk=SECRET1&uk%3DSECRET2 ' . $validMarker;
+    rXMLRPCRequest::reset();
+    rXMLRPCRequest::queue('branch', true, false, [$secretReply]);
+    $detail = null;
+    $status = RuTrackerAtomicOwnership::runState($validHash, $customs, true, ['state' => 0, 'is_open' => 0], [], $detail);
+    strictAssertSame(RuTrackerAtomicOwnership::UNKNOWN, $status, 'unexpected string maps to UNKNOWN');
+    $formatted = RuTrackerAtomicOwnership::formatDiagnosticDetail($detail);
+    strictAssertSame('reply=unexpected-reply len=' . strlen($secretReply), $formatted, 'unexpected reply reports only length');
+    foreach (['RUT_ATOMIC', 'SECRET1', 'SECRET2', 'bt2.t-ru.org', '/data/secret', $validMarker] as $leak) {
+        strictAssertTrue(strpos($formatted, $leak) === false, 'unexpected reply never leaks ' . $leak);
+    }
+
+    // Unexpected value count, transport failure, and client-side RPC failure are classified.
+    rXMLRPCRequest::reset();
+    rXMLRPCRequest::queue('branch', true, false, []);
+    $detail = null;
+    RuTrackerAtomicOwnership::runState($validHash, $customs, true, ['state' => 0, 'is_open' => 0], [], $detail);
+    strictAssertSame('reply=unexpected-value-count=0', RuTrackerAtomicOwnership::formatDiagnosticDetail($detail), 'empty reply count is classified');
+
+    rXMLRPCRequest::reset();
+    rXMLRPCRequest::queue('branch', false, false, []);
+    $detail = null;
+    RuTrackerAtomicOwnership::runState($validHash, $customs, true, ['state' => 0, 'is_open' => 0], [], $detail);
+    strictAssertSame('rpc-failure=rpc-response-unavailable', RuTrackerAtomicOwnership::formatDiagnosticDetail($detail), 'unavailable RPC response is classified');
+
+    rXMLRPCRequest::reset();
+    rXMLRPCRequest::queue('branch', false, false, [], null, 'connect-failed');
+    $detail = null;
+    RuTrackerAtomicOwnership::runState($validHash, $customs, true, ['state' => 0, 'is_open' => 0], [], $detail);
+    strictAssertSame('transport=connect-failed', RuTrackerAtomicOwnership::formatDiagnosticDetail($detail), 'classified transport token is preserved');
+
+    rXMLRPCRequest::reset();
+    rXMLRPCRequest::queue('branch', false, false, [], null, 'unexpected https://leak.invalid/?pk=123');
+    $detail = null;
+    RuTrackerAtomicOwnership::runState($validHash, $customs, true, ['state' => 0, 'is_open' => 0], [], $detail);
+    strictAssertSame('transport=transport-error', RuTrackerAtomicOwnership::formatDiagnosticDetail($detail), 'non-token transport string collapses to transport-error');
+
+    // Client-side RPC failures: malformed wire XML, Refused: prefix, and arbitrary text never leak raw text.
+    rXMLRPCRequest::reset();
+    rXMLRPCRequest::queueRaw('branch', '<not-valid-xml>');
+    $detail = null;
+    $status = RuTrackerAtomicOwnership::runState($validHash, $customs, true, ['state' => 0, 'is_open' => 0], [], $detail);
+    strictAssertSame(RuTrackerAtomicOwnership::UNKNOWN, $status, 'malformed XML maps to UNKNOWN');
+    $formatted = RuTrackerAtomicOwnership::formatDiagnosticDetail($detail);
+    strictAssertTrue(strpos($formatted, 'rpc-failure=rpc-') === 0, 'malformed XML maps to classified rpc-failure: ' . $formatted);
+
+    strictAssertSame(
+        'rpc-request-refused',
+        strictInvoke('RuTrackerAtomicOwnership', 'classifyRpcFailure', ['Refused: not an rtorrent command name.']),
+        'Refused: client error maps to rpc-request-refused',
+    );
+    $rawRpcFailure = 'unexpected error https://bt2.t-ru.org/ann?pk=SECRET1&uk%3DSECRET2';
+    $classifiedRpcFailure = strictInvoke('RuTrackerAtomicOwnership', 'classifyRpcFailure', [$rawRpcFailure]);
+    strictAssertSame('rpc-failed', $classifiedRpcFailure, 'unrecognized RPC failure collapses to rpc-failed without leaking text');
+    foreach (['bt2.t-ru.org', 'SECRET1', 'SECRET2'] as $leak) {
+        strictAssertTrue(strpos($classifiedRpcFailure, $leak) === false, 'rpc-failure never leaks ' . $leak);
+    }
+});
+
 exit($suite->run());

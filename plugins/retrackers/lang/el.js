@@ -17,6 +17,7 @@
  theUILang.retrackersSuppress	= "Να μη γίνονται ανακοινώσεις στους αντίστοιχους trackers";
  theUILang.retrackersSuppressPatterns	= "Μοτίβα URL των trackers προς απενεργοποίηση";
  theUILang.retrackersSuppressFailed	= "Δεν ήταν δυνατή η εφαρμογή της απενεργοποίησης των trackers.";
+ theUILang.retrackersSuppressAmbiguous	= "Ορισμένα αντίγραφα του ίδιου tracker είναι ενεργοποιημένα και άλλα απενεργοποιημένα. Δείτε το αρχείο καταγραφής για λεπτομέρειες. Απενεργοποιήστε όλα τα αντίγραφα, αφαιρέστε το διπλότυπο ή αλλάξτε τα μοτίβα καταστολής.";
  theUILang.retrackersSuppressBusy	= "Το Retrackers ενημερώνει torrents αυτή τη στιγμή· οι ρυθμίσεις δεν αποθηκεύτηκαν. Δοκιμάστε ξανά σε λίγο.";
  theUILang.retrackersSettingsBusy	= "Βρίσκεται ήδη σε εξέλιξη μια άλλη αποθήκευση ρυθμίσεων του Retrackers· οι ρυθμίσεις δεν αποθηκεύτηκαν. Δοκιμάστε ξανά σε λίγο.";
  theUILang.retrackersSuppressRestart	= "Μετά από επανεκκίνηση του rTorrent, τα torrent που προστίθενται πριν ανοίξει ξανά το ruTorrent ή πριν εκτελεστεί το php/initplugins.php, αν το ξεκινά το rTorrent, στέλνουν ανακοινώσεις στους αντίστοιχους trackers μέχρι τότε.";

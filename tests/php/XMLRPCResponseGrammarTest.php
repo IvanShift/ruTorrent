@@ -167,19 +167,21 @@ DRIVER,
 
     public function testNumericReferencesAreXmlScalarsWhileRawLegacyBytesRemainExact()
     {
-        foreach (['&#0;', '&#xD800;', '&#xFFFE;', '&#x110000;', '&#1114112;', '&#99999999999999999999999999999;'] as $reference) {
+        foreach (['&#0;', '&#xD800;', '&#xFFFE;', '&#x110000;', '&#1114112;',
+            '&#99999999999999999999999999999;', '&#x' . str_repeat('f', 48) . ';', '&#x1G;'] as $reference) {
             $refused = false;
             try {
                 (new rXMLRPCResponse($this->envelope('<value><string>' . $reference . '</string></value>')))->read();
             } catch (UnexpectedValueException $error) {
-                $refused = true;
+                $refused = $error->getMessage() === 'malformed-response';
             }
             $this->assertTrue($refused, 'a forbidden numeric reference refuses the response: ' . $reference);
         }
         $text = "raw\x01\xFF\r";
-        $response = (new rXMLRPCResponse($this->envelope('<value><string>' . $text . '&#9;&#10;&#13;&#x1F642;&amp;#0;</string></value>')))->read();
+        $response = (new rXMLRPCResponse($this->envelope('<value><string>' . $text . '&#9;&#10;&#13;&#x1F642;'
+            . '&#x' . str_repeat('0', 32) . '10FFFF;&amp;#0;</string></value>')))->read();
         $this->assertSame(
-            [$text . "\t\n\r\xF0\x9F\x99\x82&#0;"],
+            [$text . "\t\n\r\xF0\x9F\x99\x82\xF4\x8F\xBF\xBF&#0;"],
             $response->values,
             'valid references decode once, escaped reference text and raw legacy bytes remain exact',
         );

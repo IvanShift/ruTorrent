@@ -17,6 +17,7 @@
  theUILang.retrackersSuppress	= "Älä ilmoita täsmääville seurantapalvelimille";
  theUILang.retrackersSuppressPatterns	= "Estettävien seurantapalvelinten URL-mallit";
  theUILang.retrackersSuppressFailed	= "Seurantapalvelinten estoa ei voitu ottaa käyttöön.";
+ theUILang.retrackersSuppressAmbiguous	= "Osa saman seurantapalvelimen kopioista on käytössä ja osa poissa käytöstä. Katso lisätiedot lokista. Poista kaikki kopiot käytöstä, poista kaksoiskappale tai muuta estomalleja.";
  theUILang.retrackersSuppressBusy	= "Retrackers päivittää parhaillaan torrentteja; asetuksia ei tallennettu. Yritä hetken kuluttua uudelleen.";
  theUILang.retrackersSettingsBusy	= "Toinen Retrackers-asetusten tallennus on jo käynnissä; asetuksia ei tallennettu. Yritä hetken kuluttua uudelleen.";
  theUILang.retrackersSuppressRestart	= "rTorrentin uudelleenkäynnistyksen jälkeen torrentit, jotka lisätään ennen kuin ruTorrent avataan uudelleen tai ennen kuin php/initplugins.php suoritetaan, jos rTorrent käynnistää sen, ilmoittavat täsmääville seurantapalvelimille siihen asti.";

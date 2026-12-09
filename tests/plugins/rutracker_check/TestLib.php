@@ -546,7 +546,7 @@ class rXMLRPCRequest
         self::$requests = [];
     }
 
-    public static function queue($commands, $ok, $fault, $values = [], $faultString = null)
+    public static function queue($commands, $ok, $fault, $values = [], $faultString = null, $transportFailure = null)
     {
         // The real transport (php/xmlrpc.php rXMLRPCRequest::run()) parses
         // the SCGI answer into nested semantic values and flat scalar accessors,
@@ -574,7 +574,7 @@ class rXMLRPCRequest
             // rTorrent 0.15+'s own missing-hash answer (php/utility/hashfault.php).
             $faultString = ($ok && $fault && $key === getCmd('d.hash')) ? 'invalid parameters: info-hash not found' : '';
         }
-        self::$responses[$key][] = [$ok, $fault, $values, $faultString];
+        self::$responses[$key][] = [$ok, $fault, $values, $faultString, $transportFailure];
     }
 
     /** Typed fixtures use the production XML reader; flat queues prove no table shape. */
@@ -664,6 +664,7 @@ class rXMLRPCRequest
         $this->fault = false;
         $this->faultString = '';
         $this->rawFaultString = null;
+        $this->transportFailure = isset($response[4]) ? $response[4] : null;
         $this->wireReply = false;
         $this->responseCommandValues = $this->responseCommandTypes = [];
         $this->responseStringTableWidths = $this->responseCommandStringTableWidths = [];

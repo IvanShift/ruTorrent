@@ -17,6 +17,7 @@
  theUILang.retrackersSuppress	= "Non inviare annunci ai tracker corrispondenti";
  theUILang.retrackersSuppressPatterns	= "Schemi degli URL dei tracker da disabilitare";
  theUILang.retrackersSuppressFailed	= "Impossibile applicare la disattivazione dei tracker.";
+ theUILang.retrackersSuppressAmbiguous	= "Alcune copie dello stesso tracker sono abilitate e altre disabilitate. Consulta il registro per i dettagli. Disabilita tutte le copie, rimuovi il duplicato o modifica i criteri di soppressione.";
  theUILang.retrackersSuppressBusy	= "Retrackers sta aggiornando i torrent; le impostazioni non sono state salvate. Riprova tra un momento.";
  theUILang.retrackersSettingsBusy	= "È già in corso un altro salvataggio delle impostazioni di Retrackers; le impostazioni non sono state salvate. Riprova tra un momento.";
  theUILang.retrackersSuppressRestart	= "Dopo un riavvio di rTorrent, i torrent aggiunti prima della successiva apertura di ruTorrent, o prima dell'esecuzione di php/initplugins.php se lo avvia rTorrent, inviano annunci ai tracker corrispondenti fino ad allora.";

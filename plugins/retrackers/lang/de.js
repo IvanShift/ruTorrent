@@ -17,6 +17,7 @@
  theUILang.retrackersSuppress	= "Keine Ankündigungen an passende Tracker senden";
  theUILang.retrackersSuppressPatterns	= "URL-Muster der zu deaktivierenden Tracker";
  theUILang.retrackersSuppressFailed	= "Die Tracker-Deaktivierung konnte nicht angewendet werden.";
+ theUILang.retrackersSuppressAmbiguous	= "Einige Kopien desselben Trackers sind aktiviert, andere deaktiviert. Einzelheiten stehen im Protokoll. Deaktivieren Sie alle Kopien, entfernen Sie das Duplikat oder ändern Sie den Inhalt des Feldes „URL-Muster der zu deaktivierenden Tracker“.";
  theUILang.retrackersSuppressBusy	= "Retrackers aktualisiert gerade Torrents; die Einstellungen wurden nicht gespeichert. Bitte gleich noch einmal versuchen.";
  theUILang.retrackersSettingsBusy	= "Ein anderer Speichervorgang für die Retrackers-Einstellungen läuft bereits; die Einstellungen wurden nicht gespeichert. Bitte gleich noch einmal versuchen.";
  theUILang.retrackersSuppressRestart	= "Nach einem Neustart von rTorrent senden Torrents, die vor dem nächsten Öffnen von ruTorrent oder, falls rTorrent php/initplugins.php startet, vor dessen Ausführung hinzugefügt werden, bis dahin Ankündigungen an passende Tracker.";

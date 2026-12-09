@@ -106,12 +106,14 @@ class BoundedReadTest extends TestCase
     {
         $hash = str_repeat('A', 40);
         $localId = str_repeat('B', 40);
-        $codes = ['suppression-lock-busy', 'suppression-lock-open-failed', 'suppression-lock-acquire-failed'];
+        $categories = ['suppression-lock-busy' => 'source-not-ready',
+            'suppression-lock-open-failed' => 'preflight-refused',
+            'suppression-lock-acquire-failed' => 'preflight-refused'];
         FileUtil::$messages = [];
         try {
-            foreach ($codes as $code) {
+            foreach ($categories as $code => $category) {
                 $this->assertSame($code, retrackersBoundedFailureReason($code), $code . ' is not collapsed to lifecycle-unsupported');
-                $this->assertSame('preflight-refused', RetrackersQueueRetry::category($code), $code . ' stays a counted preflight refusal');
+                $this->assertSame($category, RetrackersQueueRetry::category($code), $code . ' maps to its queue retry category');
                 $adapter = new RetrackersWorkerRpcAdapter($hash, 'alice');
                 $this->assertTrue(
                     RetrackersRecoveryCoordinator::cancelBeforeStart($hash, 'invalid', $localId, $adapter, $code) === false,

@@ -19,6 +19,7 @@
  theUILang.retrackersSuppress	= "Eşleşen izleyicilere duyuru gönderme";
  theUILang.retrackersSuppressPatterns	= "Devre dışı bırakılacak izleyici URL kalıpları";
  theUILang.retrackersSuppressFailed	= "İzleyiciler devre dışı bırakılamadı.";
+ theUILang.retrackersSuppressAmbiguous	= "Aynı izleyicinin bazı kopyaları etkin, bazıları devre dışı. Ayrıntılar için günlüğe bakın. Tüm kopyaları devre dışı bırakın, kopya kaydı kaldırın veya engelleme kalıplarını değiştirin.";
  theUILang.retrackersSuppressBusy	= "Retrackers şu anda torrentleri güncelliyor; ayarlar kaydedilmedi. Biraz sonra yeniden deneyin.";
  theUILang.retrackersSettingsBusy	= "Başka bir Retrackers ayar kaydetme işlemi zaten sürüyor; ayarlar kaydedilmedi. Biraz sonra yeniden deneyin.";
  theUILang.retrackersSuppressRestart	= "rTorrent yeniden başlatıldıktan sonra, ruTorrent tekrar açılmadan önce ya da rTorrent php/initplugins.php dosyasını başlatıyorsa bu dosya çalışmadan önce eklenen torrentler o zamana kadar eşleşen izleyicilere duyuru gönderir.";

@@ -17,6 +17,7 @@
  theUILang.retrackersSuppress	= "Nie wysyłaj zgłoszeń do pasujących trackerów";
  theUILang.retrackersSuppressPatterns	= "Wzorce adresów URL trackerów do wyłączenia";
  theUILang.retrackersSuppressFailed	= "Nie udało się zastosować wyłączenia trackerów.";
+ theUILang.retrackersSuppressAmbiguous	= "Niektóre kopie tego samego trackera są włączone, a inne wyłączone. Szczegóły znajdziesz w dzienniku. Wyłącz wszystkie kopie, usuń duplikat lub zmień zawartość pola „Wzorce adresów URL trackerów do wyłączenia”.";
  theUILang.retrackersSuppressBusy	= "Retrackers aktualizuje teraz torrenty; ustawienia nie zostały zapisane. Spróbuj ponownie za chwilę.";
  theUILang.retrackersSettingsBusy	= "Trwa już inne zapisywanie ustawień Retrackers; ustawienia nie zostały zapisane. Spróbuj ponownie za chwilę.";
  theUILang.retrackersSuppressRestart	= "Po ponownym uruchomieniu rTorrenta torrenty dodane przed kolejnym otwarciem ruTorrenta lub przed uruchomieniem php/initplugins.php, jeśli uruchamia go rTorrent, do tego czasu wysyłają zgłoszenia do pasujących trackerów.";

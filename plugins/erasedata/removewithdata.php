@@ -6023,8 +6023,14 @@ if (!function_exists('erasedataRearmDrainScheduleRun')) {
         if (!is_resource($stateLock)) {
             $consequence = $context . '-refused-obligations-retained';
             if ($wouldBlock === 1 && !empty($dependencies['deferOnContention'])) {
-                $consequence = erasedataScheduleStartupDrainRearm($user)
-                    ? 'startup-recovery-retry-scheduled' : 'startup-recovery-retry-unconfirmed';
+                if (erasedataScheduleStartupDrainRearm($user)) {
+                    // Self-healing: the confirmed one-shot retry runs with
+                    // deferOnContention=false and reports any launch failure or
+                    // continued refusal.
+                    erasedataAdmissionRefusalReason('rearm-state-busy');
+                    return(false);
+                }
+                $consequence = 'startup-recovery-retry-unconfirmed';
             }
             erasedataDrainDiagnostic(
                 $log,

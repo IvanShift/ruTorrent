@@ -1448,27 +1448,77 @@ function erasedataCleanupExactIdentityKey($identity)
 
 function erasedataCleanupSuccessorObservation(
     $path,
-    ErasedataFilesystemOps $filesystem
+    ErasedataFilesystemOps $filesystem,
+    &$failureReason = null
 ) {
-    // One observation is two independent reads of the same name. The first goes
-    // through the injectable seam so it also covers a name that is still absent.
+    $failureReason = null;
+    // One observation performs three checks of the same name: seam reads
+    // (entryIdentity/targetIdentity, covering a name that is still absent),
+    // the canonical identity read (erasedataCleanupCurrentIdentity), and a
+    // final lstat/stat mode check when the entry exists.
     $entry = $filesystem->entryIdentity($path);
     $target = $filesystem->targetIdentity($path);
     $identity = erasedataCleanupCurrentIdentity($path);
-    if ($identity === false || empty($identity['exists'])) {
+    if ($identity === false) {
+        if (is_array($entry) && is_array($target)
+            && isset($entry['lstat']['mode'], $target['stat']['mode'])
+            && (($entry['lstat']['mode'] & 0170000) === 0100000
+                || ($entry['lstat']['mode'] & 0170000) === 0120000)
+            && (($target['stat']['mode'] & 0170000) === 0100000)) {
+            $failureReason = 'successor-changing';
+        } else {
+            $failureReason = 'unsafe-path';
+        }
+        return(false);
+    }
+    if (empty($identity['exists'])) {
         return($identity);
     }
     clearstatcache(true, $path);
     $lstat = $entry === false ? false : $entry['lstat'];
     $stat = $target === false ? false : $target['stat'];
-    if (!is_file($path) || !is_array($lstat) || !is_array($stat)
-        || !isset($lstat['mode'], $stat['mode'], $lstat['dev'], $lstat['ino'], $stat['dev'], $stat['ino'])
-        || !isset($identity['lstat']['dev'], $identity['lstat']['ino'],
-            $identity['stat']['dev'], $identity['stat']['ino'])
+    $currentLstat = @lstat($path);
+    $currentStat = @stat($path);
+    if (!is_array($currentLstat) || !is_array($currentStat)) {
+        // Read 2 just saw an existing file, and it vanished before the mode check.
+        $failureReason = 'successor-changing';
+        return(false);
+    }
+    $currentValid = is_file($path)
+        && isset($currentLstat['mode'], $currentStat['mode'])
+        && (($currentLstat['mode'] & 0170000) === 0100000
+            || ($currentLstat['mode'] & 0170000) === 0120000)
+        && (($currentStat['mode'] & 0170000) === 0100000);
+    if (!$currentValid) {
+        $failureReason = 'unsafe-path';
+        return(false);
+    }
+    if (!is_array($lstat) || !is_array($stat)) {
+        // Read 2 observed a valid regular file (or symlink to one), while Read 1
+        // saw the name absent or partially created/replaced by rTorrent. Only a
+        // non-file/non-symlink type in Read 1 counts as unsafe-path.
+        $entryTypeOk = $entry === false
+            || (is_array($lstat) && isset($lstat['mode'])
+                && (($lstat['mode'] & 0170000) === 0100000
+                    || ($lstat['mode'] & 0170000) === 0120000));
+        $targetTypeOk = $target === false
+            || (is_array($stat) && isset($stat['mode'])
+                && (($stat['mode'] & 0170000) === 0100000));
+        $failureReason = ($entryTypeOk && $targetTypeOk)
+            ? 'successor-changing' : 'unsafe-path';
+        return(false);
+    }
+    if (!isset($lstat['mode'], $stat['mode'], $lstat['dev'], $lstat['ino'], $stat['dev'], $stat['ino'])
         || (($lstat['mode'] & 0170000) !== 0100000 && ($lstat['mode'] & 0170000) !== 0120000)
-        || (($stat['mode'] & 0170000) !== 0100000)
+        || (($stat['mode'] & 0170000) !== 0100000)) {
+        $failureReason = 'unsafe-path';
+        return(false);
+    }
+    if (!isset($identity['lstat']['dev'], $identity['lstat']['ino'],
+        $identity['stat']['dev'], $identity['stat']['ino'])
         || $identity['lstat']['dev'] !== $lstat['dev'] || $identity['lstat']['ino'] !== $lstat['ino']
         || $identity['stat']['dev'] !== $stat['dev'] || $identity['stat']['ino'] !== $stat['ino']) {
+        $failureReason = 'successor-changing';
         return(false);
     }
     return($identity);
@@ -1476,9 +1526,12 @@ function erasedataCleanupSuccessorObservation(
 
 function erasedataCleanupSuccessorSnapshot(
     $paths,
-    ErasedataFilesystemOps $filesystem
+    ErasedataFilesystemOps $filesystem,
+    &$failureReason = null
 ) {
+    $failureReason = null;
     if (!is_array($paths)) {
+        $failureReason = 'unsafe-path';
         return(false);
     }
     $seen = [];
@@ -1486,14 +1539,17 @@ function erasedataCleanupSuccessorSnapshot(
     $byIdentity = [];
     foreach ($paths as $path) {
         if (!is_string($path) || $path === '') {
+            $failureReason = 'unsafe-path';
             return(false);
         }
         if (isset($seen["p\0" . $path])) {
             continue;
         }
         $seen["p\0" . $path] = true;
-        $identity = erasedataCleanupSuccessorObservation($path, $filesystem);
+        $obsReason = null;
+        $identity = erasedataCleanupSuccessorObservation($path, $filesystem, $obsReason);
         if ($identity === false) {
+            $failureReason = $obsReason === null ? 'unsafe-path' : $obsReason;
             return(false);
         }
         $observationKey = "p\0" . $path;
@@ -1501,6 +1557,7 @@ function erasedataCleanupSuccessorSnapshot(
         if (!empty($identity['exists'])) {
             $key = erasedataCleanupExactIdentityKey($identity);
             if ($key === false) {
+                $failureReason = 'unsafe-path';
                 return(false);
             }
             if (!isset($byIdentity[$key])) {
@@ -1529,18 +1586,27 @@ function erasedataCleanupSuccessorObservationMatches($expected, $current)
 
 function erasedataCleanupSuccessorSnapshotStillMatches(
     $snapshot,
-    ErasedataFilesystemOps $filesystem
+    ErasedataFilesystemOps $filesystem,
+    &$failureReason = null
 ) {
+    $failureReason = null;
     if (!is_array($snapshot) || !isset($snapshot['observations']) || !is_array($snapshot['observations'])) {
+        $failureReason = 'unsafe-path';
         return(false);
     }
     foreach ($snapshot['observations'] as $observation) {
         if (!is_array($observation) || !isset($observation['path'], $observation['identity'])) {
+            $failureReason = 'unsafe-path';
             return(false);
         }
-        $current = erasedataCleanupSuccessorObservation($observation['path'], $filesystem);
-        if ($current === false
-            || !erasedataCleanupSuccessorObservationMatches($observation['identity'], $current)) {
+        $obsReason = null;
+        $current = erasedataCleanupSuccessorObservation($observation['path'], $filesystem, $obsReason);
+        if ($current === false) {
+            $failureReason = $obsReason === null ? 'unsafe-path' : $obsReason;
+            return(false);
+        }
+        if (!erasedataCleanupSuccessorObservationMatches($observation['identity'], $current)) {
+            $failureReason = 'successor-changing';
             return(false);
         }
     }
@@ -3927,8 +3993,9 @@ final class ErasedataCollector
             $this->fileSizes,
         );
         $postPaths = $this->cleanupSuccessorPaths($manifest['new_hash']);
+        $postSuccessorReason = null;
         $postSuccessor = is_array($postPaths) && $postPaths === $successorFiles
-            ? erasedataCleanupSuccessorSnapshot($postPaths, $this->filesystem) : false;
+            ? erasedataCleanupSuccessorSnapshot($postPaths, $this->filesystem, $postSuccessorReason) : false;
         $owner = $postOwners === false ? 'unknown' : 'unclaimed';
         // While the file is captured no stat() reaches it through its public
         // name, so no download can be seen using it. One that came, or changed
@@ -3977,13 +4044,17 @@ final class ErasedataCollector
             if ($owner === 'claimed') {
                 return(true);
             }
-            $reason = $ownerRefusal === null ? 'rpc-unknown' : $ownerRefusal;
+            $reason = $ownerRefusal !== null
+                ? $ownerRefusal
+                : ($postSuccessorReason === 'successor-changing' ? 'successor-changing' : 'rpc-unknown');
             return(false);
         }
+        $matchReason = null;
         if (erasedataPathExists($file)
             || !erasedataCleanupSuccessorSnapshotStillMatches(
                 $postSuccessor,
                 $this->filesystem,
+                $matchReason,
             )
             || !erasedataCleanupCapturedFileMatches(
                 $entry,
@@ -3995,7 +4066,7 @@ final class ErasedataCollector
                 && !erasedataCleanupRestoreCapturedFile($file, $info, $this->filesystem, $reason)) {
                 return(false);
             }
-            $reason = 'unsafe-path';
+            $reason = $matchReason === null ? 'unsafe-path' : $matchReason;
             return(false);
         }
         if (!$this->filesystem->unlink($entry) || erasedataPathExists($entry)) {
@@ -4042,9 +4113,10 @@ final class ErasedataCollector
             $this->cleanupLog($hash, 'retained', 'rpc-unknown', $path, $jobKey);
             return(false);
         }
-        $successorSnapshot = erasedataCleanupSuccessorSnapshot($successorFiles, $this->filesystem);
+        $snapshotReason = null;
+        $successorSnapshot = erasedataCleanupSuccessorSnapshot($successorFiles, $this->filesystem, $snapshotReason);
         if ($successorSnapshot === false) {
-            $this->cleanupLog($hash, 'retained', 'unsafe-path', $path, $jobKey);
+            $this->cleanupLog($hash, 'retained', $snapshotReason === null ? 'unsafe-path' : $snapshotReason, $path, $jobKey);
             return(false);
         }
         // The successor probe can take long enough for a same-inode manifest rewrite.
@@ -4159,12 +4231,14 @@ final class ErasedataCollector
         }
         // Revalidate every successor before starting the batch. Each capture also
         // rebuilds ownership while the obsolete file's public name is absent.
+        $matchReason = null;
         if ($complete && !erasedataCleanupSuccessorSnapshotStillMatches(
             $successorSnapshot,
             $this->filesystem,
+            $matchReason,
         )) {
             $complete = false;
-            $reason = 'unsafe-path';
+            $reason = $matchReason === null ? 'unsafe-path' : $matchReason;
         }
         if ($complete) {
             foreach ($actions as $action) {
@@ -4176,12 +4250,21 @@ final class ErasedataCollector
                 }
                 if (!is_null($action['alias_observation'])) {
                     $observation = $successorSnapshot['observations'][$action['alias_observation']];
-                    $supporter = erasedataCleanupSuccessorObservation($observation['path'], $this->filesystem);
-                    if ($supporter === false
-                        || !erasedataCleanupSuccessorObservationMatches($observation['identity'], $supporter)
+                    $supporterReason = null;
+                    $supporter = erasedataCleanupSuccessorObservation(
+                        $observation['path'],
+                        $this->filesystem,
+                        $supporterReason,
+                    );
+                    if ($supporter === false) {
+                        $complete = false;
+                        $reason = $supporterReason === null ? 'unsafe-path' : $supporterReason;
+                        break;
+                    }
+                    if (!erasedataCleanupSuccessorObservationMatches($observation['identity'], $supporter)
                         || erasedataExactFileAlias($current, $supporter) !== ERASEDATA_FILE_ALIAS_SAME) {
                         $complete = false;
-                        $reason = 'unsafe-path';
+                        $reason = 'successor-changing';
                         break;
                     }
                     continue;

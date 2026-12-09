@@ -48,10 +48,9 @@ if (!defined('RETRACKERS_GENERATION_READ_TIMEOUT')) {
     define('RETRACKERS_GENERATION_READ_TIMEOUT', 30.0);
 }
 
-// A temporarily unready source is a wait, not a failed attempt. The first
-// deferral of any kind is attempt 1; a wait keeps the count and never makes a
-// job terminal. These shipped intervals (seconds) apply only when native
-// advertises system.retrackers.retry_waits.
+// Native retry receipts start at attempt 1. A wait keeps an existing count.
+// These intervals (seconds) apply when native advertises
+// system.retrackers.retry_waits.
 if (!defined('RETRACKERS_RETRY_WAIT_HASHING')) {
     define('RETRACKERS_RETRY_WAIT_HASHING', 60);
 }
@@ -186,6 +185,9 @@ final class RetrackersQueueClaim
 final class RetrackersQueueRetry
 {
     public const MAX_ATTEMPTS = 6;
+    // Reason sent by RetrackersSuppression::runWorker() after the lock wait.
+    // Keep retry classification usable when update.php is imported by itself.
+    public const SUPPRESSION_LOCK_BUSY = 'suppression-lock-busy';
     public const REASONS = ['capture-refused', 'transport-unavailable', 'source-not-ready', 'preflight-refused'];
     // With native system.retrackers.retry_waits these categories record a wait:
     // the same count (an empty state becomes 1), due in the future, never terminal.
@@ -225,7 +227,7 @@ final class RetrackersQueueRetry
         if (RetrackersBoundedRead::noAnswer($reason)) {
             return('transport-unavailable');
         }
-        if (in_array($reason, self::SOURCE_NOT_READY, true)) {
+        if ($reason === self::SUPPRESSION_LOCK_BUSY || in_array($reason, self::SOURCE_NOT_READY, true)) {
             return('source-not-ready');
         }
         return('preflight-refused');
@@ -9936,8 +9938,7 @@ class RetrackersWorkerRpcAdapter extends RetrackersLifecycleRpcAdapter
     /**
      * Whether native accepts a same-count wait. An older daemon rejects that
      * CAS ("retry count must advance once"), so only a listed
-     * system.retrackers.retry_waits that answers 1 enables waits. An
-     * unconfirmed answer keeps the counted rule for this attempt only.
+     * system.retrackers.retry_waits that answers 1 enables waits.
      */
     public function nativeRetryWaits()
     {
@@ -10001,10 +10002,12 @@ class RetrackersWorkerRpcAdapter extends RetrackersLifecycleRpcAdapter
     }
 
     /**
-     * Retire this worker's proven uncaptured claim together with its next retry
-     * state: one attested claim read, one retry read and one defer CAS. Q stays
-     * pending and nothing is acknowledged. $outcome reports 'deferred',
-     * 'waiting', 'still-waiting' (the same wait as before) or 'terminal'.
+     * Read the worker's attested uncaptured claim and its retry state, then
+     * retire it with one defer CAS when a retry transition is supported.
+     * Suppression contention keeps the claim if a wait would spend an attempt
+     * or native has not confirmed support for waits at the same attempt count.
+     * Q stays pending. $outcome reports 'deferred', 'waiting', 'still-waiting'
+     * (the same wait as before) or 'terminal'.
      */
     public function nativeDeferUncaptured(
         $hash,
@@ -10054,11 +10057,20 @@ class RetrackersWorkerRpcAdapter extends RetrackersLifecycleRpcAdapter
         }
         $prior = RetrackersQueueRetry::parse($retry, $claim['queue_id']);
         $category = RetrackersQueueRetry::category($reason);
-        $wait = $prior !== false && in_array($category, RetrackersQueueRetry::WAITING_REASONS, true)
+        $lockBusy = $reason === RetrackersQueueRetry::SUPPRESSION_LOCK_BUSY;
+        $wait = $prior !== false && (!$lockBusy || $prior['attempt'] > 0)
+            && in_array($category, RetrackersQueueRetry::WAITING_REASONS, true)
             && $this->nativeRetryWaits() ? RetrackersQueueRetry::waitSeconds($reason) : null;
         $next = RetrackersQueueRetry::next($retry, $claim['queue_id'], $category, $this->now(), $wait);
         if ($prior === false || $next === false) {
             $failure = 'queue-retry-state-invalid';
+            return(false);
+        }
+        if ($lockBusy && $wait === null) {
+            // Keep the claim when a wait would spend the first count or
+            // same-count waits are unconfirmed. The lock timeout has already
+            // bounded how soon the dispatcher will have to try again.
+            $failure = $reason;
             return(false);
         }
         $cancel = $this->nativeOriginalScalar(
@@ -12298,7 +12310,7 @@ function retrackersBoundedFailureReason($failure)
         'stage-procfd-failed' => true,
         'stage-write-failed' => true,
         'suppression-lock-acquire-failed' => true,
-        'suppression-lock-busy' => true,
+        RetrackersQueueRetry::SUPPRESSION_LOCK_BUSY => true,
         'suppression-lock-open-failed' => true,
         'terminal-cleanup-pending' => true,
         'terminal-cleanup-unconfirmed' => true,
@@ -14125,7 +14137,8 @@ class RetrackersRecoveryCoordinator
     {
         if (!$deferred) {
             $adapter->recordRecoveryFailure(in_array($deferFailure, ['queue-retry-state-invalid',
-                'queue-target-absent', 'queue-claim-retired'], true) ? $deferFailure : 'queue-preflight-retry-held');
+                'queue-target-absent', 'queue-claim-retired', RetrackersQueueRetry::SUPPRESSION_LOCK_BUSY], true)
+                ? $deferFailure : 'queue-preflight-retry-held');
         } elseif ($outcome === 'terminal') {
             $adapter->recordRecoveryFailure('queue-retry-exhausted');
         } elseif ($outcome === 'waiting' || $outcome === 'still-waiting') {

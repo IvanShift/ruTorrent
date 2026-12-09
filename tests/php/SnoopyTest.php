@@ -1528,6 +1528,58 @@ $tests = [
             'plain HTTP refusal names the missing decoder',
         );
     },
+    'chunk sizes retain hexadecimal spelling and respect the cumulative body limit' => function () {
+        $body = 'a' . str_repeat('b', 15);
+        $zeros = str_repeat('0', 32);
+        [$ok, $client] = snoopyPlainHttpReply(
+            'Transfer-Encoding: chunked',
+            "1\r\na\r\n{$zeros}F;name=value\r\n" . substr($body, 1) . "\r\n{$zeros}\r\n\r\n",
+            16,
+        );
+        testAssertSame(true, $ok, 'Leading zeroes, uppercase digits and chunk extensions preserve the size');
+        testAssertSame($body, $client->results, 'The cumulative limit permits an exact fit');
+
+        foreach ([['F', 15, 15], ['10', 16, 16], ['100', 256, 16]] as [$size, $length, $limit]) {
+            [$ok, $client] = snoopyPlainHttpReply(
+                'Transfer-Encoding: chunked',
+                "1\r\na\r\n{$size}\r\n" . str_repeat('b', $length) . "\r\n0\r\n\r\n",
+                $limit,
+            );
+            testAssertSame(false, $ok, 'A chunk larger than the remaining space is refused');
+            testAssertSame('invalid-or-oversized-chunked', $client->error, 'An oversized chunk has a fixed failure reason');
+            testAssertSame('', $client->results, 'Refusal discards even the already decoded bytes');
+        }
+
+        $reader = new class extends Snoopy {
+            public $requestedBytes;
+
+            protected function readFixedBytes($fp, $length)
+            {
+                $this->requestedBytes = $length;
+                return false;
+            }
+        };
+        snoopyPlainHttpReply('Transfer-Encoding: chunked', dechex(PHP_INT_MAX) . "\r\n", PHP_INT_MAX, $reader);
+        testAssertSame(PHP_INT_MAX, $reader->requestedBytes, 'The largest chunk size reaches the body reader as an integer');
+    },
+    'out-of-range chunk sizes are refused without numeric conversion diagnostics' => function () {
+        foreach ([
+            '8' . str_repeat('0', PHP_INT_SIZE * 2 - 1),
+            str_repeat('f', PHP_INT_SIZE * 2),
+            str_repeat('f', 48),
+            'Z',
+        ] as $size) {
+            [$ok, $client] = snoopyPlainHttpReply(
+                'Transfer-Encoding: chunked',
+                "$size\r\n",
+                PHP_INT_MAX,
+            );
+            testAssertSame(false, $ok, 'An invalid or unrepresentable size is refused');
+            testAssertSame('invalid-or-oversized-chunked', $client->error, 'The refusal is classified');
+            testAssertSame(Snoopy::RESPONSE_BODY_FAILED, $client->status, 'The final HTTP 200 is not exposed');
+            testAssertSame('', $client->results, 'The invalid response publishes no body');
+        }
+    },
     'plain HTTP chunked bodies are decoded before gzip' => function () {
         list($ok, $client) = snoopyPlainHttpReply(
             'Transfer-Encoding: chunked',

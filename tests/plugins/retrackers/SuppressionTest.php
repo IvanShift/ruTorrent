@@ -352,7 +352,7 @@ class RetrackersSuppressionTest extends TestCase
             self::snapshot([[0, self::MANAGED], [1, self::MANAGED]]), ['']]);
         $failure = null;
         $this->assertTrue(!RetrackersSuppression::apply(self::settings(['test.+']), false, $failure));
-        $this->assertSame('suppression-reconcile-incomplete', $failure);
+        $this->assertSame('suppression-ownership-ambiguous', $failure);
         $this->assertSame('cat=(d.custom.set,' . self::MARKER . ',""),(d.custom.set,' . self::CHECK . ',"")', self::params($daemon->bodies()[5])[2]);
         $this->assertSame(6, count($daemon->bodies()), 'a download left ambiguous is not checked');
         $this->assertSame(self::ambiguous(), self::logLines());
@@ -373,7 +373,7 @@ class RetrackersSuppressionTest extends TestCase
                 !RetrackersSuppression::apply(self::settings(['test.+']), false, $failure),
                 'the pass fails, marker ' . var_export($saved, true),
             );
-            $this->assertSame('suppression-reconcile-incomplete', $failure);
+            $this->assertSame('suppression-ownership-ambiguous', $failure);
             $calls = ['system.listMethods', 'method.list_keys', 'system.method.set_key', 'd.multicall', 't.multicall'];
             if ($saved !== '') {
                 $calls[] = 'branch';
@@ -480,11 +480,10 @@ class RetrackersSuppressionTest extends TestCase
         $calls = ['system.listMethods', 'method.list_keys', 'system.method.set_key', 'd.multicall'];
         $steady = self::snapshot([[self::HASH, self::MANAGED . ' ', '']]);
         $changed = self::snapshot([[self::HASH, '', '1']]);
-        $replies = [];
-        foreach ([$steady, $changed, $changed, $changed] as $filter) {
-            $replies = array_merge($replies, $look, [$filter]);
-        }
-        $daemon = $this->startDaemon(array_merge($replies, [self::snapshot([[1, self::MANAGED]]), [''], [0]]));
+        $trackers = self::snapshot([[1, self::MANAGED]]);
+        $read = array_merge($calls, ['t.multicall']);
+        $active = array_merge($look, [$changed, $trackers]);
+        $daemon = $this->startDaemon(array_merge($look, [$steady], $active, $active, $active, [[''], [0]]));
         $worker = fopen($this->base . '/settings/retrackers-suppression.lock', 'c+');
         $failure = 'unset';
         try {
@@ -508,7 +507,7 @@ class RetrackersSuppressionTest extends TestCase
             $took = microtime(true) - $started;
             $this->assertTrue($took < 0.5, 'a page load tries the exclusive lock once: ' . $took);
             $this->assertSame(null, $failure, 'work found beside a worker waits for the next page load');
-            $this->assertSame(array_merge($calls, $calls), $daemon->calls());
+            $this->assertSame(array_merge($calls, $read), $daemon->calls());
             $started = microtime(true);
             $this->assertTrue(!RetrackersSuppression::refresh(true, $failure), 'plugin teardown needs the downloads now');
             $took = microtime(true) - $started;
@@ -520,15 +519,101 @@ class RetrackersSuppressionTest extends TestCase
             $took = microtime(true) - $started;
             $this->assertTrue($took < 0.5, 'a page load tries the shared lock once: ' . $took);
             $this->assertSame(null, $failure);
-            $this->assertSame(8, count($daemon->calls()));
+            $this->assertSame(9, count($daemon->calls()));
         } finally {
             fclose($worker);
         }
         $this->assertTrue(RetrackersSuppression::refresh(false, $failure));
         $this->assertSame(null, $failure);
-        $this->assertSame(array_merge($calls, $calls, $calls, $calls, ['t.multicall', 'branch', 'd.custom.set']), $daemon->calls());
-        $this->assertSame(self::write('', '1', '"t.disable="', self::MANAGED . ' '), self::params($daemon->bodies()[17]));
-        $this->assertSame(self::marks([self::HASH], '1'), self::params($daemon->bodies()[18]));
+        $this->assertSame(array_merge($calls, $read, $read, $read, ['branch', 'd.custom.set']), $daemon->calls());
+        $this->assertSame(self::write('', '1', '"t.disable="', self::MANAGED . ' '), self::params($daemon->bodies()[19]));
+        $this->assertSame(self::marks([self::HASH], '1'), self::params($daemon->bodies()[20]));
+    }
+
+    public function testRepeatedPageLoadsReportUnchangedAmbiguityWithoutAnotherPass()
+    {
+        $this->assertTrue(rRetrackers::load(false)->set('suppress=1&tosuppress=test.%2B'));
+        $look = [self::METHODS, [], [0], self::snapshot([[self::HASH, '', '1']])];
+        $mixed = self::snapshot([[0, self::MANAGED], [1, self::MANAGED]]);
+        $disabled = self::snapshot([[0, self::MANAGED], [0, self::MANAGED]]);
+        $daemon = $this->startDaemon(array_merge($look, [$mixed], $look, [$mixed], $look, [$disabled], $look, [$disabled, [0]]));
+        $read = ['system.listMethods', 'method.list_keys', 'system.method.set_key', 'd.multicall', 't.multicall'];
+        $calls = [];
+        foreach ([1, 2] as $page) {
+            $this->assertSame(false, RetrackersSuppression::refresh(false, $failure), 'page ' . $page . ' reports the mixed flags');
+            $this->assertSame('suppression-ownership-ambiguous', $failure);
+            $calls = array_merge($calls, $read);
+            $this->assertSame($calls, $daemon->calls(), 'page ' . $page . ' reads the session and trackers once');
+        }
+        $this->assertSame(str_repeat(self::ambiguous(), 2), self::logLines());
+        $this->assertTrue(RetrackersSuppression::refresh(false, $failure), 'all copies disabled by hand clears the notice');
+        $this->assertSame(null, $failure);
+        $this->assertSame(array_merge($calls, $read, $read, ['d.custom.set']), $daemon->calls());
+        $this->assertSame(self::marks([self::HASH], '1'), self::params($daemon->bodies()[20]));
+    }
+
+    public function testLegacyDaemonStillReportsTheMixedCopies()
+    {
+        $this->assertTrue(rRetrackers::load(false)->set('suppress=1&tosuppress=test.%2B'));
+        $pass = [['system.listMethods'], [0], self::snapshot([[self::HASH, '', '1']]),
+            self::snapshot([[0, self::MANAGED], [1, self::MANAGED]])];
+        $daemon = $this->startDaemon(array_merge($pass, $pass));
+        $this->assertSame(false, RetrackersSuppression::apply(rRetrackers::load(false), false, $failure));
+        $this->assertSame('suppression-ownership-ambiguous', $failure, 'saving reports the mixed copies');
+        $this->assertSame(false, RetrackersSuppression::refresh(false, $failure));
+        $this->assertSame('suppression-ownership-ambiguous', $failure, 'a page load reports the mixed copies');
+        $calls = ['system.listMethods', 'system.method.set_key', 'd.multicall', 't.multicall'];
+        $this->assertSame(array_merge($calls, $calls), $daemon->calls());
+        $this->assertSame(str_repeat(
+            "retrackers: suppression-insert-unsupported; automatic suppression on new downloads unavailable\n" . self::ambiguous(),
+            2,
+        ), self::logLines());
+    }
+
+    public function testPageLoadHasWorkWhenAnotherDownloadNeedsChecking()
+    {
+        $this->assertTrue(rRetrackers::load(false)->set('suppress=1&tosuppress=test.%2B'));
+        $look = [self::METHODS, [], [0], self::snapshot([[self::HASH, '', '1'], [self::OTHER, '', '0']])];
+        $mixed = self::snapshot([[0, self::MANAGED], [1, self::MANAGED]]);
+        $daemon = $this->startDaemon(array_merge($look, $look, [$mixed, [0]]));
+        $this->assertSame(false, RetrackersSuppression::refresh(false, $failure));
+        $this->assertSame('suppression-ownership-ambiguous', $failure);
+        $read = ['system.listMethods', 'method.list_keys', 'system.method.set_key', 'd.multicall'];
+        $this->assertSame(array_merge($read, $read, ['t.multicall', 'd.custom.set']), $daemon->calls());
+        $this->assertSame(self::marks([self::OTHER], '1'), self::params($daemon->bodies()[9]));
+        $this->assertSame(self::ambiguous(), self::logLines());
+    }
+
+    public function testPageLoadReportsAReadFailureEvenWithAnAmbiguousDownload()
+    {
+        $this->assertTrue(rRetrackers::load(false)->set('suppress=1&tosuppress=test.%2B'));
+        $look = [self::METHODS, [], [0], self::snapshot([[self::HASH, '', '1'], [self::OTHER, '', '1']])];
+        $refused = self::multicallWithFault(-501, 'refused', [[[0, self::MANAGED], [1, self::MANAGED]]]);
+        $daemon = $this->startDaemon(array_merge($look, [$refused, [self::HASH]], $look, [$refused, [self::HASH]]));
+        $this->assertSame(false, RetrackersSuppression::refresh(false, $failure));
+        $this->assertSame('suppression-reconcile-incomplete', $failure);
+        $read = ['system.listMethods', 'method.list_keys', 'system.method.set_key', 'd.multicall', 't.multicall', 't.multicall', 'd.hash'];
+        $this->assertSame(array_merge($read, $read), $daemon->calls());
+        $log = self::logLines();
+        $this->assertTrue(strpos($log, 'retrackers: suppression-read-failed: ' . self::HASH) !== false);
+        $this->assertTrue(strpos($log, 'retrackers: suppression-ownership-ambiguous: ' . self::OTHER) !== false);
+    }
+
+    public function testAmbiguityHasAnActionableNoticeWithoutDownloadDetails()
+    {
+        $failure = 'suppression-ownership-ambiguous';
+        $this->assertSame(
+            'thePlugins.get("retrackers").showError("theUILang.retrackersSuppressAmbiguous");',
+            RetrackersSuppression::errorNotice($failure, true),
+        );
+        $this->assertSame(
+            "noty(theUILang.retrackersSuppressAmbiguous, 'error');",
+            RetrackersSuppression::errorNotice($failure),
+        );
+        $this->assertSame(
+            'thePlugins.get("retrackers").showError("theUILang.retrackersSuppressFailed", "suppression-reconcile-incomplete");',
+            RetrackersSuppression::errorNotice('suppression-reconcile-incomplete', true),
+        );
     }
 
     public function testPageLoadFinishesOffAndKeepsALegacyDaemonsNotice()
@@ -550,7 +635,8 @@ class RetrackersSuppressionTest extends TestCase
         $this->assertSame(['system.listMethods', 'system.method.set_key', 'd.multicall'], $daemon->calls());
         $this->daemon->stop();
 
-        $daemon = $this->startDaemon([['system.listMethods'], [0], self::snapshot([[self::HASH, '', '1']])]);
+        $daemon = $this->startDaemon([['system.listMethods'], [0], self::snapshot([[self::HASH, '', '1']]),
+            self::snapshot([[1, self::MANAGED]])]);
         $worker = fopen($this->base . '/settings/retrackers-suppression.lock', 'c+');
         try {
             $this->assertTrue(flock($worker, LOCK_SH | LOCK_NB));
@@ -559,7 +645,7 @@ class RetrackersSuppressionTest extends TestCase
             fclose($worker);
         }
         $this->assertSame('suppression-insert-unsupported', $failure, 'work left to the next page load keeps the notice');
-        $this->assertSame(['system.listMethods', 'system.method.set_key', 'd.multicall'], $daemon->calls());
+        $this->assertSame(['system.listMethods', 'system.method.set_key', 'd.multicall', 't.multicall'], $daemon->calls());
     }
 
     public function testPageLoadWhoseHookFailsReportsItWithoutAnExclusiveRetry()
@@ -1090,8 +1176,10 @@ echo var_export($result, true), " ", $failure;
     {
         return('retrackers: suppression-ownership-ambiguous: ' . self::HASH . '; a matching tracker URL has enabled'
             . " and disabled copies, which suppression leaves as they are, so the enabled ones keep announcing;"
-            . " the next refresh reads this download again until its copies are all enabled or all disabled\n"
-            . "retrackers: suppression-reconcile-incomplete; suppression refresh incomplete; next refresh will retry\n");
+            . " the next refresh reads this download again until its copies are all disabled or all enabled."
+            . " If all are enabled, suppression disables them and takes ownership."
+            . ' To allow this tracker to announce, change the suppression patterns or turn suppression off.'
+            . " Removing the duplicate only clears this report, and suppression keeps the remaining copy off.\n");
     }
 
     private static function settings(array $patterns)

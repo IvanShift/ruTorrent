@@ -1519,9 +1519,10 @@ class Snoopy
     {
         $body = '';
         $limit = (int) $this->maxlength;
-        if ($limit < 0) {
+        if ($limit < 0 || !function_exists('hexdec') || !function_exists('ltrim')) {
             return(false);
         }
+        $maxDigits = PHP_INT_SIZE * 2;
         while (true) {
             $line = fgets($fp, $this->_maxlinelen);
             if ($this->_check_timeout($fp) || $line === false || !preg_match(
@@ -1531,14 +1532,20 @@ class Snoopy
             )) {
                 return(false);
             }
-            $size = hexdec($match[1]);
+            $digits = ltrim($match[1], '0');
+            $width = strlen($digits);
+            // A full-width positive integer cannot use the sign bit.
+            if ($width > $maxDigits || ($width === $maxDigits && $digits[0] > '7')) {
+                return(false);
+            }
+            $size = hexdec($digits);
             if ($size > $limit - strlen($body)) {
                 return(false);
             }
-            if ($size == 0) {
+            if ($size === 0) {
                 break;
             }
-            $part = $this->readFixedBytes($fp, (int) $size);
+            $part = $this->readFixedBytes($fp, $size);
             if ($part === false || $this->readFixedBytes($fp, 2) !== "\r\n") {
                 return(false);
             }

@@ -17,6 +17,7 @@
  theUILang.retrackersSuppress	= "Geen aankondigingen naar overeenkomende trackers sturen";
  theUILang.retrackersSuppressPatterns	= "URL-patronen van uit te schakelen trackers";
  theUILang.retrackersSuppressFailed	= "Uitschakelen van trackers kon niet worden toegepast.";
+ theUILang.retrackersSuppressAmbiguous	= "Sommige kopieën van dezelfde tracker zijn ingeschakeld en andere uitgeschakeld. Raadpleeg het logboek voor details. Schakel alle kopieën uit, verwijder het duplicaat of wijzig de onderdrukkingspatronen.";
  theUILang.retrackersSuppressBusy	= "Retrackers is bezig torrents bij te werken; de instellingen zijn niet opgeslagen. Probeer het zo opnieuw.";
  theUILang.retrackersSettingsBusy	= "Er is al een andere opslagbewerking voor de Retrackers-instellingen bezig; de instellingen zijn niet opgeslagen. Probeer het zo opnieuw.";
  theUILang.retrackersSuppressRestart	= "Na een herstart van rTorrent sturen torrents die worden toegevoegd voordat ruTorrent opnieuw wordt geopend, of voordat php/initplugins.php draait als rTorrent het start, tot dan aankondigingen naar overeenkomende trackers.";

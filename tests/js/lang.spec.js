@@ -223,7 +223,7 @@ describe("localization", () => {
       "plugins/_task/lang": ["tskKillRefused", "tskKillUnknown"],
       "plugins/datadir/lang": ["datadirStoppedAfterCheck"],
       "plugins/edit/lang": ["editPreflightFailed", "editEraseFailed", "editEraseUnknown", "editReloadPending"],
-      "plugins/retrackers/lang": ["retrackersTerminalJobs", "retrackersSettingsBusy"],
+      "plugins/retrackers/lang": ["retrackersTerminalJobs", "retrackersSettingsBusy", "retrackersSuppressAmbiguous"],
       "plugins/rss/lang": ["rssStatusPending", "rssStatusConflict"],
     };
     const invalid = [];

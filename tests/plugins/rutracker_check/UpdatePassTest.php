@@ -3200,6 +3200,13 @@ upTest($suite, 'foreign rest jitter is stable per hash and spreads due times', f
     strictAssertTrue(count($values) > 1, 'a fleet does not expire in one scheduler cycle');
 });
 
+upTest($suite, 'foreign rest jitter converts only a fixed-width digest prefix', function () {
+    strictAssertSame(45029, strictInvoke('RuTrackerUpdatePass', 'foreignRestSeconds',
+        array('0123456789abcdef0123456789abcdef01234567', 86400)), 'The first eight digest digits determine the jitter');
+    strictAssertSame(60435, strictInvoke('RuTrackerUpdatePass', 'foreignRestSeconds',
+        array(str_repeat('not a hex hash! ', 40), 86400)), 'The opaque hash field is digested before numeric conversion');
+});
+
 upTest($suite, 'far-future settled chk-time is visible and due', function () {
     upLoadKinozalRegistration();
     $foreign = str_repeat('C', 40);

@@ -17,6 +17,7 @@
  theUILang.retrackersSuppress	= "Do not announce to matching trackers";
  theUILang.retrackersSuppressPatterns	= "Tracker URL patterns to suppress";
  theUILang.retrackersSuppressFailed	= "Could not apply tracker suppression.";
+ theUILang.retrackersSuppressAmbiguous	= "Some copies of the same tracker are enabled and others are disabled. See the log for details. Disable all copies, remove the duplicate, or change the suppression patterns.";
  theUILang.retrackersSuppressBusy	= "Retrackers is busy updating torrents; settings were not saved. Try again in a moment.";
  theUILang.retrackersSettingsBusy	= "Another Retrackers settings save is already in progress; settings were not saved. Try again in a moment.";
  theUILang.retrackersSuppressRestart	= "After an rTorrent restart, torrents added before ruTorrent is next opened, or before php/initplugins.php runs if rTorrent starts it, announce to matching trackers until then.";

@@ -17,6 +17,7 @@
  theUILang.retrackersSuppress	= "Не опитувати відповідні трекери";
  theUILang.retrackersSuppressPatterns	= "Шаблони URL трекерів, які не потрібно опитувати";
  theUILang.retrackersSuppressFailed	= "Не вдалося застосувати налаштування опитування трекерів.";
+ theUILang.retrackersSuppressAmbiguous	= "Деякі копії одного трекера ввімкнено, а інші вимкнено. Подробиці в журналі. Вимкніть усі копії, видаліть дублікат або змініть значення поля «Шаблони URL трекерів, які не потрібно опитувати».";
  theUILang.retrackersSuppressBusy	= "Retrackers зараз оновлює торенти; налаштування не збережено. Спробуйте ще раз трохи згодом.";
  theUILang.retrackersSettingsBusy	= "Інше збереження налаштувань Retrackers уже виконується; налаштування не збережено. Спробуйте ще раз трохи згодом.";
  theUILang.retrackersSuppressRestart	= "Після перезапуску rTorrent роздачі, додані до наступного відкриття ruTorrent або до запуску php/initplugins.php, якщо його запускає rTorrent, до того часу опитують відповідні трекери.";

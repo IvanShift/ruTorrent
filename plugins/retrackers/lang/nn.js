@@ -17,6 +17,7 @@
  theUILang.retrackersSuppress	= "Ikkje kunngjer til sporarar som samsvarar";
  theUILang.retrackersSuppressPatterns	= "Nettadressemønster for sporarar som skal slåast av";
  theUILang.retrackersSuppressFailed	= "Klarte ikkje å slå av sporarane.";
+ theUILang.retrackersSuppressAmbiguous	= "Nokre kopiar av same sporar er slått på, andre er slått av. Sjå loggen for detaljar. Slå av alle kopiane, fjern duplikatet eller endra undertrykkingsmønstera.";
  theUILang.retrackersSuppressBusy	= "Retrackers oppdaterer torrentar no; innstillingane vart ikkje lagra. Prøv igjen om litt.";
  theUILang.retrackersSettingsBusy	= "Ei anna lagring av Retrackers-innstillingar er alt i gang; innstillingane vart ikkje lagra. Prøv igjen om litt.";
  theUILang.retrackersSuppressRestart	= "Etter at rTorrent har starta på nytt, kunngjer torrentar som vert lagde til før ruTorrent vert opna att eller, om rTorrent startar php/initplugins.php, før det køyrer, til sporarar som samsvarar fram til då.";

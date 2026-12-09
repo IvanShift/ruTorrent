@@ -79,10 +79,10 @@ class RpcStringConsumersTest extends TestCase
         // The guarded suppression write compares its reply to a fixed success value.
         'plugins/retrackers/suppression.php' => 1,
         'plugins/retrackers/update.php' => 2,
-        'plugins/rutracker_check/check.php' => 96,
+        'plugins/rutracker_check/check.php' => 103,
         'plugins/rutracker_check/forumindex.php' => 16,
         'plugins/rutracker_check/metafetch.php' => 40,
-        'plugins/rutracker_check/runstate.php' => 9,
+        'plugins/rutracker_check/runstate.php' => 15,
         'plugins/rutracker_check/trackers/rutracker.php' => 7,
         'plugins/rutracker_check/update.php' => 1,
         'plugins/rutracker_check/updatepass.php' => 70,

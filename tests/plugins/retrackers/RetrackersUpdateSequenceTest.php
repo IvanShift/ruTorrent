@@ -60,6 +60,7 @@ class RetrackersUpdateSequenceTest extends TestCase
             'update.php was included and its two pure helpers are callable',
         );
         $this->assertTrue(class_exists('rRetrackers'), 'the plugin configuration class is loadable too');
+        $this->assertSame(RetrackersSuppression::BUSY, RetrackersQueueRetry::SUPPRESSION_LOCK_BUSY);
     }
 
     // ---- a torrent with announce and no announce-list --------------------
