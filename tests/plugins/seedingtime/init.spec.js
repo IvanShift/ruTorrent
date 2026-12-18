@@ -225,6 +225,52 @@ describe("seedingtime finished-duration highlight", () => {
     expect(table.lastRow.attr).toEqual({ "data-seedingtime-highlight": "1" });
   });
 
+  it("caches parsed highlight limit while setting is unchanged and refreshes on change", () => {
+    const spy = jest.spyOn(plugin, "parseDuration");
+    theWebUI.settings[plugin.highlightSetting] = "3d";
+    expect(plugin.torrentRowAttr({ seedingtime: 3 * 86400 })).toEqual({
+      "data-seedingtime-highlight": "1",
+    });
+    expect(plugin.torrentRowAttr({ seedingtime: 10 })).toEqual({
+      "data-seedingtime-highlight": "0",
+    });
+    expect(plugin.torrentRowAttr({ seedingtime: 4 * 86400 })).toEqual({
+      "data-seedingtime-highlight": "1",
+    });
+    expect(spy).toHaveBeenCalledTimes(1);
+
+    theWebUI.settings[plugin.highlightSetting] = "1h";
+    expect(plugin.torrentRowAttr({ seedingtime: 3600 })).toEqual({
+      "data-seedingtime-highlight": "1",
+    });
+    expect(spy).toHaveBeenCalledTimes(2);
+    spy.mockRestore();
+  });
+
+  it("gives each row its own attribute object and merges custom attrs without mutating inputs", () => {
+    theWebUI.settings[plugin.highlightSetting] = "1d";
+    const table = new dxSTable();
+    table.prefix = "trt";
+    table.setRowById({ seedingtime: 2 * 86400 }, "H1", "icon", {});
+    const firstAttr = table.lastRow.attr;
+    table.setRowById({ seedingtime: 3 * 86400 }, "H2", "icon", null);
+    expect(table.lastRow.attr).not.toBe(firstAttr);
+
+    table.setRowById({ seedingtime: 2 * 86400 }, "H3", "icon", { link: "x" });
+    expect(table.lastRow.attr).toEqual({ link: "x", "data-seedingtime-highlight": "1" });
+    expect(firstAttr).toEqual({ "data-seedingtime-highlight": "1" });
+  });
+  it("leaves the attribute object the caller passed unchanged when it adds the highlight", () => {
+    theWebUI.settings[plugin.highlightSetting] = "1d";
+    const table = new dxSTable();
+    table.prefix = "trt";
+    const callerAttr = { link: "x" };
+    table.setRowById({ seedingtime: 2 * 86400 }, "H1", "icon", callerAttr);
+    expect(callerAttr).toEqual({ link: "x" });
+    expect(table.lastRow.attr).not.toBe(callerAttr);
+    expect(table.lastRow.attr).toEqual({ link: "x", "data-seedingtime-highlight": "1" });
+  });
+
   it("leaves the attributes of a non-torrent table untouched", () => {
     theWebUI.settings[plugin.highlightSetting] = "2w";
     const table = new dxSTable();
@@ -285,15 +331,19 @@ describe("seedingtime settings field", () => {
       $("<fieldset>").append($("<div>").addClass("row"))
     ).appendTo(document.body);
 
-  it("puts the label and the input in one cell", () => {
+  it("puts each label and its field in one cell", () => {
     makeGeneralPage();
     plugin.addHighlightField();
-    const input = $(document.getElementById(id));
-    expect(input.length).toBe(1);
-    const cell = input.parent();
-    expect(cell.hasClass("col-md-6")).toBe(true);
-    expect(cell.children("label").attr("for")).toBe(id);
-    expect($("#st_gl .row").children().length).toBe(1);
+    const target = "webui.seedingtime.highlight_target";
+    for (const [fieldId, tag] of [[id, "INPUT"], [target, "SELECT"]]) {
+      const field = $(document.getElementById(fieldId));
+      expect(field.length).toBe(1);
+      expect(field.prop("tagName")).toBe(tag);
+      const cell = field.parent();
+      expect(cell.hasClass("col-md-6")).toBe(true);
+      expect(cell.children("label").attr("for")).toBe(fieldId);
+    }
+    expect($("#st_gl .row").children().length).toBe(2);
   });
 
   it("waits for the General page rather than leaving the field out", () => {

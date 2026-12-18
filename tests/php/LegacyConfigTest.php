@@ -13,6 +13,8 @@ class LegacyConfigTest extends TestCase
         mkdir($this->root . '/conf', 0700);
         copy(__DIR__ . '/../../php/util.php', $this->root . '/php/util.php');
         copy(__DIR__ . '/../../php/environment.php', $this->root . '/php/environment.php');
+        copy(__DIR__ . '/../../php/plugingate.php', $this->root . '/php/plugingate.php');
+        copy(__DIR__ . '/../../php/pluginflags.php', $this->root . '/php/pluginflags.php');
         symlink(__DIR__ . '/../../php/utility', $this->root . '/php/utility');
         copy(__DIR__ . '/fixtures/config-2026-08.php', $this->root . '/conf/config.php');
     }

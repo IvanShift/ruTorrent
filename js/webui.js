@@ -4,7 +4,7 @@
  */
 
 var theWebUI = {
-	version: "5.3.28",
+	version: "5.3.29",
 	assetVersion: typeof ruTorrentAssetVersion === 'string' ? ruTorrentAssetVersion : String(Date.now()),
 	tables: {
 		trt: {
@@ -345,6 +345,13 @@ var theWebUI = {
 		this.requestWithoutTimeout("?action=getplugins", [this.loadPlugins, this]);
 	},
 
+	// php/getplugins.php calls this when more than one enabled plugin declares
+	// itself an RPC gateway: their names reach it as an array of strings.
+	reportRPCGatewayConflict: function(names)
+	{
+		noty(theUILang.rpcGatewayConflict + " (" + names.join(", ") + ")", "error");
+	},
+
 	getUISettings: function()
 	{
 		const retryDelay = 1000;
@@ -425,10 +432,10 @@ var theWebUI = {
 				table.obj.colOrder = theWebUI.settings["webui."+ndx+".colorder"];
 			table.obj.onsort = function() {
 				if (
-					(this.sortId != theWebUI.settings["webui."+this.prefix+".sindex"]) ||
-					(this.reverse != theWebUI.settings["webui."+this.prefix+".rev"]) ||
-					(this.sortId2 != theWebUI.settings["webui."+this.prefix+".sindex2"]) ||
-					(this.secRev != theWebUI.settings["webui."+this.prefix+".rev2"])
+					((this.sortId || "") != (theWebUI.settings["webui."+this.prefix+".sindex"] || "")) ||
+					(iv(this.reverse) != iv(theWebUI.settings["webui."+this.prefix+".rev"])) ||
+					((this.sortId2 || "") != (theWebUI.settings["webui."+this.prefix+".sindex2"] || "")) ||
+					(iv(this.secRev) != iv(theWebUI.settings["webui."+this.prefix+".rev2"]))
 				)
 					theWebUI.save();
 			}
@@ -687,30 +694,25 @@ var theWebUI = {
 		});
 		newSettings["webui.lang"] = GetActiveLanguage();
 		$.extend(this.settings,newSettings);
+		this._sizeDecimalCache = null;
    		this.loadSettings();
    	},
 
 	loadSettings: function()
 	{
-		$.each(this.settings, function(i,v)
+		for (const i in this.settings)
 		{
-		        var o = $$(i);
-			if(o)
+			const v = this.settings[i];
+			const el = $$(i);
+			if(el)
 			{
-				o = $(o);
-				if(o.is("input:checkbox"))
-					o.prop('checked',(v!=0));
+				if(el.tagName === "INPUT" && el.type === "checkbox")
+					el.checked = (v!=0);
 				else
-				{
-					v = theWebUI.settingShown(i,v);
-					if(i === "directory")
-						setPathInput(o, v);
-					else
-						o.val(v);
-				}
-				o.trigger('change');
+					$(el).val(theWebUI.settingShown(i,v));
+				$(el).trigger('change');
 			}
-		});
+		}
 		if($type(this.settings["webui.search"]))
 			theSearchEngines.set(this.settings["webui.search"],true);
 		this.showSocketAllocBudget();
@@ -860,6 +862,7 @@ var theWebUI = {
 					if((/^webui\./).test(i))
 					{
 						theWebUI.settings[i] = nv;
+						theWebUI._sizeDecimalCache = null;
 						needSave = true;
 						switch(i) {
 						        case "webui.effects":
@@ -873,6 +876,10 @@ var theWebUI = {
 							}
 							case "webui.compact_rows": {
 								$("body").toggleClass("compact", !!nv);
+								$.each(theWebUI.tables, function(ndx,table)
+								{
+									table.obj._trHeight = 0;
+								});
 								break;
 							}
 							case "webui.show_cats": {
@@ -1332,16 +1339,17 @@ var theWebUI = {
 
 	getAllTrackers: function(arr)
 	{
-		var req = "?action=getalltrackers";
-		for(var i=0; i<arr.length; i++)
-			req+=("&hash=" + arr[i]);
-		if(arr.length)
-			this.request(req, (data) => {
-				// Bulk replies lack per-tracker status. Preserve any detail already cached.
-				const entries = Object.entries(data).filter(([hash]) =>
-					!this.trackers[hash]?.some((trk) => trk.status));
-				this.addTrackers(Object.fromEntries(entries));
-			});
+		if(!arr.length)
+			return;
+		var req = (arr.length > 50 && typeof thePlugins !== "undefined" && thePlugins.isInstalled("httprpc"))
+			? "?action=getalltrackers"
+			: "?action=getalltrackers&hash=" + arr.join("&hash=");
+		this.request(req, (data) => {
+			// Bulk replies lack per-tracker status. Preserve any detail already cached.
+			const entries = Object.entries(data).filter(([hash]) =>
+				!this.trackers[hash]?.some((trk) => trk.status));
+			this.addTrackers(Object.fromEntries(entries));
+		});
    	},
 
 	addTrackers: function(data)
@@ -1965,16 +1973,19 @@ var theWebUI = {
 		data = null;
 
 		let statistic = this.categoryList.statistic.empty();
+		const torrentHashes = Object.keys(dataTorrents);
+		const isFirstLoad = this.firstLoad;
 
-		this.taskAddTorrents
-			.reset()
-			.map(Object.entries(dataTorrents), ([hash, torrent]) => {
+		const addTask = this.taskAddTorrents.reset();
+		const iterMethod = typeof addTask.forEach === "function" ? "forEach" : "map";
+		addTask[iterMethod](torrentHashes, (hash) => {
+				const torrent = dataTorrents[hash];
 				const sInfo = this.getStatusIcon(torrent);
 				torrent.status = sInfo[1];
 				// Accumulate into view category list
 				statistic.scan(hash, torrent);
 				// Update torrent table
-				table.setRowById(torrent, hash, sInfo[0], {})
+				table.setRowById(torrent, hash, sInfo[0], null);
 			})
 			.enqueueFunc(() => {
 				if (theWebUI.dID && !(theWebUI.dID in dataTorrents)) {
@@ -2005,26 +2016,34 @@ var theWebUI = {
 						theWebUI.updatePeers(theWebUI.dID);
 				}
 
+				const prevTorrents = this.torrents;
+				const prevEmpty = isFirstLoad && Object.keys(prevTorrents).length === 0;
 				// Cleanup removed torrents
-				for (const hash in this.torrents) {
-					if (!(hash in dataTorrents)) {
-						delete theWebUI.files[hash];
-						delete theWebUI.dirs[hash];
-						delete theWebUI.peers[hash];
-						delete theWebUI.trackers[hash];
-						table.removeRow(hash);
+				if (!prevEmpty) {
+					for (const hash in prevTorrents) {
+						if (!(hash in dataTorrents)) {
+							delete theWebUI.files[hash];
+							delete theWebUI.dirs[hash];
+							delete theWebUI.peers[hash];
+							delete theWebUI.trackers[hash];
+							table.removeRow(hash);
+						}
 					}
 				}
-				const newHashes = Object.keys(dataTorrents)
-					.filter(hash => !(hash in this.torrents));
+				const newHashes = prevEmpty
+					? torrentHashes
+					: torrentHashes.filter(hash => !(hash in prevTorrents));
 				// Assign new torrent data
 				this.torrents = dataTorrents;
 				this.categoryList.statistic = statistic;
 				this.setSpeedValues(statistic.upload, statistic.download);
 
-				// Filter torrent table
-				for (const hash in this.torrents)
-					this.filterByLabel(table, hash);
+				// Filter torrent table (on firstLoad with no active label filter, all new rows are already enabled)
+				const skipFilter = prevEmpty && this.categoryList.selection?.isEmpty?.();
+				if (!skipFilter) {
+					for (let i = 0; i < torrentHashes.length; i++)
+						this.filterByLabel(table, torrentHashes[i]);
+				}
 
 				// Fetch additional data
 				this.getAllTrackers(newHashes);
@@ -2035,24 +2054,35 @@ var theWebUI = {
 				// set timeout for next update
 				this.setInterval();
 
-				table.setLazy(false);
-				if (this.taskAddTorrentsAnimateHandleId)
-					cancelAnimationFrame(this.taskAddTorrentsAnimateHandleId);
-				const nextAFrame = () => new Promise((resolve) =>
-					this.taskAddTorrentsAnimateHandleId = requestAnimationFrame(() => {
-						this.taskAddTorrentsAnimateHandleId = 0;
-						resolve();
-					}));
-				const domUpdates = async () => {
-					// update state, custom, and teg labels
-					await nextAFrame();
+				if (this.firstLoad) {
+					// On initial load, #cover hides the page; flush synchronously before setLazy(false)
+					if (typeof table.syncDOM === "function")
+						table.syncDOM();
+					table.setLazy(false);
+					if (this.taskAddTorrentsAnimateHandleId)
+						cancelAnimationFrame(this.taskAddTorrentsAnimateHandleId);
 					this.categoryList.syncAfterScan();
-					if (!this.firstLoad)
-						await nextAFrame();
 					this.updateViewRows(table);
 					this.loadTorrents();
-				};
-				domUpdates();
+				} else {
+					table.setLazy(false);
+					if (this.taskAddTorrentsAnimateHandleId)
+						cancelAnimationFrame(this.taskAddTorrentsAnimateHandleId);
+					const nextAFrame = () => new Promise((resolve) =>
+						this.taskAddTorrentsAnimateHandleId = requestAnimationFrame(() => {
+							this.taskAddTorrentsAnimateHandleId = 0;
+							resolve();
+						}));
+					const domUpdates = async () => {
+						// update state, custom, and teg labels
+						await nextAFrame();
+						this.categoryList.syncAfterScan();
+						await nextAFrame();
+						this.updateViewRows(table);
+						this.loadTorrents();
+					};
+					domUpdates();
+				}
 			})
 			.run(this.firstLoad)
 			.catch(reason => {
@@ -2065,9 +2095,55 @@ var theWebUI = {
 
 	updateViewRows: function(table)
 	{
-		const viewSize = table
-			.getAllEnabledValuesById('size')
-			.reduce((total, size) => total + iv(size), 0);
+		let viewSize = 0;
+		const isTrt = table === this.getTable('trt');
+		if (isTrt && table.viewRows === table.rows && this.categoryList?.statistic) {
+			viewSize = this.categoryList.statistic.size;
+		} else if (isTrt && this.categoryList?.statistic && this.categoryList?.selection) {
+			// O(1) fast path when exactly one panel has one selected label
+			const active = this.categoryList.selection.activeLabelIds;
+			let activePanel = null, activeLabel = null, singleBucket = true;
+			for (const pId in active) {
+				const sz = active[pId].size;
+				if (sz > 1 || (sz === 1 && activePanel !== null)) {
+					singleBucket = false;
+					break;
+				}
+				if (sz === 1) {
+					activePanel = pId;
+					activeLabel = active[pId].values().next().value;
+				}
+			}
+			if (singleBucket && activePanel !== null) {
+				viewSize = this.categoryList.statistic.lookup(activePanel, activeLabel).size;
+			} else if (table.rowIDs && table.rowdata && typeof table.getColById === "function") {
+				const col = table.getColById('size');
+				const rowIDs = table.rowIDs;
+				const rowdata = table.rowdata;
+				for (let i = 0, len = rowIDs.length; i < len; i++) {
+					const row = rowdata[rowIDs[i]];
+					if (row && row.enabled) {
+						const s = row.data[col];
+						viewSize += (typeof s === "number") ? s : iv(s);
+					}
+				}
+			}
+		} else if (table.rowIDs && table.rowdata && typeof table.getColById === "function") {
+			const col = table.getColById('size');
+			const rowIDs = table.rowIDs;
+			const rowdata = table.rowdata;
+			for (let i = 0, len = rowIDs.length; i < len; i++) {
+				const row = rowdata[rowIDs[i]];
+				if (row && row.enabled) {
+					const s = row.data[col];
+					viewSize += (typeof s === "number") ? s : iv(s);
+				}
+			}
+		} else {
+			viewSize = table
+				.getAllEnabledValuesById('size')
+				.reduce((total, size) => total + iv(size), 0);
+		}
 		$('#viewrows').text(table.viewRows + '/' + table.rows);
 		$('#viewrows_size').text(theConverter.bytes(viewSize, 'table'));
 	},
@@ -2192,7 +2268,14 @@ var theWebUI = {
 				icon = "Status_Incompleted";
 			status = theUILang.Stopped;
 		}
-		return([icon, status]);
+		const cache = this._statusIconCache || (this._statusIconCache = Object.create(null));
+		const key = icon + "|" + status;
+		let pair = cache[key];
+		if (!pair) {
+			pair = [icon, status];
+			cache[key] = pair;
+		}
+		return pair;
 	},
 
 //
@@ -2244,9 +2327,16 @@ var theWebUI = {
 	},
 
 	sizeDecimalPlaces: function(context, unit) {
-		let n = parseInt(this.settings['webui.size_decimal_places.'+context+'.'+unit]);
+		const key = context + '.' + unit;
+		if (this._sizeDecimalCache && key in this._sizeDecimalCache)
+			return this._sizeDecimalCache[key];
+		let n = parseInt(this.settings['webui.size_decimal_places.'+key]);
 		n = isNaN(n) ? parseInt(this.settings['webui.size_decimal_places.'+context+'.default']) : n;
-		return isNaN(n) ? (context === 'other' ? 0 : this.sizeDecimalPlaces('other', unit)) : n;
+		const res = isNaN(n) ? (context === 'other' ? 0 : this.sizeDecimalPlaces('other', unit)) : n;
+		if (!this._sizeDecimalCache)
+			this._sizeDecimalCache = Object.create(null);
+		this._sizeDecimalCache[key] = res;
+		return res;
 	},
 
 	/**
@@ -2273,6 +2363,8 @@ var theWebUI = {
 
 	newLabel: function()
 	{
+		if (theDialogManager.ensure)
+			theDialogManager.ensure("dlgLabel");
 		var table = this.getTable("trt");
 		var s = theUILang.newLabel;
 		if(table.selCount == 1)
@@ -2295,9 +2387,15 @@ var theWebUI = {
 
 	filterTorrentTable: function() {
 		var table = this.getTable("trt");
-		table.scrollTo(0);
-		for(const hash of Object.keys(this.torrents))
-			this.filterByLabel(table, hash);
+		table.pendingSync.scrollTo = 0;
+		if (typeof table.applyFilter === "function" && typeof this.categoryList.buildFilterMatcher === "function") {
+			table.applyFilter(this.categoryList.buildFilterMatcher());
+		} else {
+			table.setLazy(true);
+			for(const hash in this.torrents)
+				this.filterByLabel(table, hash);
+			table.syncDOMHandlers.lazy = false;
+		}
 		table.clearSelection();
 		table.syncDOM();
 		if(this.dID != "")
@@ -2626,6 +2724,12 @@ var theWebUI = {
 			this.resizeGraph();
 		} else {
 			$("#list-table").css("flex-basis", "100%");
+			h = $("#main-info").height();
+		}
+		const trt = this.getTable("trt");
+		if (trt && h > 40) {
+			trt._cachedBodyH = h;
+			trt._cachedBodyHFromResize = true;
 		}
 	},
 
@@ -2636,14 +2740,20 @@ var theWebUI = {
 	},
 
 	resize: function() {
-		if ($("#t").css("display") === "none") {
-			$("#maincont").height($(window).height() - 30); // 25px for #StatusBar, 5px for margin top
+		theWebUI._resizedOnce = true;
+		const topHidden = $("#t").css("display") === "none";
+		const winH = window.innerHeight || $(window).height();
+		if (topHidden) {
+			$("#maincont").height(winH - 30); // 25px for #StatusBar, 5px for margin top
 		} else {
 			$("#maincont").css({height:""});
 		}
-		const w = $("#maincont").width() * (1 - theWebUI.settings["webui.hsplit"]) - 5;
+		const mainEl = document.getElementById("maincont");
+		const mainW = mainEl ? mainEl.clientWidth : $("#maincont").width();
+		const mainH = mainEl ? mainEl.clientHeight : $("#maincont").height();
+		const w = mainW * (1 - theWebUI.settings["webui.hsplit"]) - 5;
+		const h = mainH * theWebUI.settings["webui.vsplit"];
 		theWebUI.resizeLeft(w);
-		const h = $("#maincont").height() * theWebUI.settings["webui.vsplit"];
 		theWebUI.resizeTop(null, h);
 		// center any open dialog
 		theDialogManager.visible.forEach(id => theDialogManager.center(id));
@@ -2775,12 +2885,97 @@ var theWebUI = {
 		Ajax(this.url + qs, isASync, onComplite, null, onError || this.error, -1);
 	},
 
+	refreshUILangLabels: function()
+	{
+		if (typeof theTabs !== "undefined" && theTabs.tabs) {
+			theTabs.tabs.gcont = theUILang.General;
+			theTabs.tabs.FileList = theUILang.Files;
+			theTabs.tabs.TrackerList = theUILang.Trackers;
+			theTabs.tabs.PeerList = theUILang.Peers;
+			theTabs.tabs.Speed = theUILang.Speed;
+			theTabs.tabs.PluginList = theUILang.Plugins;
+			theTabs.tabs.lcont = theUILang.Logger;
+		}
+		const colMaps = {
+			trt: { name: "Name", status: "Status", size: "Size", done: "Done", downloaded: "Downloaded", uploaded: "Uploaded", ratio: "Ratio", dl: "DL", ul: "UL", eta: "ETA", label: "Label", peers: "Peers", seeds: "Seeds", priority: "Priority", created: "Created_on", remaining: "Remaining", save_path: "Save_path" },
+			fls: { name: "Name", size: "Size", done: "Done", priority: "Priority" },
+			trk: { name: "Name", type: "Type", enabled: "Enabled", group: "Group", seeds: "Seeds", peers: "Peers", downloaded: "scrapeDownloaded", last: "scrapeUpdate", interval: "trkInterval", private: "trkPrivate", status: "Status" },
+			prs: { name: "Address", version: "ClientVersion", flags: "Flags", done: "Done", downloaded: "Downloaded", uploaded: "Uploaded", dl: "DL", ul: "UL", peerdl: "PeerDL", peerdownloaded: "PeerDownloaded" },
+			plg: { name: "plgName", version: "plgVersion", status: "plgStatus", launch: "plgLaunch", author: "plgAuthor", descr: "plgDescr" },
+		};
+		for (const [tblName, map] of Object.entries(colMaps)) {
+			const tbl = this.tables[tblName];
+			if (!tbl) continue;
+			for (let i = 0; i < tbl.columns.length; i++) {
+				const key = map[tbl.columns[i].id];
+				if (key && key in theUILang)
+					tbl.columns[i].text = theUILang[key];
+			}
+		}
+	},
+
+	bootUI: function()
+	{
+		if (this._uiBooted) return;
+		this._uiBooted = true;
+		const boot = () => {
+			if (typeof GetActiveLanguage === "function" && GetActiveLanguage() !== "en")
+				theWebUI.refreshUILangLabels();
+			const modulesPromise = window.__rutorrentModules
+				? Promise.resolve(window.__rutorrentModules)
+				: Promise.all([
+					import('./backgroundtask.js'),
+					import('./category-list.js'),
+				]);
+			makeContent();
+			theContextMenu.init();
+			theTabs.init();
+			theStatusTip.init();
+			const finishInit = ([bgModule, catModule]) => {
+				theWebUI.taskAddTorrents = new bgModule.BackgroundTask();
+				theWebUI.categoryList = createCategoryList(catModule);
+				theWebUI.init();
+			};
+			if (window.__rutorrentModules) {
+				finishInit(window.__rutorrentModules);
+			} else {
+				modulesPromise.then(finishInit);
+			}
+		};
+		if (typeof GetActiveLanguage === "function" && GetActiveLanguage() !== "en" && window.__uiLangReady) {
+			window.__uiLangReady.then(boot);
+		} else {
+			boot();
+		}
+	},
+
+	loadDeferredScripts: function()
+	{
+		if (this._deferredScriptsLoaded) return;
+		this._deferredScriptsLoaded = true;
+		const v = this.version ? this.version.replace(/\./g, '') : '';
+		for (const src of [
+			`./js/sanitize.js?v=${v}`,
+			`./js/sanitize.config.js?v=${v}`,
+		]) {
+			const script = document.createElement("script");
+			script.src = src;
+			script.async = false;
+			document.head.appendChild(script);
+		}
+	},
+
 	show: function()
 	{
-		if($("#cover").is(":visible"))
+		const cover = document.getElementById("cover");
+		if (cover && cover.style.display !== "none")
 		{
-			$("#cover").hide();
-			setTimeout(theWebUI.resize, 0);
+			cover.style.display = "none";
+			if (!this._resizedOnce)
+				setTimeout(theWebUI.resize, 0);
+		}
+		if (!this._deferredScriptsLoaded && typeof document !== "undefined" && document.head) {
+			setTimeout(() => this.loadDeferredScripts(), 0);
 		}
 	},
 
@@ -2842,28 +3037,34 @@ var theWebUI = {
 function createCategoryList(catModule) {
 	const catList = $$('CatList');
 	const saveViewButton = $$('pview_save_view_button');
-	theDialogManager.make(
-		"dlgRenameView",
-		theUILang.RenameView,
-		[
-			$("<div>").addClass("cont").append(
-				$("<div>").addClass("row").append(
-					$("<div>").addClass("col-12").append(
-						$("<input>").attr({type:"text"}).on("focus", (ev) => ev.target.select()),
+	const makeRenameView = () => {
+		theDialogManager.make(
+			"dlgRenameView",
+			theUILang.RenameView,
+			[
+				$("<div>").addClass("cont").append(
+					$("<div>").addClass("row").append(
+						$("<div>").addClass("col-12").append(
+							$("<input>").attr({type:"text"}).on("focus", (ev) => ev.target.select()),
+						),
 					),
 				),
-			),
-			$("<div>").addClass("buttons-list").append(
-				$("<button>").val("confirm").on("click", () => {
-					const inputEl = $("#dlgRenameView input[type=text]");
-					categoryList.renameView(inputEl.data("view-id"), inputEl.val())
-					theDialogManager.hide('dlgRenameView');
-				}).text(theUILang.ok),
-				$("<button>").addClass("Cancel").text(theUILang.Cancel),
-			),
-		],
-		true,
-	);
+				$("<div>").addClass("buttons-list").append(
+					$("<button>").val("confirm").on("click", () => {
+						const inputEl = $("#dlgRenameView input[type=text]");
+						categoryList.renameView(inputEl.data("view-id"), inputEl.val())
+						theDialogManager.hide('dlgRenameView');
+					}).text(theUILang.ok),
+					$("<button>").addClass("Cancel").text(theUILang.Cancel),
+				),
+			],
+			true,
+		);
+	};
+	if (theDialogManager.registerLazy)
+		theDialogManager.registerLazy("dlgRenameView", makeRenameView);
+	else
+		makeRenameView();
 	const categoryList = new catModule.CategoryList({
 		panelAttribs: catList.panelAttribs,
 		panelLabelAttribs: catList.panelLabelAttribs,
@@ -2891,7 +3092,14 @@ function createCategoryList(catModule) {
 			theWebUI.filterTorrentTable();
 		},
 		borrowTorrentsFn: () => theWebUI.torrents,
-		onConfigChangeFn: theWebUI.save.bind(theWebUI),
+		onConfigChangeFn: () => {
+			if (theWebUI._catSaveTimer)
+				clearTimeout(theWebUI._catSaveTimer);
+			theWebUI._catSaveTimer = setTimeout(() => {
+				theWebUI._catSaveTimer = 0;
+				theWebUI.save();
+			}, 0);
+		},
 		byteSizeToStringFn: (size) => theConverter.bytes(size, 'catlist'),
 		renameViewDialogFn: (viewId, viewName) => {
 			theDialogManager.show("dlgRenameView");
@@ -3018,18 +3226,12 @@ var theStatusTip =
 	}
 };
 
+window.__bootWebUI = function()
+{
+	theWebUI.bootUI();
+};
+
 $(document).ready(function()
 {
-	makeContent();
-	theContextMenu.init();
-	theTabs.init();
-	theStatusTip.init();
-	Promise.all([
-		import(cacheBust('./backgroundtask.js')),
-		import(cacheBust('./category-list.js')),
-	]).then(([bgModule, catModule]) => {
-		theWebUI.taskAddTorrents = new bgModule.BackgroundTask();
-		theWebUI.categoryList = createCategoryList(catModule);
-		theWebUI.init();
-	});
+	theWebUI.bootUI();
 });

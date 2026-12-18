@@ -118,20 +118,15 @@ class Requests
         if ($enableCSRFCheck
             && isset($_SERVER['REQUEST_METHOD'])
             && ($_SERVER['REQUEST_METHOD'] != "GET")) {
-            global $enabledOrigins;
-            $hasOrigin = array_key_exists('HTTP_ORIGIN', $_SERVER);
-            $source = $hasOrigin ? $_SERVER['HTTP_ORIGIN']
-                : (isset($_SERVER['HTTP_REFERER']) ? $_SERVER['HTTP_REFERER'] : null);
-            if (is_string($source) && $source !== '' && $source !== 'null') {
-                if (self::isAllowedOrigin($source, true)) {
-                    return;
-                }
+            if (self::isFromThisSite()) {
+                return;
             }
             // Raw XMLRPC clients at either server-owned door may omit browser headers.
             // Browser actions, including opaque origins, never use this exception.
             $rpc2Script = realpath(dirname(__DIR__, 2) . '/rpc2.php');
             $httprpcScript = realpath(dirname(__DIR__, 2) . '/plugins/httprpc/action.php');
-            if ($source === null && !isset($_SERVER['HTTP_SEC_FETCH_SITE'])
+            if (!isset($_SERVER['HTTP_ORIGIN']) && !isset($_SERVER['HTTP_REFERER'])
+                && !isset($_SERVER['HTTP_SEC_FETCH_SITE'])
                 && (($httprpcScript !== false && isset($_SERVER['SCRIPT_FILENAME'])
                     && realpath($_SERVER['SCRIPT_FILENAME']) === $httprpcScript)
                     || ($rpc2Script !== false
@@ -146,6 +141,13 @@ class Requests
             die('Forbidden');
         }
     }
+    /** Origin takes precedence over Referer, even when it is opaque. */
+    public static function isFromThisSite()
+    {
+        $source = array_key_exists('HTTP_ORIGIN', $_SERVER) ? $_SERVER['HTTP_ORIGIN'] : ($_SERVER['HTTP_REFERER'] ?? null);
+        return is_string($source) && $source !== '' && $source !== 'null' && self::isAllowedOrigin($source, true);
+    }
+
     private static function normalizedPublicBase($value)
     {
         if (!is_string($value) || preg_match('/[\x00-\x20\x7f\\\\]/', $value)

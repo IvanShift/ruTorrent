@@ -90,19 +90,29 @@ class GetpluginsTempPathTest extends TestCase
     }
 
     /**
-     * A default install configures no temp directory, so the script picks
-     * one, and on every Unix that pick is /tmp: world-writable, and sticky,
-     * which is what makes it safe to share. A check that reads the first half
-     * of that and not the second reports every install there is.
+     * Exercise auto-detection with a sticky, shared system temp directory.
+     * In the local matrix leg /tmp is read-only, so give the child an
+     * equivalent writable TMPDIR or it will fall back to the profile.
      */
     public function testTheDirectoryADefaultInstallPicksIsNotReported()
     {
         $harness = $this->harness('picked');
-        $output = $harness->run(['RU_TEMP_DIRECTORY' => null]);
+        $inherited = getenv('TMPDIR');
+        $system = is_writable('/tmp') ? '/tmp' : $harness->directory('shared', 01777);
+        putenv($system === '/tmp' ? 'TMPDIR' : 'TMPDIR=' . $system);
+        try {
+            $output = $harness->run(['RU_TEMP_DIRECTORY' => null]);
+        } finally {
+            putenv($inherited === false ? 'TMPDIR' : 'TMPDIR=' . $inherited);
+        }
         $this->assertEquals(
             01777,
-            fileperms('/tmp') & 07777,
-            'the directory a default install picks here is a sticky world-writable /tmp',
+            fileperms($system) & 07777,
+            'the system temp directory is sticky and world-writable',
+        );
+        $this->assertTrue(
+            !GetpluginsHarness::reported($output, 'badTempPath'),
+            'the detected temp directory is usable',
         );
         $this->assertTrue(
             !GetpluginsHarness::reported($output, 'worldWritableTempPath'),

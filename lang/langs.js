@@ -176,7 +176,7 @@ function loadUILang(onLoadFunc)
 	 * adding to it, which is why English is kept aside before the second
 	 * load replaces it.
 	 */
-	loadLangFile('en', () => {
+	const onEnglishLoaded = () => {
 		if (lang === 'en') {
 			done();
 			return;
@@ -189,7 +189,13 @@ function loadUILang(onLoadFunc)
 			theUILang = english;
 			done();
 		});
-	});
+	};
+
+	if (typeof theUILang !== 'undefined') {
+		onEnglishLoaded();
+	} else {
+		loadLangFile('en', onEnglishLoaded);
+	}
 }
 
 function translateDOM() {

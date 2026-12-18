@@ -81,6 +81,33 @@ run_test() {
         -d auto_append_file="$script_dir/php/TestCaseRunner.php" -f "$1" 2>&1
 }
 
+# Both modes use a fresh TMPDIR for every file. The four-byte suffix
+# keeps socket paths within the budget of tools/matrix.sh.
+run_file() {
+	local index="$1" t="$2" private
+	if ! private="$(mktemp -d "${TMPDIR:-/tmp}/XXX")"; then
+		out="php-test.sh: cannot create a temporary directory for $t"
+		code=1
+		return
+	fi
+	[ -z "$results" ] || printf '%s\n' "$private" > "$results/$index.tmpdir"
+	export PHP_TEST_ERROR_LOG="$diagnostic_dir/$index.error" PHP_TEST_EXPECTED_DIAGNOSTICS="$diagnostic_dir/$index.expected"
+	: > "$PHP_TEST_ERROR_LOG"
+	: > "$PHP_TEST_EXPECTED_DIAGNOSTICS"
+	out=$(
+		[ -z "$results" ] || printf '%s\n' "$BASHPID" > "$results/$index.pid"
+		TMPDIR="$private" run_test "$t"
+	)
+	code=$?
+	[ -z "$results" ] || rm -f -- "$results/$index.pid"
+	# Fixtures may leave unreadable directories. Restore directory access
+	# only, without changing files linked into the tree from elsewhere.
+	if ! rmdir -- "$private" 2>/dev/null; then
+		find "$private" -type d -exec chmod u+rwx -- {} \;
+		rm -rf -- "$private" || code=1
+	fi
+}
+
 # Prints one file's output and judges it; $1 is the file, $2 its exit code
 # and $3 its output.
 report_test() {
@@ -156,25 +183,12 @@ report_test() {
 # sequential loop does, also waits for every process that inherited the
 # output. N.pid names the PHP process for an interrupt to stop.
 run_parallel_test() {
-	local index="$1" t="${test_files[$1]}" started out code private kept=1
+	local index="$1" t="${test_files[$1]}" started out code kept=1
 	# Bash makes background commands ignore SIGINT and SIGQUIT; a test gets
 	# the dispositions of the sequential run back.
 	trap - INT QUIT
 	started="${EPOCHREALTIME//[!0-9]/}"
-	# Each file gets a TMPDIR of its own: tests compare listings of their
-	# temporary directory and use fixed names in it. The 4-byte suffix keeps
-	# socket paths within the budget of tools/matrix.sh.
-	if private="$(mktemp -d "${TMPDIR:-/tmp}/XXX")"; then
-		printf '%s\n' "$private" > "$results/$index.tmpdir"
-		out=$(printf '%s\n' "$BASHPID" > "$results/$index.pid"; export PHP_TEST_ERROR_LOG="$diagnostic_dir/$index.error" PHP_TEST_EXPECTED_DIAGNOSTICS="$diagnostic_dir/$index.expected"; : > "$PHP_TEST_ERROR_LOG"; : > "$PHP_TEST_EXPECTED_DIAGNOSTICS"; TMPDIR="$private" run_test "$t")
-		code=$?
-		rm -f -- "$results/$index.pid"
-		# An empty directory goes; one with leftovers stays for diagnosis.
-		rmdir -- "$private" 2>/dev/null
-	else
-		out="php-test.sh: cannot create a temporary directory for $t"
-		code=1
-	fi
+	run_file "$index" "$t"
 	printf '%s\n' "$out" > "$results/$index.out" || kept=0
 	printf '%s %s %s\n' "$code" "$(( ${EPOCHREALTIME//[!0-9]/} - ${started:-0} ))" "$kept" \
 		> "$results/$index.tmp" && mv -f -- "$results/$index.tmp" "$results/$index.done"
@@ -303,12 +317,8 @@ if [ "$jobs" -eq 1 ]; then
 	for index in "${!test_files[@]}"
 	do
 		t="${test_files[index]}"
-		export PHP_TEST_ERROR_LOG="$diagnostic_dir/$index.error" PHP_TEST_EXPECTED_DIAGNOSTICS="$diagnostic_dir/$index.expected"
-		: > "$PHP_TEST_ERROR_LOG"
-		: > "$PHP_TEST_EXPECTED_DIAGNOSTICS"
 		printf '> php %s\n' "$t"
-		out=$(run_test "$t")
-		code=$?
+		run_file "$index" "$t"
 		report_test "$t" "$code" "$out" "$diagnostic_dir/$index"
 	done
 else

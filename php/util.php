@@ -109,6 +109,9 @@ if ($conf) {
 }
 rutorrent_apply_server_policy();
 
+require_once(dirname(__FILE__) . '/plugingate.php');
+PluginGate::enforce();
+
 $profileMask = rutorrent_normalize_profile_mask($profileMask ?? null);
 if (!isset($locale)) {
     $locale = "UTF8";

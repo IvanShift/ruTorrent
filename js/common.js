@@ -29,32 +29,52 @@ $.extend($.support,
 	touchPrimary: window.matchMedia("(hover: none) and (pointer: coarse)").matches
 });
 
-$(document).ready(function()
+(function()
 {
-	var i = document.createElement('p');
-	i.style.width = '100%';
-        i.style.height = '200px';
-        var o = document.createElement('div');
-	o.style.position = 'absolute';
-	o.style.top = '0px';
-	o.style.left = '0px';
-	o.style.visibility = 'hidden';
-	o.style.width = '200px';
-	o.style.height = '150px';
-	o.style.overflow = 'hidden';
-	o.appendChild(i);
-	document.body.appendChild(o);
-	var w1 = i.offsetWidth;
-	var h1 = i.offsetHeight;
-	o.style.overflow = 'scroll';
-	var w2 = i.offsetWidth;
-	var h2 = i.offsetHeight;
-	if (w1 == w2) w2 = o.clientWidth;
-	if (h1 == h2) h2 = o.clientWidth;
-	document.body.removeChild(o);
-	window.scrollbarWidth = w1-w2;
-	window.scrollbarHeight = h1-h2;
-});
+	var measured = false;
+	var sbWidth = 0;
+	var sbHeight = 0;
+	function measureScrollbars()
+	{
+		if (measured || !document.body) return;
+		measured = true;
+		var i = document.createElement('p');
+		i.style.width = '100%';
+		i.style.height = '200px';
+		var o = document.createElement('div');
+		o.style.position = 'absolute';
+		o.style.top = '0px';
+		o.style.left = '0px';
+		o.style.visibility = 'hidden';
+		o.style.width = '200px';
+		o.style.height = '150px';
+		o.style.overflow = 'hidden';
+		o.appendChild(i);
+		document.body.appendChild(o);
+		var w1 = i.offsetWidth;
+		var h1 = i.offsetHeight;
+		o.style.overflow = 'scroll';
+		var w2 = i.offsetWidth;
+		var h2 = i.offsetHeight;
+		if (w1 == w2) w2 = o.clientWidth;
+		if (h1 == h2) h2 = o.clientWidth;
+		document.body.removeChild(o);
+		sbWidth = w1 - w2;
+		sbHeight = h1 - h2;
+	}
+	Object.defineProperties(window, {
+		scrollbarWidth: {
+			configurable: true,
+			get: function() { measureScrollbars(); return sbWidth; },
+			set: function(v) { measured = true; sbWidth = v; }
+		},
+		scrollbarHeight: {
+			configurable: true,
+			get: function() { measureScrollbars(); return sbHeight; },
+			set: function(v) { measured = true; sbHeight = v; }
+		}
+	});
+})();
 
 if(browser.isKonqueror)
 {
@@ -230,8 +250,13 @@ function addslashes(str)
  * @returns {number} The parsed result as an integer.
  */
 function iv(val) {
-	const v = (!val) ? 0 : parseInt(val + "");
-	return isNaN(v) ? 0 : v;
+	if (!val) return 0;
+	if (typeof val === "number") {
+		if (val !== val || !isFinite(val)) return 0;
+		return (val > -1e21 && val < 1e21) ? Math.trunc(val) : parseInt(val + "");
+	}
+	const v = parseInt(typeof val === "string" ? val : val + "");
+	return v === v ? v : 0;
 }
 
 /**
@@ -240,8 +265,10 @@ function iv(val) {
  * @returns {number} The parsed result as a float.
  */
 function ir(val) {
-	const v = (!val) ? 0 : parseFloat(val + "");
-	return isNaN(v) ? 0 : v;
+	if (!val) return 0;
+	if (typeof val === "number") return val === val ? val : 0;
+	const v = parseFloat(typeof val === "string" ? val : val + "");
+	return v === v ? v : 0;
 }
 
 /**
@@ -334,6 +361,8 @@ function askYesNo(title, content, funcYesName) {
 		console.warn("Confirmation action must be a function, not a string: " + funcYesName);
 		return;
 	}
+	if (theDialogManager.ensure)
+		theDialogManager.ensure("yesnoDlg");
 	$("#yesnoDlg-header").text(title);
 	$("#yesnoDlg-content").text(content);
 	$("#yesnoOK").off('click').on('click', () => {
@@ -398,11 +427,19 @@ function getRatioGroup(views)
 	return match ? match[1] : -1;
 }
 
+var _pow10 = [1, 10, 100, 1000, 10000, 100000, 1000000];
+var _byteUnits = ['bytes', 'KB', 'MB', 'GB', 'TB', 'PB'];
+var _byteUnitsLower = ['bytes', 'kb', 'mb', 'gb', 'tb', 'pb'];
+var _convDate = new Date();
+
 var theConverter =
 {
 	round: function(num, p)
 	{
-		var v = Math.floor(num * Math.pow(10, p)) / Math.pow(10, p);
+		var mul = (p >= 0 && p < _pow10.length) ? _pow10[p] : Math.pow(10, p);
+		var v = Math.floor(num * mul) / mul;
+		if (p > 0 && p <= 20 && isFinite(v))
+			return v.toFixed(p);
 		var s = v + "";
 		var d = s.indexOf(".");
 		var n = 0;
@@ -467,7 +504,6 @@ var theConverter =
 	},
 	bytes: function(bt, context='other')
 	{
-		var a = ['bytes', 'KB', 'MB', 'GB', 'TB', 'PB'];
 		var ndx = 0;
 		if(bt == 0)
 			ndx = 1;
@@ -482,12 +518,12 @@ var theConverter =
 			{
 				while(bt >= 1024)
 				{
-        	    			bt /= 1024;
-            				ndx++;
-            			}
-	         	}
+					bt /= 1024;
+					ndx++;
+				}
+			}
 		}
-		return(this.round(bt, theWebUI.sizeDecimalPlaces(context, a[ndx].toLowerCase())) + " " + theUILang[a[ndx]]);
+		return(this.round(bt, theWebUI.sizeDecimalPlaces(context, _byteUnitsLower[ndx])) + " " + theUILang[_byteUnits[ndx]]);
 	},
 	speed: function(bt)
 	{
@@ -497,15 +533,14 @@ var theConverter =
 	{
 	        if(dt>3600*24*365)
 	        {
-			var today = new Date();
-			today.setTime(dt*1000);
-			var month = today.getMonth()+1;
+			_convDate.setTime(dt*1000);
+			var month = _convDate.getMonth()+1;
 			month = (month < 10) ? ("0" + month) : month;
-			var day = today.getDate();
+			var day = _convDate.getDate();
 			day = (day < 10) ? ("0" + day) : day;
-			var h = today.getHours();
-			var m = today.getMinutes();
-			var s = today.getSeconds();
+			var h = _convDate.getHours();
+			var m = _convDate.getMinutes();
+			var s = _convDate.getSeconds();
 			var am = "";
 
 			if(iv(theWebUI.settings["webui.timeformat"]))
@@ -529,17 +564,17 @@ var theConverter =
 				{
 					case 1:
 					{
-						dt = today.getFullYear()+"-"+month+"-"+day+" ";
+						dt = _convDate.getFullYear()+"-"+month+"-"+day+" ";
 						break;
 					}
 					case 2:
 					{
-						dt = month+"/"+day+"/"+today.getFullYear()+" ";
+						dt = month+"/"+day+"/"+_convDate.getFullYear()+" ";
 						break;
 					}
 					default:
 					{
-						dt = day+"."+month+"."+today.getFullYear()+" ";
+						dt = day+"."+month+"."+_convDate.getFullYear()+" ";
 						break;
 					}
 				}
@@ -618,12 +653,13 @@ var theFormatter =
 {
 	torrents: function(table,arr)
 	{
-		for(var i in arr)
+		for(var i = 0, len = arr.length; i < len; i++)
 		{
+			if(!(i in arr)) continue;
 			if(arr[i]==null)
 				arr[i] = '';
 			else
-   			switch(iv(i))
+   			switch(i)
 			{
 				case 0:
 					if (theWebUI.settings["webui.normalize_torrent_name"]) {
@@ -1714,8 +1750,20 @@ var theBTClientVersion =
 	}
 };
 
+var _cssRuleCache = null;
+var _cssRuleSheetCount = -1;
+
 function getCSSRule( selectorText )
 {
+	const sheetCount = document.styleSheets.length;
+	if (sheetCount !== _cssRuleSheetCount) {
+		_cssRuleCache = Object.create(null);
+		_cssRuleSheetCount = sheetCount;
+	}
+	var selectorText1 = selectorText.toLowerCase();
+	if (selectorText1 in _cssRuleCache)
+		return _cssRuleCache[selectorText1];
+
 	function getRulesArray(i)
 	{
 		var crossrule = null;
@@ -1729,9 +1777,8 @@ function getCSSRule( selectorText )
 		return(crossrule);
 	}
 
-	var selectorText1 = selectorText.toLowerCase();
 	var selectorText2 = selectorText1.replace('.','\\.');
-	for( var j=document.styleSheets.length-1; j>=0; j-- )
+	for( var j=sheetCount-1; j>=0; j-- )
 	{
 		var rules = getRulesArray(j);
 		for( var i=0; rules && i<rules.length; i++ )
@@ -1739,11 +1786,14 @@ function getCSSRule( selectorText )
 			if(rules[i].selectorText)
 			{
 				var lo = rules[i].selectorText.toLowerCase();
-				if((lo==selectorText1) || (lo==selectorText2))
+				if((lo==selectorText1) || (lo==selectorText2)) {
+					_cssRuleCache[selectorText1] = rules[i];
 					return(rules[i]);
+				}
 			}
 		}
 	}
+	_cssRuleCache[selectorText1] = null;
 	return(null);
 }
 
@@ -1987,9 +2037,9 @@ if (!window.requestIdleCallback) {
 (function setBrowserTimezoneCookie()
 {
 	try {
-		document.cookie = "browser_timezone="+Intl.DateTimeFormat().resolvedOptions().timeZone
+		document.cookie = "browser_timezone="+Intl.DateTimeFormat().resolvedOptions().timeZone;
 	} catch(e) {}
-}).apply();
+})();
 // Paths selected from the filesystem carry display text separately from bytes.
 // Only query construction consumes the key; editing always produces a literal path.
 function pathDisplay(value)
