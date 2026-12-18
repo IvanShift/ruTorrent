@@ -244,11 +244,10 @@ final class RetrackersSuppression
         if (!self::install($user, $patterns, $check, $failure, $literal)) {
             return(false);
         }
-        $insertFailure = $failure;
         $changed = self::changedDownloads($marker, $patterns, $literal, $all ? null : self::checked($user, $check));
         $ambiguous = [];
         $reconciled = $changed !== false && self::reconcileDownloads($marker, self::checkKey($user), $check, $changed, $patterns, $ambiguous);
-        self::logAmbiguous($ambiguous);
+        self::reportAmbiguous($ambiguous, $failure);
         if (!$reconciled) {
             $failure = 'suppression-reconcile-incomplete';
             FileUtil::toLog('retrackers: suppression-reconcile-incomplete; suppression refresh incomplete; next refresh will retry');
@@ -266,7 +265,6 @@ final class RetrackersSuppression
             FileUtil::toLog('retrackers: settings-store-failed; retrackers.dat could not clear pending suppression state; Off will retry');
             return(false);
         }
-        $failure = $ambiguous === [] ? $insertFailure : self::AMBIGUOUS;
         return($failure === null);
     }
 
@@ -309,9 +307,8 @@ final class RetrackersSuppression
             $ambiguous = [];
             $work = $changed === false
                 || !self::reconcileDownloads($marker, self::checkKey($user), $check, $changed, $patterns, $ambiguous, true);
-            if (!$work && $ambiguous !== []) {
-                self::logAmbiguous($ambiguous);
-                $failure = self::AMBIGUOUS;
+            if (!$work) {
+                self::reportAmbiguous($ambiguous, $failure);
             }
         }
         return($failure === null);
@@ -632,8 +629,13 @@ final class RetrackersSuppression
         return(array_count_values($urls));
     }
 
-    private static function logAmbiguous(array $hashes)
+    // Logs mixed copies and lets ambiguity take precedence over a soft hook
+    // failure (suppression-insert-*).
+    private static function reportAmbiguous(array $hashes, &$failure)
     {
+        if ($hashes === []) {
+            return;
+        }
         foreach ($hashes as $hash) {
             FileUtil::toLog('retrackers: ' . self::AMBIGUOUS . ': ' . $hash . '; a matching tracker URL has enabled'
                 . ' and disabled copies, which suppression leaves as they are, so the enabled ones keep announcing;'
@@ -642,6 +644,7 @@ final class RetrackersSuppression
                 . ' To allow this tracker to announce, change the suppression patterns or turn suppression off.'
                 . ' Removing the duplicate only clears this report, and suppression keeps the remaining copy off.');
         }
+        $failure = self::AMBIGUOUS;
     }
 
     private static function reconcile($hash, $marker, $checkKey, $saved, $state, array $patterns, &$ambiguous, $inspect)

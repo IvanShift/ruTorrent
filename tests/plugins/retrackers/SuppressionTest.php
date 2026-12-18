@@ -584,6 +584,31 @@ class RetrackersSuppressionTest extends TestCase
         $this->assertSame(self::ambiguous(), self::logLines());
     }
 
+    public function testPageLoadLogsMixedCopiesOnceWhenSameBatchAlsoNeedsWrite()
+    {
+        $this->assertTrue(rRetrackers::load(false)->set('suppress=1&tosuppress=test.%2B'));
+        $look = [self::METHODS, [], [0], self::snapshot([[self::HASH, '', '1'], [self::OTHER, '', '1']])];
+        $trackers = self::multicall([[[0, self::MANAGED], [1, self::MANAGED]], [[1, self::MANAGED]]]);
+        $daemon = $this->startDaemon(array_merge($look, [$trackers], $look, [$trackers, [''], [0]], $look, [$trackers]));
+        $this->assertSame(false, RetrackersSuppression::refresh(false, $failure));
+        $this->assertSame('suppression-ownership-ambiguous', $failure);
+        $read = ['system.listMethods', 'method.list_keys', 'system.method.set_key', 'd.multicall', 't.multicall', 't.multicall'];
+        $this->assertSame(array_merge($read, $read, ['branch', 'd.custom.set']), $daemon->calls());
+        $this->assertSame(self::marks([self::OTHER], '1'), self::params($daemon->bodies()[11]));
+        $this->assertSame(self::ambiguous(), self::logLines(), 'look() does not log mixed copies before apply() runs');
+
+        unlink($this->base . '/app.log');
+        $worker = fopen($this->base . '/settings/retrackers-suppression.lock', 'c+');
+        try {
+            $this->assertTrue(flock($worker, LOCK_SH | LOCK_NB));
+            $this->assertSame(true, RetrackersSuppression::refresh(false, $failure));
+            $this->assertSame(null, $failure, 'work left to the next page load does not surface ambiguity early');
+            $this->assertSame('', self::logLines(), 'and does not log ambiguity while apply() waits for the lock');
+        } finally {
+            fclose($worker);
+        }
+    }
+
     public function testPageLoadReportsAReadFailureEvenWithAnAmbiguousDownload()
     {
         $this->assertTrue(rRetrackers::load(false)->set('suppress=1&tosuppress=test.%2B'));

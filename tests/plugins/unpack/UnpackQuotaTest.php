@@ -1,15 +1,14 @@
 <?php
 
 require_once(__DIR__ . '/../../php/TestCase.php');
+require_once(__DIR__ . '/../../php/TestTree.php');
 require_once(__DIR__ . '/UnpackQuotaFixture.php');
-require_once(__DIR__ . '/../../../plugins/unpack/unpack.php');
 
 /**
- * An install that really has quotaspace. unpack.php loads rQuota out of
- * plugins/quotaspace/rquota.php and takes its answer, and that path is written
- * into the production code, so the only way to exercise it is to put a plugin
- * there for the duration of the run: the directory is created only if it is
- * absent, and is removed again on the way out, including on an abnormal exit.
+ * unpack.php looks for quotaspace relative to its own file. Copy it into a
+ * private tree beside the stand-in so UnpackQuotaMissingTest can run against
+ * the checkout at the same time. A symlink to unpack.php would resolve back
+ * to the checkout.
  *
  * This is the case that already worked. The guard that stops a missing
  * rquota.php from being fatal -- see UnpackQuotaMissingTest.php -- must not stop
@@ -19,7 +18,7 @@ class UnpackQuotaTest extends TestCase
 {
     use UnpackQuotaProbe;
 
-    private $created = false;
+    private static $tree;
 
     public function setUp()
     {
@@ -32,49 +31,48 @@ class UnpackQuotaTest extends TestCase
         $this->endProbe();
     }
 
+    public static function prepareUnpack()
+    {
+        $source = dirname(__DIR__, 3);
+        $tree = sys_get_temp_dir() . '/rutorrent-unpack-quota-' . bin2hex(random_bytes(6));
+        if (!mkdir($tree, 0700)) {
+            throw new RuntimeException('Could not create the private unpack tree');
+        }
+        self::$tree = $tree;
+        register_shutdown_function([TestTree::class, 'remove'], $tree);
+        $unpack = '/plugins/unpack/unpack.php';
+        if (!mkdir(dirname($tree . $unpack), 0700, true)
+            || !symlink($source . '/php', $tree . '/php')
+            || !symlink($source . '/plugins/_task', $tree . '/plugins/_task')
+            || !copy($source . $unpack, $tree . $unpack)) {
+            throw new RuntimeException('Could not prepare the private unpack tree');
+        }
+        return $tree . $unpack;
+    }
+
     public function setUpClass()
     {
-        $file = $this->rquotaPath();
-        $dir = dirname($file);
-        if (!file_exists($dir) && !file_exists($file)) {
-            if (!mkdir($dir, 0777, true)) {
-                throw new RuntimeException('Could not create the quotaspace test directory');
-            }
-            $this->created = true;
-            // A process exit skips tearDownClass(), so register cleanup before
-            // the stub write can fail or be interrupted.
-            register_shutdown_function([$this, 'removePlugin']);
-            try {
-                if (file_put_contents($file, $this->pluginSource()) === false) {
-                    throw new RuntimeException('Could not write the quotaspace test stub');
-                }
-            } catch (Throwable $e) {
-                $this->removePlugin();
-                throw $e;
-            }
+        $file = $this->rquotaPath(self::$tree);
+        if (!mkdir(dirname($file), 0700)) {
+            throw new RuntimeException('Could not create the quotaspace test directory');
+        }
+        $stub = $this->pluginSource();
+        if (file_put_contents($file, $stub) !== strlen($stub)) {
+            throw new RuntimeException('Could not write the quotaspace test stub');
         }
     }
 
     public function tearDownClass()
     {
-        $this->removePlugin();
-    }
-
-    public function removePlugin()
-    {
-        if (!$this->created) {
-            return;
-        }
-        $this->created = false;
-        @unlink($this->rquotaPath());
-        @rmdir(dirname($this->rquotaPath()));
+        TestTree::remove(self::$tree);
     }
 
     // Precondition. Every case below is about a quotaspace that is installed.
     public function testThePluginWasPutInPlace()
     {
-        $this->assertTrue($this->created, 'A stand-in quotaspace plugin was installed for this run');
-        $this->assertTrue(is_readable($this->rquotaPath()), 'plugins/quotaspace/rquota.php is readable');
+        $file = $this->rquotaPath(self::$tree);
+        $this->assertSame($this->pluginSource(), file_get_contents($file), 'A stand-in quotaspace plugin was installed for this run');
+        $this->assertTrue(is_readable($file), 'plugins/quotaspace/rquota.php is readable');
     }
 
     // Room left: the unpack is none of the quota's business.
@@ -161,3 +159,6 @@ class UnpackQuotaTest extends TestCase
         $GLOBALS['rutorrent_test_quota_has_room'] = $hasRoom;
     }
 }
+
+// Both the core and unpack configuration set globals at file scope.
+require_once(UnpackQuotaTest::prepareUnpack());

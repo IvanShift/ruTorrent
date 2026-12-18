@@ -93,6 +93,7 @@ class RuTrackerFetchError
             'missing-final-response' => '/^missing-final-response$/i',
             'unsupported-transfer-encoding' => '/^unsupported-transfer-encoding$/i',
             'invalid-or-oversized-chunked' => '/^invalid-or-oversized-chunked$/i',
+            'chunked-decoder-unavailable' => '/^chunked-decoder-unavailable$/i',
             'oversized-response' => '/^oversized-response$/i',
             'invalid-or-oversized-gzip' => '/^invalid-or-oversized-gzip$/i',
             'gzip-decoder-unavailable' => '/^gzip-decoder-unavailable$/i',

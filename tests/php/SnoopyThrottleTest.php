@@ -113,14 +113,15 @@ function throttleFetch($url, $deadline = null, $tag = null, $complex = false, $m
         'wallCalled' => $wallCalled, 'wallReturned' => microtime(true), 'launches' => $client->launches];
 }
 
-// Stands in for a filesystem on which flock() fails, for the throttle state
-// files of the child that installs it. Every other file operation reaches the
-// real files through PHP's own wrapper, restored around each path call.
-class ThrottleLockRefusingFiles
+// Observe the first throttle state write or simulate a lock failure in a child.
+// Other operations reach the real files through PHP's own wrapper.
+class ThrottleStateFiles
 {
+    public static $refuseLocks = false;
+    public static $firstWrite;
     public $context;
     private $handle;
-    private $refuseLocks = false;
+    private $throttleFile;
 
     public static function install()
     {
@@ -133,13 +134,13 @@ class ThrottleLockRefusingFiles
         $this->handle = self::native(function () use ($path, $mode) {
             return @fopen($path, $mode);
         });
-        $this->refuseLocks = preg_match('~/throttle-[^/]*\.json$~D', $path) === 1;
+        $this->throttleFile = preg_match('~/throttle-[^/]*\.json$~D', $path) === 1;
         return $this->handle !== false;
     }
 
     public function stream_lock($operation)
     {
-        if ($this->refuseLocks) {
+        if ($this->throttleFile && self::$refuseLocks) {
             return false;
         }
         // Operation 0 asks whether locking is supported at all.
@@ -152,6 +153,9 @@ class ThrottleLockRefusingFiles
     }
     public function stream_write($data)
     {
+        if ($this->throttleFile && self::$firstWrite === null) {
+            self::$firstWrite = microtime(true);
+        }
         return fwrite($this->handle, $data);
     }
     public function stream_eof()
@@ -280,7 +284,8 @@ if ($throttleChild !== null) {
         throttleFetch($throttleChild['warm']);
     }
     if (!empty($throttleChild['refuseLocks'])) {
-        ThrottleLockRefusingFiles::install();
+        ThrottleStateFiles::$refuseLocks = true;
+        ThrottleStateFiles::install();
     }
     // Announce readiness, then wait for the go: a file the parent or the hook creates.
     if (isset($throttleChild['ready'])) {
@@ -439,13 +444,19 @@ function throttleAssertTurns(array $fetches, array $wire, $interval)
     }
 }
 
-// A request that waits for no turn is handed to curl promptly; the stand-in's
-// startup after that is not a wait (see ThrottleRecordingSnoopy).
-function throttleAssertPrompt(array $fetch, array $request, $limit, $message)
+function throttleHandoff(array $fetch, array $request, $message)
 {
     testAssertSame(1, count($fetch['launches']), $message . ': one request was handed to curl');
     $launch = $fetch['launches'][0];
     testAssertTrue($request['time'] >= $launch['clock'], $message . ': the wire request is the one handed to curl');
+    return $launch;
+}
+
+// A request that waits for no turn is handed to curl promptly. Ignore the
+// stand-in's startup after that (see ThrottleRecordingSnoopy).
+function throttleAssertPrompt(array $fetch, array $request, $limit, $message)
+{
+    $launch = throttleHandoff($fetch, $request, $message);
     $wait = $launch['clock'] - $fetch['called'];
     testAssertTrue($wait < $limit, sprintf('%s (handed to curl %.3f s after the call)', $message, $wait));
 }
@@ -1517,8 +1528,26 @@ $tests = [
             sprintf('It was admitted and waited for its turn (%.3f s, precondition)', $late['returned'] - $late['called']),
         );
         testAssertSame($turn, throttleState('phantom'), 'Its unused turn was handed back');
-        $next = throttleFetch('https://phantom.test/next');
-        throttleAssertPrompt($next, throttleWire()[1], $interval / 2, 'The next request does not wait for a turn nobody used');
+        // enterThrottle() writes the reservation before sleeping. Compare the
+        // granted start to that write so descheduling before or after the
+        // reservation cannot look like a wait for an extra turn.
+        ThrottleStateFiles::install();
+        try {
+            $next = throttleFetch('https://phantom.test/next');
+        } finally {
+            stream_wrapper_restore('file');
+        }
+        $launch = throttleHandoff($next, throttleWire()[1], 'The next request');
+        $firstWriteAt = ThrottleStateFiles::$firstWrite;
+        testAssertTrue(
+            is_float($launch['turn']) && is_float($firstWriteAt) && $firstWriteAt <= $launch['wall'],
+            'The next request received a turn and attempted a state write before the hand-off',
+        );
+        $wait = max(0.0, $launch['turn'] - $firstWriteAt);
+        testAssertTrue(
+            $wait < $interval / 2,
+            sprintf('The next request does not wait for a turn nobody used (reserved delay %.3f s)', $wait),
+        );
         throttleAssertWire(['https://phantom.test/first', 'https://phantom.test/next'], 'The refused request never reached the wire');
     },
     'stored turns, pauses and strikes no writer could have stored are ignored and replaced' => function () {

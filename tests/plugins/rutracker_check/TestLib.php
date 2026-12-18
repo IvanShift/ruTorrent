@@ -367,6 +367,7 @@ function fetchErrorParityCases()
         ['missing-final-response', 'missing-final-response'],
         ['unsupported-transfer-encoding', 'unsupported-transfer-encoding'],
         ['invalid-or-oversized-chunked', 'invalid-or-oversized-chunked'],
+        ['chunked-decoder-unavailable', 'chunked-decoder-unavailable'],
         ['oversized-response', 'oversized-response'],
         ['invalid-or-oversized-gzip', 'invalid-or-oversized-gzip'],
         ['gzip-decoder-unavailable', 'gzip-decoder-unavailable'],
@@ -399,8 +400,8 @@ function fetchErrorTokenVocabulary()
     return ['', 'invalid-url', 'invalid-protocol', 'refused-unresolvable-host', 'refused-non-public-address',
         'redirect-refused', 'curl-transfer', 'certificate-verification', 'socket-create', 'dns-lookup', 'connect-refused', 'connect-errno',
         'too-many-interim-responses', 'missing-final-response',
-        'unsupported-transfer-encoding', 'invalid-or-oversized-chunked', 'oversized-response',
-        'invalid-or-oversized-gzip', 'gzip-decoder-unavailable',
+        'unsupported-transfer-encoding', 'invalid-or-oversized-chunked', 'chunked-decoder-unavailable',
+        'oversized-response', 'invalid-or-oversized-gzip', 'gzip-decoder-unavailable',
         'unreadable-or-oversized-response', 'request-body-not-written', 'request-deadline', 'request-throttled',
         'credential-post-failed', 'login-paused', 'unclassified'];
 }

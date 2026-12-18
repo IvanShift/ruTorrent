@@ -19086,8 +19086,8 @@ class RemoveWithDataTest extends TestCase
         $mirror->scriptRpc($script);
         $door = $this->actionDoor($mirror, [$this->hash('C')], 1, 'single-user-door');
         $this->runChildrenScheduled($mirror, ['door' => $door], 40, $invariant);
-        // The producer can finish before its acknowledging child collects, so
-        // allow a successor tick to finish any interrupted collection.
+        // Run a successor too, in case the acknowledging tick did not see the
+        // final manifest yet.
         $drain = ErasedataTestProcess::start($mirror->drainCommand());
         $this->assertTrue($drain->wait(5.0), 'the real successor drain finishes');
         $this->assertEquals(0, $drain->reap(), 'the real successor drain exits successfully');
@@ -24546,7 +24546,10 @@ class RemoveWithDataTest extends TestCase
             $this->schedulerTick($mirror, $ticks, $startedAt);
             usleep(20000);
         }
-        $finished = !count($pending);
+        // A producer can exit while a tick is still signing a capture directory.
+        // reapAll() kills live children and can leave an unsigned capture.
+        $finished = !count($pending)
+            && ErasedataTestProcess::waitAll($ticks, $deadline - microtime(true));
         ErasedataTestProcess::reapAll($ticks);
         $codes = ErasedataTestProcess::reapAll($processes);
         $this->assertTrue(

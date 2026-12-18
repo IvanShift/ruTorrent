@@ -1,6 +1,7 @@
 <?php
 
 require_once(__DIR__ . '/TestCase.php');
+require_once(__DIR__ . '/PhpProcess.php');
 
 // Keep this suite's diagnostics out of the shared application log.
 $_ENV['RU_LOG_FILE'] = sys_get_temp_dir() . '/snoopy-core-' . getmypid() . '.log';
@@ -1578,6 +1579,108 @@ $tests = [
             testAssertSame('invalid-or-oversized-chunked', $client->error, 'The refusal is classified');
             testAssertSame(Snoopy::RESPONSE_BODY_FAILED, $client->status, 'The final HTTP 200 is not exposed');
             testAssertSame('', $client->results, 'The invalid response publishes no body');
+        }
+    },
+    'unavailable chunked decoder functions are refused with a distinct reason' => function () {
+        $snoopyPath = realpath(__DIR__ . '/../../php/Snoopy.class.inc');
+        testAssertTrue(is_string($snoopyPath) && $snoopyPath !== '', 'Snoopy source file exists');
+        $tmpDir = tempnam(sys_get_temp_dir(), 'snoopy-chunked-disabled-');
+        testAssertTrue(is_string($tmpDir) && $tmpDir !== '', 'Temporary fixture directory path was allocated');
+        unlink($tmpDir);
+        mkdir($tmpDir, 0700);
+        $logFile = $tmpDir . '/app.log';
+        $profileDir = $tmpDir . '/profile';
+        $childCode = <<<'PHP'
+$_ENV['RU_LOG_FILE'] = $argv[2];
+$_ENV['RU_PROFILE_PATH'] = $argv[3];
+require_once($argv[1]);
+$GLOBALS['httpBlockPrivateNetworks'] = false;
+$GLOBALS['httpPrivateNetworkAllowlist'] = [];
+$client = new class extends Snoopy {
+    public $peer;
+    public function connect()
+    {
+        $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, 0);
+        if (!is_array($pair)) {
+            fwrite(STDERR, "socket pair failed\n");
+            exit(2);
+        }
+        fwrite($pair[1], "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n");
+        stream_socket_shutdown($pair[1], STREAM_SHUT_WR);
+        $this->peer = $pair[1];
+        return $pair[0];
+    }
+};
+$ok = $client->fetch('http://kinozal.tv/details.php');
+if (is_resource($client->peer)) {
+    fclose($client->peer);
+}
+echo json_encode([
+    'ok' => $ok,
+    'status' => $client->status,
+    'error' => $client->error,
+    'results' => $client->results,
+]);
+PHP;
+        try {
+            foreach (['hexdec', 'ltrim'] as $disabled) {
+                file_put_contents($logFile, '');
+                $run = PhpProcess::run(array_merge(PhpProcess::sameIni(), [
+                    '-d', 'display_errors=stderr',
+                    '-d', 'xdebug.mode=off',
+                    '-d', 'disable_functions=' . $disabled,
+                    '-r', $childCode,
+                    '--',
+                    $snoopyPath,
+                    $logFile,
+                    $profileDir,
+                ]), ['timeout' => 15]);
+                $stderr = trim((string) preg_replace('/^.* in Unknown on line 0\r?\n?/m', '', $run['err']));
+                testAssertSame(false, $run['timedOut'], "Child with disabled {$disabled} did not time out");
+                testAssertSame(0, $run['code'], "Child with disabled {$disabled} exited cleanly: {$stderr}");
+                testAssertSame('', $stderr, "Disabled {$disabled} emitted no PHP diagnostics");
+                $seen = json_decode($run['out'], true);
+                testAssertTrue(is_array($seen), "Child with disabled {$disabled} returned JSON: " . $run['out']);
+                testAssertSame(false, $seen['ok'], "Chunked response is refused when {$disabled} is disabled");
+                testAssertSame(
+                    Snoopy::RESPONSE_BODY_FAILED,
+                    $seen['status'],
+                    "Refusal with disabled {$disabled} carries body-failed status",
+                );
+                testAssertSame(
+                    'chunked-decoder-unavailable',
+                    $seen['error'],
+                    "Disabled {$disabled} reports chunked-decoder-unavailable",
+                );
+                testAssertSame('', $seen['results'], "Refusal with disabled {$disabled} exposes no body");
+                $lines = array_values(array_filter(
+                    file($logFile, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [],
+                    function ($line) {
+                        return strpos($line, 'kinozal-http: ') !== false;
+                    },
+                ));
+                testAssertSame(1, count($lines), "Disabled {$disabled} records one Kinozal diagnostic line");
+                $record = json_decode(substr($lines[0], strpos($lines[0], 'kinozal-http: ') + 14), true);
+                testAssertTrue(is_array($record), "Diagnostic line for disabled {$disabled} is valid JSON");
+                testAssertSame(
+                    'chunked-decoder-unavailable',
+                    $record['refusal_reason'] ?? null,
+                    "Kinozal log allows chunked-decoder-unavailable when {$disabled} is disabled",
+                );
+            }
+        } finally {
+            @unlink($logFile);
+            if (is_dir($profileDir)) {
+                $items = new RecursiveIteratorIterator(
+                    new RecursiveDirectoryIterator($profileDir, FilesystemIterator::SKIP_DOTS),
+                    RecursiveIteratorIterator::CHILD_FIRST,
+                );
+                foreach ($items as $item) {
+                    $item->isDir() ? @rmdir($item->getPathname()) : @unlink($item->getPathname());
+                }
+                @rmdir($profileDir);
+            }
+            @rmdir($tmpDir);
         }
     },
     'plain HTTP chunked bodies are decoded before gzip' => function () {

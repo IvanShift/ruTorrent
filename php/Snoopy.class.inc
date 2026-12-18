@@ -814,7 +814,7 @@ class Snoopy
                 $this->status = -100;
                 return(false);
             }
-            return($this->refuseResponseBody('invalid-or-oversized-chunked'));
+            return($this->refuseChunkedBody());
         }
         if (!$is_chunked) {
             while (($data = fread($fp, 4096)) !== false && $data !== '') {
@@ -1494,6 +1494,19 @@ class Snoopy
         return($this->refuseResponseBody('invalid-or-oversized-gzip'));
     }
 
+    protected function refuseChunkedBody()
+    {
+        if (!$this->hasChunkedDecoder()) {
+            return($this->refuseResponseBody('chunked-decoder-unavailable'));
+        }
+        return($this->refuseResponseBody('invalid-or-oversized-chunked'));
+    }
+
+    protected function hasChunkedDecoder()
+    {
+        return(function_exists('hexdec') && function_exists('ltrim'));
+    }
+
     protected static function isGzipContentEncoding($header)
     {
         return(preg_match(
@@ -1519,7 +1532,7 @@ class Snoopy
     {
         $body = '';
         $limit = (int) $this->maxlength;
-        if ($limit < 0 || !function_exists('hexdec') || !function_exists('ltrim')) {
+        if ($limit < 0 || !$this->hasChunkedDecoder()) {
             return(false);
         }
         $maxDigits = PHP_INT_SIZE * 2;
@@ -1700,8 +1713,9 @@ class Snoopy
                 $record['refusal_reason'] = 'remote-http-429';
             } elseif (in_array($this->error, [self::REQUEST_THROTTLED, 'request-deadline', 'invalid-url',
                 'request-body-not-written', 'too-many-interim-responses', 'missing-final-response',
-                'unsupported-transfer-encoding', 'invalid-or-oversized-chunked', 'oversized-response',
-                'invalid-or-oversized-gzip', 'gzip-decoder-unavailable', 'unreadable-or-oversized-response'], true)) {
+                'unsupported-transfer-encoding', 'invalid-or-oversized-chunked', 'chunked-decoder-unavailable',
+                'oversized-response', 'invalid-or-oversized-gzip', 'gzip-decoder-unavailable',
+                'unreadable-or-oversized-response'], true)) {
                 $record['refusal_reason'] = $this->error;
             } elseif (!$completed) {
                 $record['refusal_reason'] = 'client-refusal';

@@ -121,8 +121,17 @@ class HttprpcRateLimitsTest extends TestCase
         $marker = 'rutorrent.rates.restored';
         $this->start(new RateLimitsBootReplies());
         $this->seed(['download_rate' => '51200']);
-        $this->restore(true, false);
-        $this->restore(true, false);
+        // Each restore starts a new PHP process that reads the environment in config.php.
+        $mask = getenv('RU_PROFILE_MASK');
+        try {
+            $this->assertTrue(putenv('RU_PROFILE_MASK'), 'Clear the inherited profile mask before startup.');
+            $this->restore(true, false, null, 'umask(0077);');
+            $this->restore(true, false);
+        } finally {
+            if ($mask !== false) {
+                $this->assertTrue(putenv('RU_PROFILE_MASK=' . $mask), 'Restore the original profile mask.');
+            }
+        }
         $this->assertSame([$marker, 'branch', $marker], $this->daemon->calls(), 'Only the first initialization applies the rate.');
         $body = $this->daemon->bodies()[1] ?? '';
         $claim = strpos($body, 'rutorrent.rates.restored,value|const,1');
@@ -131,7 +140,9 @@ class HttprpcRateLimitsTest extends TestCase
         $this->assertTrue($this->logContains('startup-restored'), 'Restoration is classified.');
         $this->assertTrue(!$this->logContains('startup-marker-unknown'), 'A second initializer recognizes the marker.');
         $path = $this->base . '/profile/settings/rate-limits-operation.lock';
-        $this->assertSame(0666, is_file($path) ? fileperms($path) & 0777 : null, 'The default mask shares the root operation lock across worker UIDs.');
+        $mode = is_file($path) ? fileperms($path) & 0777 : null;
+        $this->assertSame(0666, $mode, 'The default profile mask gives the shared operation lock mode 0666 (observed '
+            . ($mode === null ? 'no file' : sprintf('%04o', $mode)) . ').');
     }
 
     public function testSchedulerRetainsAuthorityAndThePriorPreference()

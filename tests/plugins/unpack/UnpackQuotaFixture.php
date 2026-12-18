@@ -6,7 +6,7 @@
  * They cannot share a process: one has ruTorrent load rQuota out of
  * plugins/quotaspace, the other needs that class never to exist, and a class
  * cannot be undeclared once it is there. php-test.sh runs each test file in a
- * PHP of its own, so a file per case is what keeps the two independent.
+ * PHP of its own, but both processes still see the same checkout.
  *
  * A trait shares the probe helpers while each suite keeps its own lifecycle
  * hooks for its different quotaspace state.
@@ -39,9 +39,9 @@ trait UnpackQuotaProbe
         }
     }
 
-    private function rquotaPath()
+    private function rquotaPath($root = __DIR__ . '/../../..')
     {
-        return dirname(__FILE__) . '/../../../plugins/quotaspace/rquota.php';
+        return $root . '/plugins/quotaspace/rquota.php';
     }
 
     /**

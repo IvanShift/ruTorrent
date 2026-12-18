@@ -65,6 +65,7 @@ $suite->test('each of Snoopy own messages has its own token', function () {
         'missing-final-response' => 'missing-final-response',
         'unsupported-transfer-encoding' => 'unsupported-transfer-encoding',
         'invalid-or-oversized-chunked' => 'invalid-or-oversized-chunked',
+        'chunked-decoder-unavailable' => 'chunked-decoder-unavailable',
         'oversized-response' => 'oversized-response',
         'invalid-or-oversized-gzip' => 'invalid-or-oversized-gzip',
         'gzip-decoder-unavailable' => 'gzip-decoder-unavailable',
@@ -88,7 +89,7 @@ $suite->test('each of Snoopy own messages has its own token', function () {
     preg_match_all('/refuse(?:ResponseBody|Request)\(\s*\'([^\']+)\'\s*\)/', $source, $refusals);
     $actualRefusals = array_values(array_unique($refusals[1]));
     $expectedRefusals = ['invalid-url', 'too-many-interim-responses', 'missing-final-response',
-        'unsupported-transfer-encoding', 'invalid-or-oversized-chunked',
+        'unsupported-transfer-encoding', 'invalid-or-oversized-chunked', 'chunked-decoder-unavailable',
         'oversized-response', 'invalid-or-oversized-gzip', 'gzip-decoder-unavailable',
         'unreadable-or-oversized-response', 'request-body-not-written', 'request-deadline'];
     sort($actualRefusals);
@@ -123,6 +124,7 @@ $suite->test('each of Snoopy own messages has its own token', function () {
         'missing-final-response' => 'missing-final-response',
         'unsupported-transfer-encoding' => 'unsupported-transfer-encoding',
         'invalid-or-oversized-chunked' => 'invalid-or-oversized-chunked',
+        'chunked-decoder-unavailable' => 'chunked-decoder-unavailable',
         'oversized-response' => 'oversized-response',
         'invalid-or-oversized-gzip' => 'invalid-or-oversized-gzip',
         'gzip-decoder-unavailable' => 'gzip-decoder-unavailable',

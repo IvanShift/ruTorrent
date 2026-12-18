@@ -217,6 +217,25 @@ describe("localization", () => {
     expect(invalid).toEqual([]);
   });
 
+  it("quotes the suppression patterns field label verbatim in every retrackers ambiguity notice", () => {
+    const dir = path.join(ROOT, "plugins", "retrackers", "lang");
+    const invalid = [];
+    let checked = 0;
+    for (const name of fs.readdirSync(dir)) {
+      if (!name.endsWith(".js")) continue;
+      checked++;
+      const strings = keysOf([path.join(dir, name)]);
+      const label = strings.retrackersSuppressPatterns;
+      const notice = strings.retrackersSuppressAmbiguous;
+      if (typeof label !== "string" || label.trim() === "" ||
+          typeof notice !== "string" || !notice.includes(label)) {
+        invalid.push(name);
+      }
+    }
+    expect(invalid).toEqual([]);
+    expect(checked).toBeGreaterThan(0);
+  });
+
   it("translates the fork's queue, recovery and cancellation notices", () => {
     const groups = {
       lang: ["addTorrentPending", "rpcGatewayConflict", "rpcGatewayMissing"],
