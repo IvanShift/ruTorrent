@@ -6,9 +6,9 @@ require_once(dirname(__FILE__) . '/pluginflags.php');
 // of the UI, but the plugin's scripts are still files under the web root and
 // answer anyone who requests them by name. util.php calls this on every web
 // request, so a script under plugins/<name>/ of a disabled plugin is refused
-// before it does any work. Only the requested script counts: a core script
-// that includes a disabled plugin's files, as getplugins.php does with
-// init.php, is not affected. "user-defined" plugins are left to the UI.
+// before it does any work. Only the requested script counts, even if a
+// core script includes a plugin file. A user preference controls startup,
+// while an administrative ban also blocks direct web requests.
 // Command-line runs are not requests and are not gated.
 class PluginGate
 {
@@ -33,20 +33,34 @@ class PluginGate
         return(($separator === false) ? null : substr($rest, 0, $separator));
     }
 
-    // The same plugins.ini getplugins.php reads: the user's own, else the
-    // shared one. Without a readable plugins.ini every plugin loads, so
-    // nothing is refused.
+    // All web entry points use the user's own plugins.ini if it exists.
+    public static function permissions($root)
+    {
+        $file = FileUtil::getConfFile('plugins.ini') ?: $root . '/conf/plugins.ini';
+        return (is_file($file) && is_readable($file)) ? parse_ini_file($file, true) : false;
+    }
+
+    // null means the user cannot choose. A missing flag is true, which
+    // historically compares equal to "user-defined" in getplugins.php.
+    public static function userChoice($name, $permissions, $mayLaunch, &$userPermissions)
+    {
+        if ($permissions === false || !$mayLaunch || getFlag($permissions, $name, 'enabled') != 'user-defined') {
+            return null;
+        }
+        if ($userPermissions === null) {
+            $userPermissions = ['__hash__' => 'plugins.dat'];
+            $cache = new rCache();
+            $cache->get($userPermissions);
+        }
+        return array_key_exists($name, $userPermissions)
+            ? (bool) $userPermissions[$name]
+            : (bool) getFlag($permissions, $name, 'enabledByDefault');
+    }
+
     public static function isDisabled($name)
     {
-        $file = FileUtil::getConfFile('plugins.ini');
-        if (!$file) {
-            $file = dirname(__FILE__) . '/../conf/plugins.ini';
-        }
-        if (!is_file($file) || !is_readable($file)) {
-            return(false);
-        }
-        $permissions = parse_ini_file($file, true);
-        return(is_array($permissions) && !getFlag($permissions, $name, "enabled"));
+        $permissions = self::permissions(dirname(__DIR__));
+        return is_array($permissions) && !getFlag($permissions, $name, 'enabled');
     }
 
     public static function enforce()

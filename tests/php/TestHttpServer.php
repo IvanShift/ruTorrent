@@ -134,6 +134,45 @@ class TestHttpServer
         return self::request($port, $path, 'GET', '', 'text/xml', $timeout);
     }
 
+    public static function request($port, $path, $method, $body, $contentType, $timeout, $headers = [])
+    {
+        $socket = @fsockopen('127.0.0.1', $port, $errno, $error, 2);
+        if ($socket === false) {
+            throw new Exception('could not connect HTTP test client: ' . $error);
+        }
+        try {
+            stream_set_timeout($socket, $timeout);
+            $request = $method . ' ' . $path . " HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: " . $contentType . "\r\n"
+                . ($headers ? implode("\r\n", $headers) . "\r\n" : '')
+                . 'Content-Length: ' . strlen($body) . "\r\nConnection: close\r\n\r\n" . $body;
+            if (fwrite($socket, $request) !== strlen($request)) {
+                throw new Exception('could not write HTTP test request');
+            }
+            $raw = stream_get_contents($socket);
+            // What arrived before the timeout is a truncated response, not a short one.
+            if (stream_get_meta_data($socket)['timed_out']) {
+                throw new Exception('HTTP test response timed out after ' . $timeout . ' s with '
+                    . strlen((string) $raw) . ' bytes read');
+            }
+        } finally {
+            fclose($socket);
+        }
+        if ($raw === false || strpos($raw, "\r\n\r\n") === false) {
+            throw new Exception('HTTP test server returned no complete response');
+        }
+        list($headerBlock, $responseBody) = explode("\r\n\r\n", $raw, 2);
+        $headers = explode("\r\n", $headerBlock);
+        $status = array_shift($headers);
+        $values = [];
+        foreach ($headers as $header) {
+            $position = strpos($header, ':');
+            if ($position !== false) {
+                $values[strtolower(trim(substr($header, 0, $position)))] = trim(substr($header, $position + 1));
+            }
+        }
+        return ['status' => $status, 'headers' => $values, 'body' => $responseBody];
+    }
+
     /** A port free at the time of asking; the seam a test uses to offer a taken one. */
     protected static function choosePort()
     {
@@ -166,44 +205,6 @@ class TestHttpServer
         }
         $server->owner = getmypid();
         self::$open[spl_object_id($server)] = $server;
-    }
-
-    private static function request($port, $path, $method, $body, $contentType, $timeout)
-    {
-        $socket = @fsockopen('127.0.0.1', $port, $errno, $error, 2);
-        if ($socket === false) {
-            throw new Exception('could not connect HTTP test client: ' . $error);
-        }
-        try {
-            stream_set_timeout($socket, $timeout);
-            $request = $method . ' ' . $path . " HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: " . $contentType . "\r\n"
-                . 'Content-Length: ' . strlen($body) . "\r\nConnection: close\r\n\r\n" . $body;
-            if (fwrite($socket, $request) !== strlen($request)) {
-                throw new Exception('could not write HTTP test request');
-            }
-            $raw = stream_get_contents($socket);
-            // What arrived before the timeout is a truncated response, not a short one.
-            if (stream_get_meta_data($socket)['timed_out']) {
-                throw new Exception('HTTP test response timed out after ' . $timeout . ' s with '
-                    . strlen((string) $raw) . ' bytes read');
-            }
-        } finally {
-            fclose($socket);
-        }
-        if ($raw === false || strpos($raw, "\r\n\r\n") === false) {
-            throw new Exception('HTTP test server returned no complete response');
-        }
-        list($headerBlock, $responseBody) = explode("\r\n\r\n", $raw, 2);
-        $headers = explode("\r\n", $headerBlock);
-        $status = array_shift($headers);
-        $values = [];
-        foreach ($headers as $header) {
-            $position = strpos($header, ':');
-            if ($position !== false) {
-                $values[strtolower(trim(substr($header, 0, $position)))] = trim(substr($header, $position + 1));
-            }
-        }
-        return ['status' => $status, 'headers' => $values, 'body' => $responseBody];
     }
 
 }

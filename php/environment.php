@@ -11,3 +11,22 @@ foreach (['RU_LOCALHOSTS', 'RU_LOG_FILE', 'RU_TOP_DIR', 'RU_SCGI_HOST',
         }
     }
 }
+
+// Apply server policy after local/profile configuration. The same values must
+// reach FPM and rTorrent's PHP CLI hooks, so both use one profile and policy.
+function rutorrent_apply_server_policy()
+{
+    global $enableCSRFCheck, $forbidUserSettings, $trustedOrigins;
+    $httpAuth = getenv('RU_HTTP_AUTH');
+    if ($httpAuth !== false) {
+        $enableCSRFCheck = true;
+    }
+    if (($httpAuth !== false && $httpAuth !== 'true')
+        || getenv('RU_FORBID_USER_SETTINGS') === 'true') {
+        $forbidUserSettings = true;
+    }
+    $origins = getenv('RU_TRUSTED_ORIGINS');
+    if ($origins !== false) {
+        $trustedOrigins = preg_split('/\s*,\s*/', $origins, -1, PREG_SPLIT_NO_EMPTY);
+    }
+}

@@ -1,4 +1,7 @@
 import { readFileSync } from "fs";
+import { runInlineClassicScripts } from "./startup-document";
+
+runInlineClassicScripts();
 
 window.$ = require("jquery");
 window.jQuery = window.$;

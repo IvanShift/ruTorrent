@@ -659,7 +659,7 @@ var theFormatter =
 			if(arr[i]==null)
 				arr[i] = '';
 			else
-   			switch(i)
+			switch(i)
 			{
 				case 0:
 					if (theWebUI.settings["webui.normalize_torrent_name"]) {
@@ -1094,25 +1094,6 @@ function noty(msg, status, noTime) {
 	}
 	const force = iv(theWebUI.settings["webui.log_autoswitch"]) && !$.noty;
 	log(msg, noTime, "std", force, repeatable);
-}
-
-// The address to give fetch() for url, resolved against the page and with
-// no user name or password in it. A page opened as http://user:pass@host/
-// carries those credentials in its own address, so a relative url resolves
-// to an address that carries them too, and fetch() refuses any such address
-// with a TypeError before sending anything. The browser still sends the
-// credentials it was given for the page, as it does for every other request
-// to the same origin. An address that cannot be parsed is returned as it
-// is, for fetch() to report.
-function fetchURL(url) {
-	try {
-		const address = new URL(url, document.baseURI);
-		address.username = "";
-		address.password = "";
-		return(address.href);
-	} catch(e) {
-		return(url);
-	}
 }
 
 // The add-torrent forms of the desktop dialog and of the mobile plugin are
@@ -2033,13 +2014,6 @@ if (!window.requestIdleCallback) {
 	window.cancelIdleCallback = clearTimeout;
 }
 
-// Caveat: doesn't work with Internet Explorer.
-(function setBrowserTimezoneCookie()
-{
-	try {
-		document.cookie = "browser_timezone="+Intl.DateTimeFormat().resolvedOptions().timeZone;
-	} catch(e) {}
-})();
 // Paths selected from the filesystem carry display text separately from bytes.
 // Only query construction consumes the key; editing always produces a literal path.
 function pathDisplay(value)

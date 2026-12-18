@@ -33,9 +33,9 @@ class TrackerStatusCapabilityTest extends TestCase
         $modern = array_merge(self::COUNTERS, self::MESSAGES);
         foreach ([
             'modern' => ['0.16.29', array_reverse($modern), $modern],
+            '0.16.30' => ['0.16.30', array_reverse($modern), $modern],
             'legacy' => ['0.9.8', self::COUNTERS, self::COUNTERS],
-            // XMLRPCProxy restricts t.error_message and t.warning_message to 0.16.29;
-            // pre-0.16.29 daemons must not advertise getters the proxy will refuse.
+            // Before 0.16.29 the proxy refuses both message getters even when listed.
             'pre-0.16.29-listed' => ['0.16.28', $modern, self::COUNTERS],
             'absent' => ['0.16.29', [], []],
             'invalid inventory' => ['0.16.29', array_merge($modern, [1]), []],

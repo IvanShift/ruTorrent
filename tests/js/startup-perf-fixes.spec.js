@@ -1,4 +1,5 @@
 import { readFileSync } from "fs";
+import { runInlineClassicScripts, startupDocument } from "./startup-document";
 
 window.$ = window.jQuery = require("jquery");
 window.ResizeObserver = class {
@@ -40,19 +41,17 @@ describe("startup script loading, dialog DnD, timezone cookie, and early-fetch t
   });
 
   it("loads jquery.flot.js before webui.js and loads bootstrap.bundle.min.js from index.html", () => {
-    const doc = new DOMParser().parseFromString(readFileSync("../index.html", "utf-8"), "text/html");
+    const doc = startupDocument();
     const srcs = [...doc.querySelectorAll("script[src]")].map((s) => s.getAttribute("src").split("?")[0]);
+    const jquery = srcs.indexOf("./js/jquery.js");
     const flot = srcs.indexOf("./js/jquery.flot.js");
-    expect(flot).toBeGreaterThan(srcs.indexOf("./js/jquery.js"));
+    expect(jquery).toBeGreaterThanOrEqual(0);
+    expect(flot).toBeGreaterThan(jquery);
     expect(flot).toBeLessThan(srcs.indexOf("./js/webui.js"));
     expect(srcs).toContain("./js/bootstrap.bundle.min.js");
   });
 
   it("sets browser_timezone cookie before early fetches, sends X-Requested-With, and skips httprpc POST without stored body", async () => {
-    const html = readFileSync("../index.html", "utf-8");
-    const doc = new DOMParser().parseFromString(html, "text/html");
-    const inline = [...doc.head.querySelectorAll("script:not([src]):not([type=module])")].map((s) => s.textContent);
-
     const calls = [];
     const origFetch = window.fetch;
     window.fetch = jest.fn((url, init) => {
@@ -60,7 +59,7 @@ describe("startup script loading, dialog DnD, timezone cookie, and early-fetch t
       return Promise.reject(new TypeError("Failed to fetch"));
     });
     try {
-      for (const code of inline) window.eval(code);
+      runInlineClassicScripts();
       expect(calls.length).toBe(2);
       for (const c of calls) {
         expect(c.cookie).toMatch(/(^|; )browser_timezone=[^;]+/);
@@ -74,7 +73,7 @@ describe("startup script loading, dialog DnD, timezone cookie, and early-fetch t
       // With a stored list body, the speculative httprpc POST is started
       calls.length = 0;
       sessionStorage.setItem("rutorrent_list_body", "mode=list&cmd=d.custom%3Dseedingtime");
-      for (const code of inline) window.eval(code);
+      runInlineClassicScripts();
       expect(calls.length).toBe(3);
       const postCall = calls.find((c) => c.url.includes("plugins/httprpc/action.php"));
       expect(postCall).toBeDefined();
@@ -85,6 +84,20 @@ describe("startup script loading, dialog DnD, timezone cookie, and early-fetch t
     } finally {
       window.fetch = origFetch;
     }
+  });
+
+  it("accepts a pre-parsed response supplied by a startup script through window.__earlyFetch", async () => {
+    const json = { t: {}, cid: 17 };
+    window.__earlyFetch = {
+      "POST:plugins/httprpc/action.php": {
+        body: "mode=list",
+        promise: Promise.resolve({ ok: true, status: 200, statusText: "OK", json }),
+      },
+    };
+    await expect($.ajax({
+      url: "plugins/httprpc/action.php", type: "POST", dataType: "json", data: "mode=list",
+    })).resolves.toEqual(json);
+    expect(window.__earlyFetch["POST:plugins/httprpc/action.php"]).toBeUndefined();
   });
 
   it("consumes matching early GET/POST entries, aborts mismatched POSTs, and surfaces parse/network errors", async () => {

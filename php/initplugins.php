@@ -83,11 +83,7 @@ if (!is_dir($tmp) || !@file_exists($tmp . '.') || !is_readable($tmp) || !is_writ
 
 $theSettings = rTorrentSettings::get(true);
 if ($theSettings->linkExist && ($handle = opendir('../plugins'))) {
-    $plg = FileUtil::getConfFile('plugins.ini');
-    if (!$plg) {
-        $plg = "../conf/plugins.ini";
-    }
-    $permissions = parse_ini_file($plg, true);
+    $permissions = PluginGate::permissions($rootPath);
     $init = [];
     $names = [];
     $phpVersion = phpversion();
@@ -97,26 +93,17 @@ if ($theSettings->linkExist && ($handle = opendir('../plugins'))) {
     $phpIVersion = explode('.', $phpVersion);
     $phpIVersion = (intval($phpIVersion[0]) << 16) + (intval($phpIVersion[1]) << 8) + intval($phpIVersion[2]);
 
-    $userPermissions = [ "__hash__" => "plugins.dat" ];
-    $cache = new rCache();
-    $cache->get($userPermissions);
+    $userPermissions = null;
 
     $loadedExtensions = array_map("strtolower", get_loaded_extensions());
 
     while (false !== ($file = readdir($handle))) {
         if ($file != "." && $file != ".." && is_dir('../plugins/' . $file)) {
-            if (!array_key_exists($file, $userPermissions)) {
-                $userPermissions[$file] = (bool) getFlag($permissions, $file, "enabledByDefault");
-            }
             $info = getPluginInfo($file, $permissions);
-            if ($info
-                && $info["plugin.may_be_launched"]
-                && (getFlag($permissions, $file, "enabled") == "user-defined")
-                && !$userPermissions[$file]) {
-                $info = false;
+            if ($info === false || PluginGate::userChoice($file, $permissions, $info['plugin.may_be_launched'], $userPermissions) === false) {
+                continue;
             }
-            if (($info !== false)
-                && ($info['php.version'] <= $phpIVersion)
+            if (($info['php.version'] <= $phpIVersion)
                 && ($info['rtorrent.version'] <= $theSettings->iVersion)) {
                 if (count($info['rtorrent.external.error'])) {
                     eval(FileUtil::getPluginConf($file));

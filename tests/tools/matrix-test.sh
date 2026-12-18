@@ -119,22 +119,19 @@ grep -q 'duplicate leg: local' "$short_home/duplicate.log" || {
     cat "$short_home/duplicate.log" >&2
     echo 'duplicate leg did not produce a clear error' >&2; exit 1
 }
-# A parallel leg gives each file TMPDIR/XXX, so the local TMPDIR budget is
-# 4 bytes smaller: a 14-byte HOME makes it 55 bytes, which only the
-# sequential run accepts.
+# Both runner modes give each file TMPDIR/XXX. A 14-byte HOME leaves
+# 55 bytes in the parent path, one over the budget for socket fixtures.
 budget_home="$short_home_real/pad"
 mkdir "$budget_home"
-if HOME="$budget_home" "$scratch/tools/matrix.sh" local > "$short_home/budget.log" 2>&1; then
-    echo 'a 55-byte TMPDIR was accepted for parallel files' >&2; exit 1
-fi
-grep -q 'is 55 bytes; UNIX socket fixtures need it <= 54 with MATRIX_PHP_JOBS=6' "$short_home/budget.log" || {
-    cat "$short_home/budget.log" >&2
-    echo 'the parallel TMPDIR budget had no actionable diagnostic' >&2; exit 1
-}
-HOME="$budget_home" MATRIX_PHP_JOBS=1 "$scratch/tools/matrix.sh" local > "$short_home/budget-one.log" || {
-    cat "$short_home/budget-one.log" >&2
-    echo 'a 55-byte TMPDIR was refused for the sequential run' >&2; exit 1
-}
+for jobs in 6 1; do
+    if HOME="$budget_home" MATRIX_PHP_JOBS="$jobs" "$scratch/tools/matrix.sh" local > "$short_home/budget.log" 2>&1; then
+        echo "a 55-byte TMPDIR was accepted with MATRIX_PHP_JOBS=$jobs" >&2; exit 1
+    fi
+    grep -q "is 55 bytes; UNIX socket fixtures need it <= 54 with MATRIX_PHP_JOBS=$jobs" "$short_home/budget.log" || {
+        cat "$short_home/budget.log" >&2
+        echo 'the TMPDIR budget had no actionable diagnostic' >&2; exit 1
+    }
+done
 # Each suite leg gets the per-leg file count and its own durations file.
 HOME="$short_home" MATRIX_TEST_JOBS_LOG="$short_home/jobs.log" "$scratch/tools/matrix.sh" local > "$short_home/jobs-default.log"
 HOME="$short_home" MATRIX_TEST_JOBS_LOG="$short_home/jobs.log" MATRIX_PHP_JOBS=1 "$scratch/tools/matrix.sh" local > "$short_home/jobs-one.log"

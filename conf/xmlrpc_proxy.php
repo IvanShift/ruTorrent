@@ -12,7 +12,9 @@
 //                        execution primitives, pass the rest to rtorrent
 //                        untrusted and let its own allowlist decide
 // "passthrough_unsafe" — send everything as trusted (DANGEROUS)
-// "off"                — reject all raw XMLRPC pass-through
+// "off"                — reject raw XMLRPC and close rpc2.php to every format,
+//                        even with $XMLRPCEndpointGateways enabled in config.php.
+//                        Direct gateway actions have their own access rules.
 $XMLRPCProxy = "sanitize";
 
 // Log what the proxy decided and why: refusals, warnings and unsafe

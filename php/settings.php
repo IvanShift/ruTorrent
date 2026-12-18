@@ -130,11 +130,18 @@ class rTorrentSettings
     }
     public function pushEvent($ename, $prm)
     {
+        $this->pushEventWithSource($ename, $prm, $activePlugin);
+    }
+
+    // If loading or calling a hook throws, the caller can identify its plugin.
+    public function pushEventWithSource($ename, $prm, &$activePlugin)
+    {
         if (array_key_exists($ename, $this->hooks)) {
             $prm = [$prm];
             foreach ($this->hooks[$ename] as $hook) {
                 $file = dirname(__FILE__) . '/../plugins/' . $hook['name'] . '/hooks.php';
                 if (is_file($file)) {
+                    $activePlugin = $hook['name'];
                     require_once($file);
                     $func = str_replace('-', '_', $hook['name']) . 'Hooks::On' . $ename;
                     if (is_callable($func)

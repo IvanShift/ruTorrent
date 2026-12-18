@@ -95,13 +95,17 @@ $scgi_host = $readEnvironment('RU_SCGI_HOST', '127.0.0.1');
 
 $XMLRPCMountPoint = "/RPC2";		// DO NOT DELETE THIS LINE!!! DO NOT COMMENT THIS LINE!!!
 
-// rpc2.php, the filtered XMLRPC endpoint for external clients, answers only in
-// a web server location that sets RUTORRENT_XMLRPC_ENDPOINT (see rpc2.php).
-// true also lets it answer at its own URL, behind whatever authentication
-// the web server applies to the rest of ruTorrent. There a request needs HTTP
-// credentials or the X-Requested-With header, and a text/xml body: a cookie
-// alone, or a form posted from another site, is refused.
+// By default rpc2.php answers only where the server sets RUTORRENT_XMLRPC_ENDPOINT.
+// Set true to also answer at its own URL behind the site's authentication.
+// That URL requires HTTP credentials or X-Requested-With.
 $XMLRPCEndpointOwnURL = false;
+
+// Both locations accept XMLRPC (text/xml or application/xml) by default.
+// Set true only for callers trusted with the gateway's full UI actions,
+// including settings changes and data deletion. The XML command filter
+// does not inspect gateway forms or JSON. Proxy shutdown and the directory
+// prerequisite in conf/xmlrpc_proxy.php apply to all requests to rpc2.php.
+$XMLRPCEndpointGateways = false;
 
 $throttleMaxSpeed = 327625 * 1024;	// DO NOT EDIT THIS LINE!!! DO NOT COMMENT THIS LINE!!!
 // Can't be greater then 327625*1024 due to limitation in libtorrent ResourceManager::set_max_upload_unchoked function.

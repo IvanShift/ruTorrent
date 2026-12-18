@@ -3,26 +3,84 @@
  */
 import { readFileSync, readdirSync, statSync } from "fs";
 import { join } from "path";
+import { runInlineClassicScripts } from "./startup-document";
+
+const pending = () => new Promise(() => {});
+const cookieSetter = jest.spyOn(document, "cookie", "set");
+const startupFetch = jest.fn(pending);
+window.fetch = startupFetch;
+sessionStorage.setItem("rutorrent_list_body", "mode=list");
+runInlineClassicScripts();
+const startupFetchURL = window.fetchURL;
+sessionStorage.removeItem("rutorrent_list_body");
+delete window.fetch;
 
 // A page opened as http://user:pass@host/ (HTTP Basic credentials in the
 // address) carries them in its own address, so a relative address resolves
 // to one that carries them too, and fetch() refuses any such address: it
 // throws a TypeError before anything is sent. Every fetch() goes through
-// fetchURL() from js/common.js, which leaves them out; the browser still
+// fetchURL() from index.html, which leaves them out; the browser still
 // sends the credentials it was given for the page. XMLHttpRequest ($.ajax)
 // accepts such addresses and is not concerned.
 
 window.$ = window.jQuery = require("jquery");
 window.theWebUI = { settings: {} };
-for (const src of ["../lang/en.js", "../js/common.js"]) {
+for (const src of ["../js/custom-elements.js", "../lang/en.js", "../js/common.js"]) {
   const el = document.createElement("script");
   el.textContent = readFileSync(src, { encoding: "utf-8" });
   document.body.appendChild(el);
 }
 
-const pending = () => new Promise(() => {});
+const timezoneWrites = cookieSetter.mock.calls.filter(([value]) => value.startsWith("browser_timezone="));
+cookieSetter.mockRestore();
 
 describe("fetchURL()", () => {
+  it("keeps the startup helper available to common.js and plugins", () => {
+    expect(typeof startupFetchURL).toBe("function");
+    expect(window.fetchURL).toBe(startupFetchURL);
+  });
+
+  it("sets the timezone cookie only once during startup", () => {
+    expect(timezoneWrites).toHaveLength(1);
+  });
+
+  it("leaves credentials out of all three early request URLs", () => {
+    expect(startupFetch.mock.calls.map(([url]) => url)).toEqual([
+      "http://localhost/rutorrent/php/getsettings.php",
+      "http://localhost/rutorrent/php/getplugins.php",
+      "http://localhost/rutorrent/plugins/httprpc/action.php",
+    ]);
+  });
+
+  it("also keeps credentials out of custom-element stylesheet URLs", () => {
+    window.fetch = jest.fn(pending);
+    try {
+      _getSharedStyleSheet("plugins/rss/panel-label.css?v=42");
+      expect(window.fetch).toHaveBeenCalledWith(
+        "http://localhost/rutorrent/plugins/rss/panel-label.css?v=42", { credentials: "same-origin" }
+      );
+    } finally {
+      delete window.fetch;
+    }
+  });
+
+  it("consumes a stylesheet supplied by a startup script without fetching it again", async () => {
+    const href = "plugins/example/style.css?v=42";
+    const key = "css:" + href;
+    window.__earlyFetch[key] = Promise.resolve("p { color: red }");
+    window.fetch = jest.fn(pending);
+    try {
+      const entry = _getSharedStyleSheet(href);
+      expect(window.fetch).not.toHaveBeenCalled();
+      expect(window.__earlyFetch[key]).toBeUndefined();
+      entry.sheet.replaceSync = jest.fn();
+      await new Promise(resolve => entry.listeners.push(resolve));
+      expect(entry.sheet.replaceSync).toHaveBeenCalledWith("p { color: red }");
+    } finally {
+      delete window.fetch;
+    }
+  });
+
   it("runs on a page whose address carries credentials", () => {
     expect(document.baseURI).toBe("http://user:pass@localhost/rutorrent/");
   });
@@ -97,14 +155,14 @@ describe("log_history on such a page", () => {
 // Every fetch() and new Request() in the interface and its plugins takes
 // its address from fetchURL(). Vendored libraries, which eslint skips too,
 // are left out.
-describe("every fetch() in js/ and plugins/", () => {
+describe("every fetch() in index.html, js/ and plugins/", () => {
   const vendored = (p) => /(\.min\.js$|\/jquery[^/]*\.js$|\/flotr|\/bootstrap|\/codemirror|\/vendor\/|\/node_modules\/|^\.\.\/js\/jquery\.flot\.js$)/.test(p);
   const walk = (dir) => readdirSync(dir).flatMap((n) => {
     const p = join(dir, n);
     return statSync(p).isDirectory() ? walk(p) : (p.endsWith(".js") && !vendored(p) ? [p] : []);
   });
   const calls = [];
-  for (const file of [...walk("../js"), ...walk("../plugins")]) {
+  for (const file of ["../index.html", ...walk("../js"), ...walk("../plugins")]) {
     readFileSync(file, { encoding: "utf-8" }).split("\n").forEach((line, i) => {
       const code = line.replace(/\/\/.*$/, "");
       for (const m of code.matchAll(/(?<![\w$.])(fetch|new\s+Request)\s*\(\s*(.{0,20})/g))
@@ -114,7 +172,7 @@ describe("every fetch() in js/ and plugins/", () => {
 
   it("is found by this scan", () => {
     expect(calls.map((c) => c.where.replace(/:\d+$/, ""))).toEqual(expect.arrayContaining([
-      "../js/common.js", "../plugins/log_history/init.js",
+      "../index.html", "../js/common.js", "../plugins/log_history/init.js",
     ]));
   });
 

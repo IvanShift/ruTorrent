@@ -219,7 +219,8 @@ describe("localization", () => {
 
   it("translates the fork's queue, recovery and cancellation notices", () => {
     const groups = {
-      lang: ["addTorrentPending"],
+      lang: ["addTorrentPending", "rpcGatewayConflict", "rpcGatewayMissing"],
+      "plugins/seedingtime/lang": ["seedingTimeHighlightTarget", "seedingTimeHighlightRow"],
       "plugins/_task/lang": ["tskKillRefused", "tskKillUnknown"],
       "plugins/datadir/lang": ["datadirStoppedAfterCheck"],
       "plugins/edit/lang": ["editPreflightFailed", "editEraseFailed", "editEraseUnknown", "editReloadPending"],

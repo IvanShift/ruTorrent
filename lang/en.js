@@ -331,6 +331,7 @@ var theUILang =
  insecurePHPVersion		: "You are using an insecure version of PHP. ruTorrent will not support PHP 7.x in the near future.",
  vulnerableRTorrentVersion	: "The rTorrent version you are using is known to be vulnerable. Please upgrade it to the latest one. If any tracker forces you to use a specific version, please ask their staff to take a look at the huge list of security fixes in the last few months.",
  rpcGatewayConflict		: "More than one RPC gateway plugin is enabled, so each one answers a different part of this page. Enable exactly one of them in conf/plugins.ini",
+ rpcGatewayMissing		: "No RPC gateway is available. Enable one RPC gateway plugin in conf/plugins.ini to use all features.",
  doRandomizeHash		: "Randomize info hashes for cross-seeding",
  Recreate_files			: "Queue Files Recreation",
  Address			: "Address",

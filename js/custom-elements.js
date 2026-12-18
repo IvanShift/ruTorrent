@@ -12,18 +12,6 @@ function _getSharedStyleSheet(href) {
   const sheet = new CSSStyleSheet();
   entry = { sheet, loaded: false, listeners: [] };
   _sharedStyleSheets.set(href, entry);
-  if (typeof window.fetchURL !== "function") {
-    window.fetchURL = function (url) {
-      try {
-        const address = new URL(url, document.baseURI);
-        address.username = "";
-        address.password = "";
-        return address.href;
-      } catch (e) {
-        return url;
-      }
-    };
-  }
   const earlyCss = window.__earlyFetch && window.__earlyFetch["css:" + href];
   const textPromise = earlyCss
     ? (delete window.__earlyFetch["css:" + href], earlyCss)

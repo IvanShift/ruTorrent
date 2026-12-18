@@ -107,8 +107,8 @@ test.each(['raw', 'leading-slash'])('category counts, filters and saved ordinary
     'webui.selected_labels.views':[],'webui.show_label_path_tree':true,'webui.show_empty_path_labels':true});
   for(const [key,model] of Object.entries(models)) list.statistic.scan(key,model);
   list.syncAfterScan();
-  expect(list.panelLabelAttribs.plabel.get(labelId(selected)).count).toBe('1');
-  expect(list.panelLabelAttribs.plabel.get('clabel__'+labelDisplay(selected)).count).toBe('1');
+  expect(list.panelLabelAttribs.plabel.get(labelId(selected))?.count).toBe('1');
+  expect(list.panelLabelAttribs.plabel.get('clabel__'+labelDisplay(selected))?.count).toBe('1');
   expect(list.panelLabelAttribs.plabel.get('-_-_-nlb-_-_-').text).toBe('No label');
   expect(list.selection.ids('plabel')).toEqual(['clabel__映画']);
   expect(list.selected('C')).toBe(true);expect(list.selected(hash)).toBe(false);

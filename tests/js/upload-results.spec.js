@@ -1,4 +1,7 @@
 import { readFileSync } from "fs";
+import { runInlineClassicScripts } from "./startup-document";
+
+runInlineClassicScripts();
 
 // js/common.js holds the add-torrent form sender and its result reader, which
 // the desktop dialog (js/content.js) and the mobile add page
@@ -219,7 +222,7 @@ describe("a form sent with uploadTorrentForm()", () => {
 // these read theUILang only when called, so a plugin's own init.js sees
 // them and nothing here needs anything the desktop UI defines.
 describe("the helpers", () => {
-  it("are reachable with only lang and common.js loaded", () => {
+  it("are reachable with the startup scripts, lang and common.js loaded", () => {
     expect(typeof window.uploadTorrentForm).toBe("function");
     expect(typeof window.addTorrentResults).toBe("function");
     expect(typeof window.uploadFrameAnswer).toBe("function");

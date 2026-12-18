@@ -1,6 +1,7 @@
 <?php
 
 require_once(__DIR__ . '/TestCase.php');
+require_once(__DIR__ . '/TestTree.php');
 require_once(__DIR__ . '/TestHttpServer.php');
 require_once(__DIR__ . '/PhpProcess.php');
 require_once(__DIR__ . '/../../php/plugingate.php');
@@ -46,26 +47,12 @@ INI;
     public function setUp()
     {
         $this->tree = sys_get_temp_dir() . '/rutorrent-plugin-gate-' . uniqid('', true);
-        $source = realpath(__DIR__ . '/../..');
-        $this->copyTree($source . '/php', $this->tree . '/php');
-        mkdir($this->tree . '/conf/users/alice', 0700, true);
-        mkdir($this->tree . '/share', 0700, true);
-        copy($source . '/conf/config.php', $this->tree . '/conf/config.php');
-        file_put_contents($this->tree . '/conf/plugins.ini', self::PLUGINS_INI);
-        file_put_contents($this->tree . '/conf/users/alice/plugins.ini', self::USER_PLUGINS_INI);
-        foreach (['off', 'falsy', 'on', 'userdef', 'peruser', 'unlisted'] as $name) {
-            $this->plugin($name, 'action.php', $name . '-ran');
+        try {
+            $this->buildTree();
+        } catch (Throwable $e) {
+            $this->tearDown();
+            throw $e;
         }
-        $this->plugin('off', 'sub/deep.php', 'off-deep-ran');
-        file_put_contents($this->tree . '/plugins/off/lib.php', "<?php\n"
-            . "require_once(dirname(__FILE__) . '/../../php/util.php');\n"
-            . "\$offLibLoaded = true;\n");
-        // What getplugins.php does with a plugin's init.php: core includes a
-        // disabled plugin's file, and the request is the core script's.
-        file_put_contents($this->tree . '/php/includer-fixture.php', "<?php\n"
-            . "require_once(dirname(__FILE__) . '/../plugins/off/lib.php');\n"
-            . "echo \$offLibLoaded ? 'core-ran' : 'core-missed';\n");
-        $this->server = TestHttpServer::start($this->tree);
     }
 
     public function tearDown()
@@ -99,6 +86,7 @@ INI;
     {
         list($status, $body) = $this->get('/plugins/peruser/action.php', 'alice');
         $this->assertEquals(403, $status, "per-user plugins.ini disables peruser for alice: $body");
+        $this->assertTrue(is_dir($this->tree . '/share/users/alice/settings'), 'the profile belongs to this fixture');
         list($status, $body) = $this->get('/plugins/on/action.php', 'alice');
         $this->assertEquals(200, $status, "alice still reaches on: $body");
     }
@@ -114,7 +102,7 @@ INI;
     {
         $run = PhpProcess::run(
             array_merge(PhpProcess::sameIni(), [$this->tree . '/plugins/off/action.php']),
-            ['cwd' => $this->tree],
+            ['cwd' => $this->tree, 'env' => $this->environment()],
         );
         $this->assertEquals(0, $run['code'], "command-line run exits 0: {$run['err']}");
         $this->assertEquals('off-ran', $run['out'], 'a disabled plugin\'s script runs from the command line');
@@ -174,6 +162,33 @@ INI;
         $this->assertTrue(PluginGate::pluginOf('', $tree) === null, 'empty script, no plugin');
     }
 
+    private function buildTree()
+    {
+        $source = realpath(__DIR__ . '/../..');
+        TestTree::copyRuntime($source, $this->tree);
+        mkdir($this->tree . '/conf/users/alice', 0700, true);
+        mkdir($this->tree . '/share', 0700, true);
+        file_put_contents($this->tree . '/conf/plugins.ini', self::PLUGINS_INI);
+        file_put_contents($this->tree . '/conf/users/alice/plugins.ini', self::USER_PLUGINS_INI);
+        foreach (['off', 'falsy', 'on', 'userdef', 'peruser', 'unlisted'] as $name) {
+            $this->plugin($name, 'action.php', $name . '-ran');
+        }
+        $this->plugin('off', 'sub/deep.php', 'off-deep-ran');
+        file_put_contents($this->tree . '/plugins/off/lib.php', "<?php\n"
+            . "require_once(dirname(__FILE__) . '/../../php/util.php');\n"
+            . "\$offLibLoaded = true;\n");
+        // The core script owns this request even when it includes a plugin file.
+        file_put_contents($this->tree . '/php/includer-fixture.php', "<?php\n"
+            . "require_once(dirname(__FILE__) . '/../plugins/off/lib.php');\n"
+            . "echo \$offLibLoaded ? 'core-ran' : 'core-missed';\n");
+        $this->server = TestHttpServer::start($this->tree, $this->environment());
+    }
+
+    private function environment()
+    {
+        return ['RU_PROFILE_PATH' => $this->tree . '/share', 'RU_LOG_FILE' => $this->tree . '/errors.log'];
+    }
+
     private function plugin($name, $relative, $marker)
     {
         $file = $this->tree . '/plugins/' . $name . '/' . $relative;
@@ -186,35 +201,10 @@ INI;
             . "echo " . var_export($marker, true) . ";\n");
     }
 
-    private function copyTree($from, $to)
-    {
-        mkdir($to, 0700, true);
-        foreach (scandir($from) as $entry) {
-            if ($entry === '.' || $entry === '..') {
-                continue;
-            }
-            if (is_dir($from . '/' . $entry)) {
-                $this->copyTree($from . '/' . $entry, $to . '/' . $entry);
-            } else {
-                copy($from . '/' . $entry, $to . '/' . $entry);
-            }
-        }
-    }
-
     private function get($path, $user = null)
     {
-        $socket = fsockopen('127.0.0.1', $this->server->port(), $errno, $error, 2);
-        if ($socket === false) {
-            throw new Exception('could not connect: ' . $error);
-        }
-        stream_set_timeout($socket, 10);
-        $request = 'GET ' . $path . " HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n"
-            . ($user === null ? '' : 'Authorization: Basic ' . base64_encode($user . ':x') . "\r\n") . "\r\n";
-        fwrite($socket, $request);
-        $raw = (string) stream_get_contents($socket);
-        fclose($socket);
-        list($head, $body) = array_pad(explode("\r\n\r\n", $raw, 2), 2, '');
-        $status = (int) (explode(' ', $head)[1] ?? 0);
-        return [$status, $body];
+        $headers = $user === null ? [] : ['Authorization: Basic ' . base64_encode($user . ':x')];
+        $response = TestHttpServer::request($this->server->port(), $path, 'GET', '', 'text/xml', 10, $headers);
+        return [(int) explode(' ', $response['status'])[1], $response['body']];
     }
 }

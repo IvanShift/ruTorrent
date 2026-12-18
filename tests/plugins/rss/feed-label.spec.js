@@ -36,6 +36,7 @@ function stubGlobals() {
   window.injectCustomElementCSS = () => {};
   window.injectCustomElementAttribute = () => {};
   window.injectScript = () => {};
+  window.noty = () => {};
   window.rTorrentStub = function () {};
   window.dxSTable = function () {};
   window.Timer = function () {};

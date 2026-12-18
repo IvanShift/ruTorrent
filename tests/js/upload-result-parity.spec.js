@@ -1,4 +1,7 @@
 import { readFileSync } from "fs";
+import { runInlineClassicScripts } from "./startup-document";
+
+runInlineClassicScripts();
 
 // The desktop add dialog (js/content.js) and the mobile add page
 // (plugins/mobile/init.js) both send their forms with uploadTorrentForm() and

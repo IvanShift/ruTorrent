@@ -708,6 +708,8 @@ var theWebUI = {
 			{
 				if(el.tagName === "INPUT" && el.type === "checkbox")
 					el.checked = (v!=0);
+				else if(i === "directory")
+					setPathInput(el, v);
 				else
 					$(el).val(theWebUI.settingShown(i,v));
 				$(el).trigger('change');
@@ -2924,8 +2926,8 @@ var theWebUI = {
 			const modulesPromise = window.__rutorrentModules
 				? Promise.resolve(window.__rutorrentModules)
 				: Promise.all([
-					import('./backgroundtask.js'),
-					import('./category-list.js'),
+					import(cacheBust('./backgroundtask.js')),
+					import(cacheBust('./category-list.js')),
 				]);
 			makeContent();
 			theContextMenu.init();
@@ -2949,20 +2951,33 @@ var theWebUI = {
 		}
 	},
 
-	loadDeferredScripts: function()
+	loadDeferredScripts: function(retry = false)
 	{
-		if (this._deferredScriptsLoaded) return;
-		this._deferredScriptsLoaded = true;
-		const v = this.version ? this.version.replace(/\./g, '') : '';
-		for (const src of [
-			`./js/sanitize.js?v=${v}`,
-			`./js/sanitize.config.js?v=${v}`,
-		]) {
+		// Only a new RSS selection should retry a failed load. Graph redraws
+		// can call this repeatedly while waiting for Flot.
+		if (this._deferredScripts || (this._deferredScripts === null && !retry))
+			return this._deferredScripts;
+		let pendingScript;
+		const load = src => new Promise((resolve, reject) => {
+			pendingScript = src;
 			const script = document.createElement("script");
-			script.src = src;
+			script.src = cacheBust(src);
 			script.async = false;
+			script.onload = () => resolve(window.Sanitize);
+			script.onerror = reject;
 			document.head.appendChild(script);
-		}
+		});
+		const failed = () => {
+			this._deferredScripts = null;
+			noty(theUILang.Error + " (" + pendingScript + ")", "error");
+			return null;
+		};
+		// The config runs against the global constructor. A failed first
+		// script must never leave the second one executing by itself.
+		this._deferredScripts = load("./js/sanitize.js")
+			.then(ctor => typeof ctor === "function" && load("./js/sanitize.config.js"))
+			.then(ctor => ctor?.Config?.RESTRICTED ? ctor : failed(), failed);
+		return this._deferredScripts;
 	},
 
 	show: function()
@@ -2974,7 +2989,7 @@ var theWebUI = {
 			if (!this._resizedOnce)
 				setTimeout(theWebUI.resize, 0);
 		}
-		if (!this._deferredScriptsLoaded && typeof document !== "undefined" && document.head) {
+		if (this._deferredScripts === undefined && typeof document !== "undefined" && document.head) {
 			setTimeout(() => this.loadDeferredScripts(), 0);
 		}
 	},

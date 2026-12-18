@@ -45,7 +45,6 @@ else
     export PHP_INI_SCAN_DIR="${PHP_INI_SCAN_DIR-}:$script_dir/php-test.d"
 fi
 
-status=0
 failed_files=()
 results=''
 test_manifest="$(mktemp "${TMPDIR:-/tmp}/rutorrent-php-tests.XXXXXX")" || exit 1
@@ -81,31 +80,18 @@ run_test() {
         -d auto_append_file="$script_dir/php/TestCaseRunner.php" -f "$1" 2>&1
 }
 
-# Both modes use a fresh TMPDIR for every file. The four-byte suffix
-# keeps socket paths within the budget of tools/matrix.sh.
 run_file() {
-	local index="$1" t="$2" private
-	if ! private="$(mktemp -d "${TMPDIR:-/tmp}/XXX")"; then
+	local index="$1" t="$2" private="${test_dirs[$1]}"
+	if [ -z "$private" ]; then
 		out="php-test.sh: cannot create a temporary directory for $t"
 		code=1
 		return
 	fi
-	[ -z "$results" ] || printf '%s\n' "$private" > "$results/$index.tmpdir"
 	export PHP_TEST_ERROR_LOG="$diagnostic_dir/$index.error" PHP_TEST_EXPECTED_DIAGNOSTICS="$diagnostic_dir/$index.expected"
 	: > "$PHP_TEST_ERROR_LOG"
 	: > "$PHP_TEST_EXPECTED_DIAGNOSTICS"
-	out=$(
-		[ -z "$results" ] || printf '%s\n' "$BASHPID" > "$results/$index.pid"
-		TMPDIR="$private" run_test "$t"
-	)
+	out=$(TMPDIR="$private" run_test "$t")
 	code=$?
-	[ -z "$results" ] || rm -f -- "$results/$index.pid"
-	# Fixtures may leave unreadable directories. Restore directory access
-	# only, without changing files linked into the tree from elsewhere.
-	if ! rmdir -- "$private" 2>/dev/null; then
-		find "$private" -type d -exec chmod u+rwx -- {} \;
-		rm -rf -- "$private" || code=1
-	fi
 }
 
 # Prints one file's output and judges it; $1 is the file, $2 its exit code
@@ -157,8 +143,6 @@ report_test() {
 		reasons+=('test failure output')
 	fi
 	if [ "${#reasons[@]}" -gt 0 ]; then
-		status=1
-		failed_files+=("$t")
 		reason=$(printf '%s, ' "${reasons[@]}")
 		printf 'php-test.sh: FAILED %s: %s\n' "$t" "${reason%, }"
 		# Public job annotations identify the failing file even when GitHub hides
@@ -172,26 +156,67 @@ report_test() {
 				printf 'php-test.sh: last lines of %s: (no output)\n' "$t"
 			fi
 		fi
+		return 1
 	fi
 }
 
-# Runs one file in the background. Its output goes to N.out and then
+# Capturing through a command substitution waits for every process that
+# inherited the output. In parallel mode, output goes to N.out and then
 # "exit-code microseconds kept" to N.done, renamed into place last, so a
 # present N.done means a finished file. kept is 1 only when N.out holds the
 # whole output: a short write loses the end, where failures and the runner's
-# final marker are. Capturing through a command substitution, as the
-# sequential loop does, also waits for every process that inherited the
-# output. N.pid names the PHP process for an interrupt to stop.
-run_parallel_test() {
+# final marker are.
+run_worker() {
 	local index="$1" t="${test_files[$1]}" started out code kept=1
-	# Bash makes background commands ignore SIGINT and SIGQUIT; a test gets
-	# the dispositions of the sequential run back.
-	trap - INT QUIT
+	set +m
+	# The runner waits in the foreground. With stty tostop, a report or
+	# diagnostic from this background group would otherwise stop it.
+	trap '' TTOU
 	started="${EPOCHREALTIME//[!0-9]/}"
 	run_file "$index" "$t"
+	if [ -z "$results" ]; then
+		report_test "$t" "$code" "$out" "$diagnostic_dir/$index"
+		return
+	fi
 	printf '%s\n' "$out" > "$results/$index.out" || kept=0
 	printf '%s %s %s\n' "$code" "$(( ${EPOCHREALTIME//[!0-9]/} - ${started:-0} ))" "$kept" \
 		> "$results/$index.tmp" && mv -f -- "$results/$index.tmp" "$results/$index.done"
+}
+
+# The runner owns each directory until the worker exits. A separate process
+# group per test lets us stop even a grandchild holding the output pipe open.
+test_dirs=()
+cleanup_failed=()
+start_worker() {
+	# The four-byte suffix keeps socket paths within tools/matrix.sh's budget.
+	# Let mktemp finish printing the path even if the whole run is interrupted.
+	test_dirs[$1]="$(trap '' HUP INT TERM; exec mktemp -d "${TMPDIR:-/tmp}/XXX")" || test_dirs[$1]=''
+	set -m
+	run_worker "$1" </dev/null &
+	set +m
+}
+
+finish_worker() {
+	local index="$1" private="${test_dirs[$1]}"
+	# Restore access only to directories. A linked file can have another
+	# name outside the temporary tree.
+	if [ -n "$private" ] && ! rmdir -- "$private" 2>/dev/null; then
+		find "$private" -type d -exec chmod u+rwx -- {} \;
+		if ! rm -rf -- "$private"; then
+			printf 'php-test.sh: cannot remove the temporary directory for %s\n' "${test_files[index]}" >&2
+			cleanup_failed[index]=1
+		fi
+	fi
+	unset 'test_dirs[index]'
+}
+
+finish_workers() {
+	local index
+	for index in "${!test_dirs[@]}"; do
+		if [ "$1" = all ] || [ -f "$results/$index.done" ]; then
+			finish_worker "$index"
+		fi
+	done
 }
 
 # The parallel mode runs these files alone, one at a time, before all others.
@@ -231,13 +256,14 @@ run_parallel_tests() {
 	for index in "$@"; do
 		if [ "$running" -ge "$limit" ]; then
 			wait -n
+			finish_workers done
 			running=$((running - 1))
 		fi
-		run_parallel_test "$index" &
-		worker_pid[index]=$!
+		start_worker "$index"
 		running=$((running + 1))
 	done
 	wait
+	finish_workers all
 }
 
 # Reports every listed file in the listing order. A file without a finished
@@ -260,7 +286,8 @@ report_parallel_tests() {
 			code=1
 		fi
 		[[ "$duration" =~ ^[0-9]+$ ]] && durations[index]="$duration"
-		report_test "$t" "$code" "$out" "$diagnostic_dir/$index"
+		[ -z "${cleanup_failed[index]}" ] || code=1
+		report_test "$t" "$code" "$out" "$diagnostic_dir/$index" || failed_files+=("$t")
 	done
 }
 
@@ -289,45 +316,46 @@ report_failed_files() {
 	fi
 }
 
-# An interrupt stops the PHP processes, then the workers still without a
-# result, removes the empty temporary directories they leave and reports
-# every file: the finished ones whole, the others as without a result.
-stop_parallel_tests() {
-	local pidfile pid index
-	trap - HUP INT TERM
-	for pidfile in "$results"/*.pid; do
-		read -r pid < "$pidfile" 2>/dev/null || continue
-		[[ "$pid" =~ ^[1-9][0-9]*$ ]] && kill -TERM "$pid" 2>/dev/null
+# Stop every member of each active group before touching its temporary files.
+stop_tests() {
+	local pid
+	local -a groups
+	trap '' HUP INT TERM
+	mapfile -t groups < <(jobs -pr; jobs -ps)
+	for pid in "${groups[@]}"; do
+		kill -TERM -- "-$pid" 2>/dev/null
 	done
-	for index in "${!worker_pid[@]}"; do
-		[ -e "$results/$index.done" ] || kill -TERM "${worker_pid[index]}" 2>/dev/null
+	# A fixture can deliberately ignore TERM, even after its worker exits.
+	sleep 0.1
+	for pid in "${groups[@]}"; do
+		kill -KILL -- "-$pid" 2>/dev/null
 	done
-	# No worker may still write into the results directory once it is read.
-	wait
-	for index in "${!worker_pid[@]}"; do
-		[ -e "$results/$index.done" ] || [ ! -f "$results/$index.tmpdir" ] \
-			|| rmdir -- "$(<"$results/$index.tmpdir")" 2>/dev/null
-	done
-	report_parallel_tests
+	wait 2>/dev/null
+	finish_workers all
+	[ -z "$results" ] || report_parallel_tests
 	report_failed_files
 	exit "$1"
 }
 
+trap 'stop_tests 129' HUP
+trap 'stop_tests 130' INT
+trap 'stop_tests 143' TERM
 if [ "$jobs" -eq 1 ]; then
 	for index in "${!test_files[@]}"
 	do
 		t="${test_files[index]}"
 		printf '> php %s\n' "$t"
-		run_file "$index" "$t"
-		report_test "$t" "$code" "$out" "$diagnostic_dir/$index"
+		start_worker "$index"
+		wait "$!"
+		code=$?
+		finish_worker "$index"
+		if [ "$code" -ne 0 ] || [ -n "${cleanup_failed[index]}" ]; then
+			failed_files+=("$t")
+		fi
 	done
 else
 	results="$(mktemp -d "${TMPDIR:-/tmp}/rutorrent-php-results.XXXXXX")" || exit 1
-	worker_pid=()
 	durations=()
-	trap 'stop_parallel_tests 129' HUP
-	trap 'stop_parallel_tests 130' INT
-	trap 'stop_parallel_tests 143' TERM
 	mapfile -t order <<< "$(start_order)"
 	beside=()
 	alone=()
@@ -347,4 +375,4 @@ fi
 
 report_failed_files
 
-exit $status
+exit "$(( ${#failed_files[@]} > 0 ))"

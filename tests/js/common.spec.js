@@ -64,8 +64,14 @@ describe("iv", () => {
     expect(window.iv(null)).toBe(0);
     expect(window.iv(undefined)).toBe(0);
     expect(window.iv(false)).toBe(0);
+    expect(window.iv(NaN)).toBe(0);
     expect(window.iv("")).toBe(0);
     expect(window.iv(0)).toBe(0);
+  });
+
+  it("returns 0 for infinite numbers", () => {
+    expect(window.iv(Infinity)).toBe(0);
+    expect(window.iv(-Infinity)).toBe(0);
   });
 
   it("parses integers from numbers and numeric strings", () => {
@@ -118,8 +124,14 @@ describe("ir", () => {
     expect(window.ir(null)).toBe(0);
     expect(window.ir(undefined)).toBe(0);
     expect(window.ir(false)).toBe(0);
+    expect(window.ir(NaN)).toBe(0);
     expect(window.ir("")).toBe(0);
     expect(window.ir(0)).toBe(0);
+  });
+
+  it("keeps the sign of infinite numbers", () => {
+    expect(window.ir(Infinity)).toBe(Infinity);
+    expect(window.ir(-Infinity)).toBe(-Infinity);
   });
 
   it("keeps the fractional part", () => {

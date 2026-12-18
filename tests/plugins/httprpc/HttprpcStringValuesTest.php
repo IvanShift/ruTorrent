@@ -1,6 +1,8 @@
 <?php
 
 require_once(__DIR__ . '/../../php/TestCase.php');
+require_once(__DIR__ . '/../../php/TestTree.php');
+require_once(__DIR__ . '/../../php/PhpProcess.php');
 require_once(__DIR__ . '/../../php/FakeRtorrentDaemon.php');
 require_once(__DIR__ . '/../../php/RtorrentProbeFixture.php');
 require_once(__DIR__ . '/HttprpcStringResponder.php');
@@ -29,15 +31,14 @@ class HttprpcStringValuesTest extends TestCase
 
     public function setUp()
     {
-        $this->base = sys_get_temp_dir() . '/rutorrent-httprpc-strings-' . getmypid();
-        $this->removeTree($this->base);
-        @mkdir($this->base, 0700, true);
+        $this->base = sys_get_temp_dir() . '/rutorrent-httprpc-strings-' . bin2hex(random_bytes(8));
+        mkdir($this->base, 0700);
     }
 
     public function tearDown()
     {
         $this->stopDaemon();
-        $this->removeTree($this->base);
+        TestTree::remove($this->base);
     }
 
     public function testListShowsEveryStringColumnAsRtorrentHasIt()
@@ -176,8 +177,12 @@ class HttprpcStringValuesTest extends TestCase
     public function testSavePathIsTheBasePathAsRtorrentHasIt()
     {
         foreach ($this->samples() as $label => $sample) {
-            $json = $this->post('mode=getsavepath&hash=' . self::HASH, ['d.is_open' => ['1', '/data/' . $sample, '', '', '1']]);
-            $this->assertRelayed(['0', '/data/' . $sample, '0'], $json, 'mode=getsavepath, ' . $label);
+            $body = 'mode=getsavepath&hash=' . self::HASH;
+            $expected = ['0', '/data/' . $sample, '0'];
+            $json = $this->post($body, ['d.is_open' => [1, '/data/' . $sample, '', '', 1]]);
+            $this->assertRelayed($expected, $json, 'mode=getsavepath, open, ' . $label);
+            $json = $this->post($body, ['d.is_open' => [0, '', '/data', $sample, 0]]);
+            $this->assertRelayed($expected, $json, 'mode=getsavepath, closed, ' . $label);
         }
     }
 
@@ -192,7 +197,6 @@ class HttprpcStringValuesTest extends TestCase
         }
     }
 
-    /** The strings every field is tried with. */
     private function table($rows)
     {
         $encode = function ($value) use (&$encode) {
@@ -220,11 +224,11 @@ class HttprpcStringValuesTest extends TestCase
         ];
     }
 
-    /** Strict: assertEquals compares with ==, which takes "1e1" for "10". */
     private function assertRelayed($expected, $actual, $what)
     {
-        $this->assertTrue(
-            $expected === $actual,
+        $this->assertSame(
+            $expected,
+            $actual,
             $what . ' relays every value as rTorrent sent it: expected '
                 . json_encode($expected, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)
                 . ', got ' . json_encode($actual, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
@@ -237,17 +241,6 @@ class HttprpcStringValuesTest extends TestCase
             $this->daemon->stop();
             $this->daemon = null;
         }
-    }
-
-    private function removeTree($path)
-    {
-        if (!is_dir($path)) {
-            return;
-        }
-        foreach (glob($path . '/*') as $entry) {
-            is_dir($entry) ? $this->removeTree($entry) : @unlink($entry);
-        }
-        @rmdir($path);
     }
 
     /**
@@ -280,10 +273,9 @@ class HttprpcStringValuesTest extends TestCase
             . 'chdir(' . var_export($root . '/plugins/httprpc', true) . ");\n"
             . 'require(' . var_export($root . '/plugins/httprpc/action.php', true) . ");\n");
 
-        $output = [];
-        exec(escapeshellarg(PHP_BINARY) . ' '
-            . escapeshellarg($driver) . ' 2>&1', $output);
-        $out = implode("\n", $output);
+        $process = PhpProcess::run(array_merge(PhpProcess::sameIni(), ['-d', 'error_log=/dev/stderr', $driver]));
+        $this->assertSame([false, 0, ''], [$process['timedOut'], $process['code'], $process['err']]);
+        $out = $process['out'];
         $json = json_decode($out, true);
         $this->assertTrue(
             is_array($json),

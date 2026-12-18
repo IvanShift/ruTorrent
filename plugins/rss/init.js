@@ -10,16 +10,24 @@ plugin.itemStatus = function(item)
 	return theUILang.rssStatusLoaded;
 };
 
-// Dynamically import module for transforming bbcode to html
 var bbcode = null;
-import(cacheBust(`./${plugin.path}bbcode.js`))
-	.then(bbcodeModule => {
-		bbcode = bbcodeModule;
-	})
-	.catch((err) => {
-		if (!bbcode) console.error(err);
-		else console.log('"bbcode" initialized without dynamic module import!');
-	});
+let bbcodeReady, bbcodeAttempt = 0;
+function loadBBCode() {
+	if (!bbcodeReady) {
+		// A failed module URL can remain in the browser's module map.
+		const retry = bbcodeAttempt ? "?retry=" + bbcodeAttempt : "";
+		++bbcodeAttempt;
+		bbcodeReady = import(cacheBust(`./${plugin.path}bbcode.js${retry}`))
+			.then(module => (bbcode = module))
+			.catch(() => {
+				bbcodeReady = null;
+				noty(theUILang.Error + " (rss/bbcode.js)", "error");
+				return null;
+			});
+	}
+	return bbcodeReady;
+}
+loadBBCode();
 
 theWebUI.rssListVisible = false;
 theWebUI.rssShowErrorsDelayed = true;
@@ -114,12 +122,14 @@ theWebUI.resizeTop = function (w, h) {
 	plugin.resizeTop(w, h);
 }
 
+// Both the response and the renderer can arrive after a selection change.
+let rssDetailsSerial = 0;
 theWebUI.updateRSSDetails = function(id)
 {
+	++rssDetailsSerial;
+	$("#rsslayout").empty();
 	if(id)
 		this.request("?action=getrssdetails&s="+encodeURIComponent(id));
-	else
-		$("#rsslayout").text('');
 }
 
 theWebUI.switchLayout = function(toRSS,id)
@@ -128,13 +138,13 @@ theWebUI.switchLayout = function(toRSS,id)
 	{
 		$("#rsslayout").show();
 		$("#mainlayout").hide();
-		theWebUI.updateRSSDetails(id);
 	}
 	else
 	{
 		$("#mainlayout").show();
 		$("#rsslayout").hide();
 	}
+	theWebUI.updateRSSDetails(toRSS && id);
 }
 
 theWebUI.shouldShowRSSRow = function(href) {
@@ -1127,6 +1137,7 @@ rTorrentStub.prototype.clearfiltertime = function()
 
 rTorrentStub.prototype.getrssdetails = function()
 {
+	this.rssDetailsSerial = rssDetailsSerial;
 	var ndx = decodeURIComponent(this.ss[0]);
 	this.rssCommon("mode=getdesc&href="+this.ss[0], theWebUI.rssItems[ndx].rssFirst);
 	this.method = 'GET';
@@ -1138,15 +1149,21 @@ rTorrentStub.prototype.setrsssettings = function()
 	this.rssCommon("mode=setsettings&interval="+this.ss[0]+"&delayerrui="+this.ss[1]);
 }
 
-rTorrentStub.prototype.getrssdetailsResponse = function (data) {
-	if (!bbcode) return false;
-	const cfg = Sanitize.Config.RESTRICTED;
-	const s = new Sanitize({
+async function renderRSSDetails(data, serial) {
+	const parser = bbcode || await loadBBCode();
+	const Sanitizer = window.Sanitize?.Config?.RESTRICTED ? window.Sanitize : await theWebUI.loadDeferredScripts(true);
+	if (serial !== rssDetailsSerial) return;
+	const cfg = Sanitizer?.Config?.RESTRICTED;
+	if (!parser || !cfg) {
+		$("#rsslayout").text(theUILang.rssStatusError);
+		return;
+	}
+	const s = new Sanitizer({
 		elements: [...cfg.elements, "ins", "details", "summary"],
-		transformers: [bbcode.bbclassTransform],
+		transformers: [parser.bbclassTransform],
 	});
 	const rawHTML = String(data);
-	const dirtyHTML = bbcode.mapBBCodeToHTML(rawHTML);
+	const dirtyHTML = parser.mapBBCodeToHTML(rawHTML);
 	const doc = new DOMParser().parseFromString(dirtyHTML, "text/html");
 	$("#rsslayout")
 		.empty()
@@ -1157,6 +1174,15 @@ rTorrentStub.prototype.getrssdetailsResponse = function (data) {
 			.append($("<hr>"))
 			.append($("<summary>").text("Raw")),
 		$('<div>').html(s.clean_node(doc.body)));
+}
+
+rTorrentStub.prototype.getrssdetailsResponse = function (data) {
+	const serial = this.rssDetailsSerial;
+	renderRSSDetails(data, serial).catch(() => {
+		noty(theUILang.Error + " (renderRSSDetails)", "error");
+		if (serial === rssDetailsSerial)
+			$("#rsslayout").text(theUILang.Error);
+	});
 	return false;
 };
 

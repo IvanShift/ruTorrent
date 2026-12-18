@@ -195,7 +195,8 @@ final class ErasedataManifestCodec
 
         $seenFiles = [];
         foreach ($files as $index => $f) {
-            if (!self::isValidAbsolutePath($f)) {
+            if (!self::isValidAbsolutePath($f)
+                || (isset($paths['contributions']) && $index !== count($seenFiles))) {
                 return(false);
             }
             if ($multi && !self::isUnderBase($f, $base)) {
@@ -215,6 +216,25 @@ final class ErasedataManifestCodec
                 return(false);
             }
             $seenFiles[$f] = true;
+        }
+
+        // Bind just the appended files by their position. Ordinary V2 payloads
+        // retain their exact bytes, including those already signed by V4.
+        if (array_key_exists('contributions', $paths)) {
+            $bindings = $paths['contributions'];
+            if (!self::validContributions($bindings, $files, $base, $name, $normalizedForce)) {
+                return(false);
+            }
+            $manifestBytes = self::addWithinLimit($manifestBytes, strlen(',"contributions":{}'), $maxManifestBytes);
+            foreach ($bindings as $index => $binding) {
+                // Quoted decimal index, colon and one comma between entries.
+                $bytes = strlen((string) $index) + 3 + strlen(json_encode($binding))
+                    + ($index === array_key_first($bindings) ? 0 : 1);
+                $manifestBytes = self::addWithinLimit($manifestBytes, $bytes, $maxManifestBytes);
+                if ($manifestBytes === false) {
+                    return(false);
+                }
+            }
         }
 
         $encodedFiles = [];
@@ -242,6 +262,9 @@ final class ErasedataManifestCodec
             "force" => $normalizedForce,
         ];
 
+        if (isset($bindings)) {
+            $data['contributions'] = $bindings;
+        }
         $json = json_encode($data, JSON_UNESCAPED_SLASHES);
         if ($json === false) {
             return(false);
@@ -378,14 +401,9 @@ final class ErasedataManifestCodec
         if (!is_array($json)) {
             return(false);
         }
-        // Serialized member names are required to be unique for cleanup jobs:
-        // those artifacts are capabilities authorizing deletion under another
-        // torrent's base. The v2 payload writer cannot emit duplicate keys.
-        if (isset($json['version']) && in_array(
-            $json['version'],
-            [self::CLEANUP_VERSION, self::BOUND_PAYLOAD_VERSION],
-            true,
-        )
+        // A duplicate key could silently replace a binding or cleanup identity.
+        if ((array_key_exists('contributions', $json)
+            || in_array($json['version'] ?? null, [self::CLEANUP_VERSION, self::BOUND_PAYLOAD_VERSION], true))
             && !self::hasUniqueJSONObjectMembers($bytes)) {
             return(false);
         }
@@ -517,6 +535,12 @@ final class ErasedataManifestCodec
         return(true);
     }
 
+    public static function isStrictlyUnderBase($path, $base)
+    {
+        return(self::isValidCanonicalAbsolutePath($path) && self::isValidCleanupBase($base)
+            && strpos($path, $base . '/') === 0);
+    }
+
     private static function base64EncodedLength($rawLength)
     {
         if (!is_int($rawLength) || $rawLength < 0) {
@@ -546,6 +570,29 @@ final class ErasedataManifestCodec
         return($total + $increment);
     }
 
+    // A proper suffix leaves at least one ordinary download file. Bindings
+    // cannot be attached to a shared base or to a whole-directory operation.
+    private static function validContributions($bindings, $files, $base, $name, $force)
+    {
+        if ($force !== 1 || !self::isOwnDirectory($name, $base) || !is_array($bindings)
+            || !$bindings || count($bindings) >= count($files)) {
+            return(false);
+        }
+        $next = count($files) - count($bindings);
+        foreach ($bindings as $index => $binding) {
+            if ($index !== $next++ || !self::isStrictlyUnderBase($files[$index], rtrim($base, '/'))
+                || !is_array($binding) || array_keys($binding) !== ['parent', 'file']) {
+                return(false);
+            }
+            foreach ($binding as $digest) {
+                if (!is_string($digest) || !preg_match('/^[a-f0-9]{64}$/D', $digest)) {
+                    return(false);
+                }
+            }
+        }
+        return(true);
+    }
+
     private static function validNativeIntent($intent)
     {
         return(is_array($intent) && self::hasExactKeys(
@@ -570,12 +617,6 @@ final class ErasedataManifestCodec
     private static function isValidManifestBase($base)
     {
         return(self::isValidAbsolutePath($base) && rtrim($base, '/') !== '' && $base !== '.' && $base !== '..');
-    }
-
-    private static function isStrictlyUnderBase($path, $base)
-    {
-        return(self::isValidCanonicalAbsolutePath($path) && self::isValidCleanupBase($base)
-            && strpos($path, $base . '/') === 0);
     }
 
     private static function isValidCanonicalAbsolutePath($path)
@@ -816,15 +857,7 @@ final class ErasedataManifestCodec
         if (!is_array($record) || !empty($record['paths_ambiguous'])) {
             return(false);
         }
-        $reencodedPaths = [
-            'base' => $record['base'],
-            'files' => $record['files'],
-            'multi' => $record['multi'],
-        ];
-        if ($record['name'] !== null) {
-            $reencodedPaths['name'] = $record['name'];
-        }
-        $payload = self::encode($canonicalExpectedHash, $reencodedPaths, $record['force']);
+        $payload = self::encode($canonicalExpectedHash, $record, $record['force']);
         if (!is_string($payload) || $intent['digest'] !== hash('sha256', $payload)) {
             return(false);
         }
@@ -836,6 +869,10 @@ final class ErasedataManifestCodec
     private static function decodeVersionTwoJSON(array $json, $canonicalExpectedHash)
     {
         $expectedKeys = ['version', 'hash', 'path_encoding', 'files', 'base', 'multi', 'force'];
+        $hasBindings = array_key_exists('contributions', $json);
+        if ($hasBindings) {
+            $expectedKeys[] = 'contributions';
+        }
         $marked = array_key_exists('path_bytes', $json);
         if ($marked) {
             $expectedKeys[] = 'path_bytes';
@@ -891,7 +928,16 @@ final class ErasedataManifestCodec
         if ($marked && !$backslash) {
             return(false);
         }
-        return([
+        if ($hasBindings && !self::validContributions(
+            $json['contributions'],
+            $decodedFiles,
+            $baseRaw,
+            $nameRaw,
+            $json['force'],
+        )) {
+            return(false);
+        }
+        return(($hasBindings ? ['contributions' => $json['contributions']] : []) + [
             'version' => self::VERSION,
             'operation' => self::OPERATION_REMOVE_PAYLOAD,
             'hash' => $canonicalExpectedHash,

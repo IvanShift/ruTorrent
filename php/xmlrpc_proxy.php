@@ -26,7 +26,15 @@ class XMLRPCProxy
     // xmlrpc_proxy_native.php (bit minor + 1). Every 0.16 ceiling below reads
     // it, so a release past it fails closed until its column is derived from
     // the daemon's source and reviewed; 0.9.8 is the one other release.
-    private const NEWEST_016_MINOR = 29;
+    private const NEWEST_016_MINOR = 30;
+    // Bit zero is reserved for 0.9.8. The sign bit is usable, but shifting
+    // past it gives zero, which would match every entry in the native table.
+    private const LAST_MASK_MINOR = PHP_INT_SIZE * 8 - 2;
+    private const SUPPORTED_016_MINOR = self::NEWEST_016_MINOR > self::LAST_MASK_MINOR
+        ? self::LAST_MASK_MINOR : self::NEWEST_016_MINOR;
+    private const MASK_LIMIT_NOTE = self::SUPPORTED_016_MINOR === self::NEWEST_016_MINOR
+        ? '' : ' (native method mask limited to ' . (PHP_INT_SIZE * 8) . ' bits)';
+
     // Methods that need trusted connections but can carry command
     // parameters. We rebuild these from scratch, keeping only safe params.
     //
@@ -489,6 +497,12 @@ class XMLRPCProxy
         return self::$defaultSafeParams;
     }
 
+    // rpc2.php must also stop gateway actions, which never call decide().
+    public static function disabledReason($mode)
+    {
+        return $mode === 'sanitize' || $mode === 'passthrough_unsafe' ? null : 'rejected (proxy disabled)';
+    }
+
     /**
      * Normalize policy variables after the caller has loaded its own conf.
      * Httprpc loads its plugin conf after the shared policy, so that override
@@ -566,7 +580,7 @@ class XMLRPCProxy
 
     /**
      * Why daemonVersionFromReply() refused a reply, for the operator: the
-     * release when the daemon named one this proxy has not reviewed, or null.
+     * release when the daemon named one this proxy cannot support, or null.
      * Only a plain version string is repeated; any other reply text stays out
      * of the log line and the HTTP body.
      */
@@ -578,7 +592,7 @@ class XMLRPCProxy
             return null;
         }
         return 'rTorrent ' . $text . ' is not a supported version (supported: 0.9.8 and 0.16.0 to 0.16.'
-            . self::NEWEST_016_MINOR . ')';
+            . self::SUPPORTED_016_MINOR . ')' . self::MASK_LIMIT_NOTE;
     }
 
     /** Parse a version string read directly from the daemon. */
@@ -591,7 +605,8 @@ class XMLRPCProxy
             return 0x0908;
         }
         if (preg_match('/^0\.16\.(\d{1,2})(?:[-+][A-Za-z0-9._-]+)?$/D', $value, $m)) {
-            return ((int) $m[1] <= self::NEWEST_016_MINOR) ? 0x1000 + (int) $m[1] : null;
+            $version = 0x1000 + (int) $m[1];
+            return self::isReviewed016($version) ? $version : null;
         }
         return null;
     }
@@ -764,8 +779,9 @@ class XMLRPCProxy
         $version = array_key_exists('rtorrentVersion', $options)
             ? $options['rtorrentVersion'] : null;
 
-        if ($mode === 'off' || ($mode !== 'passthrough_unsafe' && $mode !== 'sanitize')) {
-            return self::reject("rejected (proxy disabled)");
+        $disabled = self::disabledReason($mode);
+        if ($disabled !== null) {
+            return self::reject($disabled);
         }
 
         if ($mode === 'passthrough_unsafe') {
@@ -784,10 +800,10 @@ class XMLRPCProxy
 
         $methodName = $decoded['method'];
         $params = $decoded['params'];
-        if (array_key_exists('rtorrentVersion', $options) && $version !== 0x0908
-            && !self::isReviewed016($version)) {
+        if (!self::supportsNativeVersion($version)
+            || ($version === null && array_key_exists('rtorrentVersion', $options))) {
             return self::reject('rejected (unsupported or unreadable rTorrent version): '
-                . self::normalizeMethodName($methodName), $methodName);
+                . self::normalizeMethodName($methodName) . self::MASK_LIMIT_NOTE, $methodName);
         }
 
         if ($methodName !== 'system.multicall'
@@ -1182,19 +1198,19 @@ class XMLRPCProxy
     // registered natively by the stated daemon version.
     public static function nativeOnDaemon($name, $version)
     {
+        if (!self::supportsNativeVersion($version)) {
+            return false;
+        }
         // An omitted version gets the intersection of native methods across
         // supported daemons: every column, bits 0 .. NEWEST_016_MINOR + 1.
         // It must never admit an rc alias on 0.9.8.
         if ($version === null) {
-            $newest = 1 << (self::NEWEST_016_MINOR + 1);
-            $mask = $newest | ($newest - 1);
-        }
-        if ($version === 0x0908) {
+            // Subtracting one from the sign bit would overflow on 32-bit PHP.
+            $mask = ~(~0 << (self::NEWEST_016_MINOR + 2));
+        } elseif ($version === 0x0908) {
             $mask = 1;
-        } elseif (self::isReviewed016($version)) {
+        } else {
             $mask = 1 << (($version & 0xff) + 1);
-        } elseif ($version !== null) {
-            return false;
         }
         static $native = null;
         if ($native === null) {
@@ -1203,10 +1219,19 @@ class XMLRPCProxy
         return isset($native[$name]) && (($native[$name] & $mask) === $mask);
     }
 
+    private static function supportsNativeVersion($version)
+    {
+        // An intersection missing even one reviewed column proves nothing.
+        if ($version === null) {
+            return self::SUPPORTED_016_MINOR === self::NEWEST_016_MINOR;
+        }
+        return $version === 0x0908 || self::isReviewed016($version);
+    }
+
     private static function isReviewed016($version)
     {
         return is_int($version) && $version >= 0x1000
-            && $version <= 0x1000 + self::NEWEST_016_MINOR;
+            && $version <= 0x1000 + self::SUPPORTED_016_MINOR;
     }
 
     /** The one string a system.client_version reply carries, or null. */

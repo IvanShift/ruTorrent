@@ -236,6 +236,9 @@ function rTorrentStub( URI )
 	this.listRequired = false;
 	this.content = null;
 	this.mountPoint = theURLs.XMLRPCMountPoint;
+	// An explicit null means no form gateway is available.
+	// Older bootstraps omit the field and still serve forms.
+	this.noGateway = theURLs.GatewayMountPoint === null;
 	this.faultString = [];
 	/* Remove 'charset=UTF-8' due to bug in rtorrent.
 	 * https://github.com/Novik/ruTorrent/issues/2879
@@ -288,9 +291,17 @@ function rTorrentStub( URI )
 
 rTorrentStub.prototype.getfiles = function()
 {
-	// The server can match legacy path bytes to the torrent's UTF-8 names.
-	// It appends their labels after every requested column, as the httprpc
-	// plugin asks; this route serves the WebUI when that plugin is off.
+	if(this.noGateway)
+	{
+		var cmd = new rXMLRPCCommand("f.multicall");
+		cmd.addParameter("string",this.hashes[0]);
+		cmd.addParameter("string","");
+		for(const field of theRequestManager.fls.commands)
+			cmd.addParameter("string",theRequestManager.map(field));
+		this.commands.push(cmd);
+		return;
+	}
+	// The gateway can append labels for legacy path bytes after all columns.
 	postHttprpcMode(this, "fls");
 	this.content += "&names=1";
 	this.fileNameIndex = theRequestManager.fls.commands.length;
@@ -370,6 +381,18 @@ rTorrentStub.prototype.settrackerstate = function()
 
 rTorrentStub.prototype.list = function()
 {
+	if(this.noGateway)
+	{
+		var cmd = new rXMLRPCCommand("d.multicall");
+		cmd.addParameter("string","main");
+		for(const field of theRequestManager.trt.commands)
+		{
+			const skipMessage = !theWebUI.settings["webui.needmessage"] && field === "d.get_message=";
+			cmd.addParameter("string",theRequestManager.map(skipMessage ? "d.get_custom5=" : field));
+		}
+		this.commands.push(cmd);
+		return;
+	}
 	// Title metadata is resolved before legacy daemon bytes are encoded as JSON.
 	postHttprpcMode(this, "list");
 	if(theRequestManager.cid)
@@ -434,7 +457,9 @@ function setHttprpcModeBody(stub, mode, encodeHashes)
 
 function postHttprpcMode(stub, mode)
 {
-	stub.mountPoint = "plugins/httprpc/action.php";
+	// getplugins.php supplies a different gateway for form requests only.
+	// With just the httprpc UI plugin off, its server modes still work.
+	stub.mountPoint = theURLs.GatewayMountPoint || "plugins/httprpc/action.php";
 	setHttprpcModeBody(stub, mode, true);
 }
 
@@ -531,6 +556,14 @@ rTorrentStub.prototype.setsettingsParseXML = function(xml)
 
 rTorrentStub.prototype.getsettings = function()
 {
+	if(this.noGateway)
+	{
+		// The proxy recognises the settings read by its exact order.
+		this.commands.push(new rXMLRPCCommand("dht_statistics"));
+		for(const field of theRequestManager.stg.commands)
+			this.commands.push(new rXMLRPCCommand("get_"+field));
+		return;
+	}
 	// PHP can retain directory bytes beside a display value before JSON encoding.
 	postHttprpcMode(this, "stg");
 }
@@ -882,20 +915,67 @@ rTorrentStub.prototype.makeNextMultiCall = function()
 	this.content += '</params></methodCall>';
 }
 
-rTorrentStub.prototype.getXMLValue = function(values,i)
+// rawurldecode works on bytes, including literal '%' and invalid UTF-8.
+function xmlrpcUnescapeBytes(text)
 {
-        var ret = "";
-	if(values && values.length && (values.length>i))
-	{
-		var value = values[i];
-		var el = value.childNodes[0];
-		while(!el.tagName)
-			el = el.childNodes[0];
-		ret = $type(el.textContent) ? el.textContent.trim() :
-			el.childNodes.length ?
-			el.childNodes[0].data : "";
+	return text.replace(/%([0-9A-Fa-f]{2})/g, (_, digits) => String.fromCharCode(parseInt(digits, 16)));
+}
+
+// Match UTF::display. A display name can also be the literal name of another
+// entry, so keep its rawurlencode key for paths and labels, as httprpc does.
+function xmlrpcByteValue(bytes, key)
+{
+	const hex = c => c.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0");
+	const encode = s => s.replace(/[^A-Za-z0-9_.~-]/g, c => "%" + hex(c));
+	const encoded = encode(bytes);
+	try {
+		const text = decodeURIComponent(encoded);
+		return key === "labelKey" ? encoded : text;
+	} catch (e) {}
+
+	// Let decodeURIComponent validate each candidate character, including
+	// overlong sequences and surrogate code points.
+	const name = bytes.replace(/[\xC2-\xDF][\x80-\xBF]|[\xE0-\xEF][\x80-\xBF]{2}|[\xF0-\xF4][\x80-\xBF]{3}|\\|[^\t\r\n -~]/g, part => {
+		if (part === "\\") return "\\\\";
+		if (part.length > 1) {
+			try { return decodeURIComponent(encode(part)); } catch (e) {}
+		}
+		return Array.from(part, c => "\\x" + hex(c)).join("");
+	});
+	return key ? { name, [key]: encoded } : name;
+}
+
+function xmlrpcBase64(text, key)
+{
+	let bytes;
+	try { bytes = atob(text); } catch (e) { return null; }
+	if (key === "labelKey") {
+		// LabelValue::fromEncoded decodes custom1 once, then trims PHP's ASCII set.
+		bytes = xmlrpcUnescapeBytes(bytes);
+		const trim = " \t\n\r\v\0";
+		let start = 0, end = bytes.length;
+		while (start < end && trim.includes(bytes[start])) start++;
+		while (end > start && trim.includes(bytes[end - 1])) end--;
+		bytes = bytes.slice(start, end);
 	}
-	return((ret==null) ? "" : ret);
+	return xmlrpcByteValue(bytes, key);
+}
+
+// XML-RPC also permits strings directly inside <value>.
+function xmlrpcValueElement(value)
+{
+	return value?.firstElementChild ?? value;
+}
+
+rTorrentStub.prototype.getXMLValue = function(values, i, key)
+{
+	const el = xmlrpcValueElement(values?.[i]);
+	if (!el)
+		return "";
+	const text = el.textContent.trim();
+	if (el.tagName === "base64" && (this.action === "list" || this.action === "getfiles" || this.action === "getsettings"))
+		return el.firstElementChild ? null : xmlrpcBase64(text, key);
+	return text;
 }
 
 rTorrentStub.prototype.processAction = function(actionSuffix, data)
@@ -941,8 +1021,40 @@ function rTorrentStateHeader(jqXHR)
 // $.parseXML exactly as before: an answer that is not well-formed is still a
 // parser error, and one that is well-formed but laid out differently is still read
 // by listParseXML.
-var listXMLTypes = { "string": true, "i4": true, "i8": true, "int": true, "boolean": true, "double": true };
+var listXMLTypes = { "string": true, "base64": true, "i4": true, "i8": true, "int": true, "boolean": true, "double": true };
 var listXMLEntities = { "amp": "&", "lt": "<", "gt": ">", "quot": "\"", "apos": "'" };
+// XML includes the hash at column zero. Plugin columns stay scalar.
+var listXMLKeys = { 5: "pathKey", 15: "labelKey", 26: "pathKey" };
+
+function addXMLListRow(result, hash, row, literalName)
+{
+	const name = row[4], label = row[14], base = row[25];
+	if (label?.labelKey) {
+		(result.l ||= Object.create(null))[hash] = label;
+		row[14] = label.labelKey;
+	}
+	if (name != null && base != null && (name.pathKey || base.pathKey)) {
+		const key = pathQuery(base);
+		// Only the display cell is trimmed. Spaces matter in a path component.
+		const suffix = "%2F" + pathQuery(literalName ?? name);
+		const save = key.endsWith(suffix)
+			? xmlrpcByteValue(xmlrpcUnescapeBytes(key.slice(0, -suffix.length)), "pathKey") : base;
+		(result.p ||= Object.create(null))[hash] = { base, save };
+		row[4] = pathDisplay(name);
+		row[25] = pathDisplay(base);
+	}
+	result.t[hash] = row;
+}
+
+function finishXMLList(result)
+{
+	result.cid = theRequestManager.cid;
+	result.d = [];
+	for (const hash in theRequestManager.torrents)
+		if (!(hash in result.t))
+			result.d.push(hash);
+	return result;
+}
 
 function isXMLChar(code)
 {
@@ -957,7 +1069,7 @@ function listXMLText(raw)
 	if (raw.indexOf("\r") >= 0)
 		raw = raw.replace(/\r\n?/g, "\n");
 	if (raw.indexOf("&") < 0)
-		return(raw.trim());
+		return(raw);
 	let out = "";
 	let from = 0;
 	for (let amp = raw.indexOf("&"); amp >= 0; amp = raw.indexOf("&", from))
@@ -981,7 +1093,7 @@ function listXMLText(raw)
 		out += raw.substring(from, amp) + text;
 		from = semi + 1;
 	}
-	return((out + raw.substring(from)).trim());
+	return(out + raw.substring(from));
 }
 
 function parseListXMLText(text)
@@ -1008,18 +1120,15 @@ function parseListXMLText(text)
 	// eslint-disable-next-line no-control-regex -- intentional: the characters XML does not allow
 	if ((text.indexOf("]]>") >= 0) || /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/.test(text))
 		return(null);
-	// The XML declaration, when there is one, is the very first thing.
-	if (text.startsWith("<?xml"))
-	{
-		const end = text.indexOf("?>");
-		if (end < 0)
-			return(null);
-		p = end + 2;
-	}
+	// Skip only the declarations emitted by the daemon. Leave other
+	// declarations, including malformed ones, to the XML parser.
+	const declaration = /^<\?xml version="1\.0"(?: encoding="UTF-8")?\?>/.exec(text);
+	if (declaration)
+		p = declaration[0].length;
 	if (!take("<methodResponse>") || !take("<params>") || !take("<param>") ||
 		!take("<value>") || !take("<array>"))
 		return(null);
-	const torrents = {};
+	const result = { t: {} };
 	if (!take("<data/>"))
 	{
 		if (!take("<data>"))
@@ -1029,6 +1138,7 @@ function parseListXMLText(text)
 			if (!take("<value>") || !take("<array>") || !take("<data>"))
 				return(null);
 			const row = [];
+			let literalName;
 			while (!take("</data>"))
 			{
 				// No text between <value> and its type: listParseXML does not read that either.
@@ -1056,11 +1166,14 @@ function parseListXMLText(text)
 					!text.startsWith("</value>", p))
 					return(null);
 				p += 8;
-				row.push(value);
+				if (row.length === 5 && type === "string")
+					literalName = value;
+				value = value.trim();
+				row.push(type === "base64" ? xmlrpcBase64(value, listXMLKeys[row.length]) : value);
 			}
 			if (!row.length || !take("</array>") || !take("</value>"))
 				return(null);
-			torrents[row[0]] = row.slice(1);
+			addXMLListRow(result, row[0], row.slice(1), literalName);
 		}
 	}
 	if (!take("</array>") || !take("</value>") || !take("</param>") ||
@@ -1069,15 +1182,7 @@ function parseListXMLText(text)
 	skip();
 	if (p !== n)
 		return(null);
-	const deleted = [];
-	for (const hash in theRequestManager.torrents)
-		if (!(hash in torrents))
-			deleted.push(hash);
-	return {
-		t: torrents,
-		cid: theRequestManager.cid,
-		d: deleted,
-	};
+	return finishXMLList(result);
 }
 
 rTorrentStub.prototype.getResponse = function(data)
@@ -1135,19 +1240,20 @@ rTorrentStub.prototype.getResponse = function(data)
 	return(ret);
 }
 
-rTorrentStub.prototype.getXMLValues = function(xml, step=1, offset=0)
+rTorrentStub.prototype.getXMLValues = function(xml, step=1, offset=0, firstRow=0)
 {
 	const datas = xml.getElementsByTagName('data');
 	const dataValues = [];
-	for (const data of datas) {
-		const xmlValues = data.getElementsByTagName('value');
+	const pathIndex = this.action === "getfiles" ? 0 :
+		this.action === "getsettings" ? theRequestManager.stg.commands.indexOf("directory") : -1;
+	for (let row = firstRow; row < datas.length; row++) {
+		const xmlValues = datas[row].getElementsByTagName('value');
 		const values = [];
 		for (let i = offset; i < xmlValues.length; i+=step) {
-			let el = xmlValues[i].childNodes[0];
-			while(!el.tagName)
-					el = el.childNodes[0];
-			values.push( 'textContent' in el ? el.textContent.trim() :
-					(el.childNodes.length ? el.childNodes[0].data : ''))
+			const value = this.getXMLValue(xmlValues, i, values.length === pathIndex ? "pathKey" : undefined);
+			if (value === null)
+				return null;
+			values.push(value);
 		}
 		dataValues.push(values);
 	}
@@ -1226,8 +1332,11 @@ rTorrentStub.prototype.getsettingsParseXML = function(xml)
 	const dht_active = this.getXMLValue(xmlValues, offset);
 	const dhtValueNames = dht_active!='0' ? dhtActiveValueNames : dhtInactiveValueNames;
 	const dht = this.getXMLValue(xmlValues, offset + dhtValueNames.indexOf('dht'));
-	return [(dht=="auto") || (dht=="on") ? 1 : 0]
-		.concat(this.getXMLValues(xml, 2, offset+dhtValueNames.length)[0]);
+	// Select the typed scalar, not the surrounding multicall result array.
+	const settings = this.getXMLValues(xml, 2, offset+dhtValueNames.length+1);
+	if (dht_active === null || dht === null || settings === null)
+		return null;
+	return [(dht=="auto") || (dht=="on") ? 1 : 0].concat(settings[0]);
 }
 
 rTorrentStub.prototype.getsettingsResponse = function(values)
@@ -1260,7 +1369,23 @@ rTorrentStub.prototype.getsettingsResponse = function(values)
 
 rTorrentStub.prototype.getfilesParseXML = function(xml)
 {
-	return this.getXMLValues(xml).slice(1);
+	// Skip the outer array so file names are decoded only once.
+	const rows = this.getXMLValues(xml, 1, 0, 1);
+	if (rows?.length) {
+		const width = rows[0].length;
+		for (const row of rows) {
+			if (row.length !== width)
+				return null;
+			const path = row[0];
+			if (path?.pathKey) {
+				// Reuse the names=1 cell after all file and plugin columns.
+				this.fileNameIndex = width;
+				row[0] = path.name;
+				row.push({ displayName: path.name, pathKey: path.pathKey.replace(/%2F/g, "/") });
+			}
+		}
+	}
+	return rows;
 }
 
 rTorrentStub.prototype.getfilesResponse = function(values)
@@ -1271,7 +1396,7 @@ rTorrentStub.prototype.getfilesResponse = function(values)
 	// A file's name is the daemon's string. Anything else, such as the
 	// {name, pathKey} object a fork server sent before names=1, is refused
 	// visibly rather than built into the file tree.
-	if(!values.every(function(data) { return typeof data[0] === "string"; }))
+	if(!values || !values.every(function(data) { return typeof data[0] === "string"; }))
 	{
 		this.faultString.push("Invalid file list response ["+this.action+"]");
 		return(ret);
@@ -1519,35 +1644,22 @@ var coreListParseXML = rTorrentStub.prototype.listParseXML = function(xml)
 	// map values as in plugins/httprpc/action.php
 	// Skip datas[0] (outer array wrapper containing all rows' <value> nodes)
 	const datas = xml.getElementsByTagName('data');
-	const torrents = {};
+	const result = { t: {} };
 	for (let d = 1, dlen = datas.length; d < dlen; d++) {
 		const xmlValues = datas[d].getElementsByTagName('value');
 		const vlen = xmlValues.length;
 		const row = new Array(Math.max(vlen - 1, 0));
 		let hash;
 		for (let i = 0; i < vlen; i++) {
-			let el = xmlValues[i].firstChild;
-			while (el && !el.tagName)
-				el = el.nextSibling || el.firstChild;
-			const val = el ? ('textContent' in el ? el.textContent.trim() :
-				(el.childNodes.length ? el.childNodes[0].data : '')) : '';
+			const val = this.getXMLValue(xmlValues, i, listXMLKeys[i]);
 			if (i === 0) hash = val;
 			else row[i - 1] = val;
 		}
-		torrents[hash] = row;
+		const title = row[25]?.pathKey && xmlrpcValueElement(xmlValues[5]);
+		const isString = title?.tagName === "string" || title?.tagName === "value";
+		addXMLListRow(result, hash, row, isString ? title.textContent : undefined);
 	}
-	const deleted = [];
-	for (const hash in theRequestManager.torrents) {
-		if (!(hash in torrents))
-			deleted.push(hash);
-	}
-	return {
-		t: torrents,
-		// cache id (unused)
-		cid: theRequestManager.cid,
-		// deleted torrents
-		d: deleted,
-	};
+	return finishXMLList(result);
 }
 
 var _HEX_LUT = new Uint8Array(128);
@@ -1584,7 +1696,7 @@ function isNonNegIntKey(key)
 function fastDecInt(val)
 {
 	if (!val) return 0;
-	if (typeof val === "number") return val === val ? Math.trunc(val) : 0;
+	if (typeof val === "number") return Math.trunc(val);
 	if (typeof val === "string") {
 		const len = val.length;
 		if (len === 1) {
@@ -1624,50 +1736,13 @@ rTorrentStub.prototype.isTorrentId = function(id)
 var _defaultIsTorrentId = rTorrentStub.prototype.isTorrentId;
 
 /**
- * @param {Object} xml
+ * @param {Object} data
  * @returns {ListResponseType}
  */
 rTorrentStub.prototype.listResponse = function(data)
 {
 	if(!data)
 		return("");
-	if(Object.prototype.hasOwnProperty.call(data, "p"))
-	{
-		var paths = data.p;
-		var validPaths = paths !== null && typeof paths === "object" && !Array.isArray(paths)
-			&& data.t !== null && typeof data.t === "object" && Object.keys(paths).every(function(hash) {
-				var value = paths[hash];
-				return /^[a-f0-9]{40}$/i.test(hash) && Object.prototype.hasOwnProperty.call(data.t, hash)
-					&& data.t[hash] !== null && typeof data.t[hash] === "object"
-					&& (Object.prototype.hasOwnProperty.call(data.t[hash], 4) || Object.prototype.hasOwnProperty.call(data.t[hash], 25))
-					&& value !== null && typeof value === "object" && !Array.isArray(value)
-					&& Object.prototype.hasOwnProperty.call(value, "base") && isPathValue(value.base)
-					&& Object.prototype.hasOwnProperty.call(value, "save") && isPathValue(value.save);
-			});
-		if(!validPaths)
-		{
-			this.invalidListResponse = true;
-			this.faultString.push("Invalid list response ["+this.action+"]");
-			return;
-		}
-	}
-	if(Object.prototype.hasOwnProperty.call(data, "l"))
-	{
-		var labels = data.l;
-		var validLabels = labels !== null && typeof labels === "object" && !Array.isArray(labels)
-			&& data.t !== null && typeof data.t === "object" && Object.keys(labels).every(function(hash) {
-				return /^[a-f0-9]{40}$/i.test(hash) && Object.prototype.hasOwnProperty.call(data.t, hash)
-					&& data.t[hash] !== null && typeof data.t[hash] === "object"
-					&& Object.prototype.hasOwnProperty.call(data.t[hash], 14)
-					&& labels[hash] !== null && typeof labels[hash] === "object" && isLabelValue(labels[hash]);
-			});
-		if(!validLabels)
-		{
-			this.invalidListResponse = true;
-			this.faultString.push("Invalid list response ["+this.action+"]");
-			return;
-		}
-	}
 	/** @type {ListResponseType} */
 	var ret = { labels: {}, labels_size: {}, torrents: {} };
 	// Admit the entire delta before changing the shared cache. PHP encodes empty
@@ -1694,12 +1769,12 @@ rTorrentStub.prototype.listResponse = function(data)
 	const hasTrtHandlers = theRequestManager.trt.handlers.length > 0;
 	const outTorrents = ret.torrents;
 	let reqTorrents = theRequestManager.torrents;
+	const dataT = data.t;
 	if(valid)
 	{
 		const hasDeleted = data.d && data.d.length > 0;
 		const deleted = hasDeleted ? new Set(data.d) : null;
 		const isFull = Boolean(data.full);
-		const dataT = data.t;
 		for (const hash in dataT) {
 			if (!Object.prototype.hasOwnProperty.call(dataT, hash))
 				continue;
@@ -1747,14 +1822,38 @@ rTorrentStub.prototype.listResponse = function(data)
 			}
 		}
 	}
-	if(!valid)
+	// Every id in dataT has passed the gateway's check. Metadata must refer
+	// to a field supplied in this delta, never just to a cached row.
+	const hasName = row => Object.prototype.hasOwnProperty.call(row, 4);
+	const hasPath = row => hasName(row) || Object.prototype.hasOwnProperty.call(row, 25);
+	const hasLabel = row => Object.prototype.hasOwnProperty.call(row, 14);
+	// An absent map is optional. A malformed one returns null so the caller
+	// can discard display titles but refuse ambiguous path or label bytes.
+	const metadata = (key, matches) => {
+		if (!valid || !Object.prototype.hasOwnProperty.call(data, key)) return;
+		const map = data[key];
+		return map !== null && typeof map === "object" && !Array.isArray(map) &&
+			Object.keys(map).every(hash => Object.prototype.hasOwnProperty.call(dataT, hash) &&
+				matches(dataT[hash], map[hash])) ? map : null;
+	};
+	const pathMap = metadata("p", (row, paths) => hasPath(row) && paths !== null &&
+		typeof paths === "object" && !Array.isArray(paths) &&
+		Object.prototype.hasOwnProperty.call(paths, "base") && isPathValue(paths.base) &&
+		Object.prototype.hasOwnProperty.call(paths, "save") && isPathValue(paths.save));
+	const labelMap = metadata("l", (row, label) => hasLabel(row) && typeof label === "object" && isLabelValue(label));
+	if (!valid || pathMap === null || labelMap === null)
 	{
 		this.invalidListResponse = true;
 		this.faultString.push("Invalid list response ["+this.action+"]");
 		return;
 	}
+	const names = metadata("n", (row, name) => hasName(row) && typeof name === "string");
 	theRequestManager.cid = data.cid;
-	const dataT = data.t;
+	if (data.full) {
+		theRequestManager.torrentNames = Object.create(null);
+		theRequestManager.torrentPaths = Object.create(null);
+		theRequestManager.torrentLabels = Object.create(null);
+	}
 	// A full answer lists every torrent there is, so anything held that it does
 	// not mention is gone. Deletions are reported against a previous state the
 	// server no longer has, and would otherwise never arrive.
@@ -1767,8 +1866,12 @@ rTorrentStub.prototype.listResponse = function(data)
 				if(!(hash in dataT))
 					delete reqTorrents[hash];
 		if(data.d)
-			for (let i = 0, len = data.d.length; i < len; i++)
-				delete reqTorrents[data.d[i]];
+			for (const id of data.d) {
+				delete reqTorrents[id];
+				delete theRequestManager.torrentNames[id];
+				delete theRequestManager.torrentPaths[id];
+				delete theRequestManager.torrentLabels[id];
+			}
 		for (const hash in dataT)
 		{
 			if (!Object.prototype.hasOwnProperty.call(dataT, hash))
@@ -1777,6 +1880,9 @@ rTorrentStub.prototype.listResponse = function(data)
 			const existing = reqTorrents[hash];
 			if(existing !== undefined)
 			{
+				if (hasName(values)) delete theRequestManager.torrentNames[hash];
+				if (hasPath(values)) delete theRequestManager.torrentPaths[hash];
+				if (hasLabel(values)) delete theRequestManager.torrentLabels[hash];
 				if (Array.isArray(values)) {
 					for (let ndx = 0, len = values.length; ndx < len; ndx++)
 						existing[ndx] = values[ndx];
@@ -1790,6 +1896,9 @@ rTorrentStub.prototype.listResponse = function(data)
 				reqTorrents[hash] = values;
 		}
 	}
+	Object.assign(theRequestManager.torrentNames, names);
+	Object.assign(theRequestManager.torrentPaths, pathMap);
+	Object.assign(theRequestManager.torrentLabels, labelMap);
 	for (const hash in reqTorrents)
 	{
 		if (!Object.prototype.hasOwnProperty.call(reqTorrents, hash))
@@ -1828,15 +1937,28 @@ rTorrentStub.prototype.listResponse = function(data)
 		var dl = fastDecInt(values[12]);
 		var get_chunk_size = fastDecInt(values[13]);
 		var eta = (dl>0) ? Math.floor((get_size_chunks-get_completed_chunks)*get_chunk_size/dl) : -1;
-		var rawLabel = values[14];
-		var label;
-		if (typeof rawLabel === "string" && rawLabel.indexOf('%') === -1) {
-			label = rawLabel.trim();
-		} else {
-			try {
-				label = decodeURIComponent(rawLabel).trim();
-			} catch(e) { label = ''; }
+		let label = theRequestManager.torrentLabels[hash];
+		if (label === undefined) {
+			const rawLabel = values[14];
+			if (typeof rawLabel === "string" && rawLabel.indexOf('%') === -1) {
+				label = rawLabel.trim();
+			} else {
+				try {
+					label = decodeURIComponent(rawLabel).trim();
+				} catch(e) {
+					label = "";
+					// setlabel writes a byte key back as a canonical XML string.
+					if (this.dataType === "xml" && typeof rawLabel === "string") {
+						const restored = xmlrpcByteValue(xmlrpcUnescapeBytes(rawLabel), "labelKey");
+						if (restored.labelKey === rawLabel)
+							label = restored;
+					}
+				}
+			}
 		}
+		const id = labelId(label);
+		if (!theRequestManager.labelPaths[id])
+			theRequestManager.labelPaths[id] = labelTreePath(label);
 
 		var get_peers_not_connected = fastDecInt(values[16]);
 		var get_peers_connected = fastDecInt(values[17]);
@@ -1858,7 +1980,8 @@ rTorrentStub.prototype.listResponse = function(data)
 		var torrent = {
 			msg: msg,
 			state: state,
-			name: name,
+			name: theRequestManager.torrentNames[hash] ?? name,
+			path_name: name,
 			size: size,
 			done: done,
 			downloaded: downloaded,
@@ -1867,7 +1990,10 @@ rTorrentStub.prototype.listResponse = function(data)
 			ul: ul,
 			dl: dl,
 			eta: eta,
-			label: label,
+			label: labelDisplay(label),
+			label_value: label,
+			label_id: id,
+			label_path: theRequestManager.labelPaths[id],
 			peers_actual: peers_actual,
 			peers_all: get_peers_all,
 			seeds_actual: seeds_actual,
@@ -1888,6 +2014,12 @@ rTorrentStub.prototype.listResponse = function(data)
 			seeds: seeds_actual + " (" + get_peers_all + ")",
 			peers: peers_actual + " (" + get_peers_all + ")"
 		};
+		const paths = theRequestManager.torrentPaths[hash];
+		if (paths) {
+			torrent.base_path = pathDisplay(paths.base);
+			torrent.save_path = pathDisplay(paths.save);
+			torrent.save_path_value = paths.save;
+		}
 		if (hasTrtHandlers)
 			theRequestManager.onResponse('trt', [null].concat(values), hash, torrent);
 		outTorrents[hash] = torrent;
@@ -1907,6 +2039,32 @@ rTorrentStub.prototype.logErrorMessages = function()
 		noty(this.faultString[i],"error");
 }
 
+function takeEarlyPost(early, key, body)
+{
+	const entry = early[key];
+	if (!entry) return;
+	delete early[key];
+	if (entry.body === body)
+		return entry.promise || entry.rawText;
+	if (entry.abort) {
+		try { entry.abort.abort(); } catch (e) {}
+	}
+}
+
+function prepareEarlyList(stub)
+{
+	const early = window.__earlyFetch;
+	if (!early || stub.action !== "list") return;
+	// The gateway may have changed since the inline script started the POST.
+	const url = "plugins/httprpc/action.php";
+	const httprpc = stub.method === "POST" && stub.mountPoint === url && stub.dataType === "json" &&
+		typeof stub.content === "string" && /^mode=list(?:&|$)/.test(stub.content);
+	if (!httprpc)
+		takeEarlyPost(early, "POST:" + url, null);
+	if (!httprpc || !stub.content.includes("&cid="))
+		return early.prepareList?.(httprpc ? stub.content : null);
+}
+
 if (typeof $ !== "undefined" && typeof $.ajaxTransport === "function")
 {
 	// Consume early-prefetched startup resources (getsettings.php, getplugins.php,
@@ -1922,23 +2080,7 @@ if (typeof $ !== "undefined" && typeof $.ajaxTransport === "function")
 			promise = early[baseUrl];
 			delete early[baseUrl];
 		} else if (options.type === "POST" && options.dataType === "json") {
-			if (baseUrl === "plugins/httprpc/action.php" && typeof options.data === "string" &&
-				options.data.indexOf("mode=list") === 0 && options.data.indexOf("&cid=") === -1) {
-				try {
-					sessionStorage.setItem("rutorrent_list_body", options.data);
-					localStorage.setItem("rutorrent_list_body", options.data);
-				} catch (e) {}
-			}
-			const key = "POST:" + baseUrl;
-			const entry = early[key];
-			if (entry) {
-				delete early[key];
-				if (entry.body === options.data) {
-					promise = entry.promise || entry.rawText;
-				} else if (entry.abort) {
-					try { entry.abort.abort(); } catch (e) {}
-				}
-			}
+			promise = takeEarlyPost(early, "POST:" + baseUrl, options.data);
 		}
 		if (!promise)
 			return;
@@ -1982,6 +2124,7 @@ var listXMLConverters = {
 function Ajax(URI, isASync, onComplete, onTimeout, onError, reqTimeout, partialData)
 {
 	var stub = URI instanceof rTorrentStub ? URI : new rTorrentStub(URI);
+	const rememberList = prepareEarlyList(stub);
 	// A failed request and a rejected list reach the error callback with the
 	// same arguments, including the daemon state named by X-rTorrent-State.
 	var reportError = function(jqXHR, status, textStatus, response)
@@ -2075,6 +2218,7 @@ function Ajax(URI, isASync, onComplete, onTimeout, onError, reqTimeout, partialD
 		if(!rejectedList)
 			stub.logErrorMessages();
 		if(!stub.isError()) {
+			if (rememberList && responseText) rememberList();
 			if (partialData) {
 				if (responseText instanceof Object && !(responseText instanceof XMLDocument)) {
 					// merge responses for this.hashes with previous partialData

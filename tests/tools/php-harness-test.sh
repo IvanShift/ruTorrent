@@ -471,6 +471,26 @@ printf '1\tplugins/erasedata/RemoveWithDataTest.php\000' > "$scratch/alone-timin
 }
 rm -rf -- "$fixture_dir"/Beside{One,Two,Three}Test.php "$scratch/tests/plugins/erasedata" "$scratch/alone" "$scratch/alone-timings"
 
+# A background worker must neither read the terminal nor stop on the
+# terminal's output policy. Give the runner its own controlling terminal.
+cat > "$fixture_dir/TerminalTest.php" <<'PHP'
+<?php
+if (stream_isatty(STDIN)) {
+    exit(1);
+}
+echo "ok - terminal fixture ran\n1 tests, 0 failures\n";
+PHP
+for jobs in 1 2; do
+    if ! (cd "$scratch" && PHP_TEST_JOBS="$jobs" timeout -k 2 20 script -qec \
+        'stty tostop && exec bash tests/php-test.sh' /dev/null </dev/null) > "$scratch/terminal.log" 2>&1 \
+        || ! grep -q '^ok - terminal fixture ran' "$scratch/terminal.log"; then
+        cat "$scratch/terminal.log" >&2
+        echo "the PHP runner failed on a terminal with tostop (jobs=$jobs)" >&2
+        exit 1
+    fi
+done
+rm -- "$fixture_dir/TerminalTest.php"
+
 # Bash makes background commands ignore SIGINT. A test interrupted by SIGINT
 # must stop, as it does in the sequential run, rather than carry on; the run
 # starts with default dispositions whatever this script's caller ignores.
@@ -489,6 +509,42 @@ if (cd "$scratch" && PHP_TEST_JOBS=2 timeout 60 env --default-signal=INT,QUIT ba
     exit 1
 fi
 rm -- "$fixture_dir/SignalsTest.php"
+
+# A descendant signals the runner once the private directory is populated.
+# Its lock witnesses termination even when the process has not been reaped.
+cat > "$fixture_dir/InterruptTest.php" <<'PHP'
+<?php
+$tmp = sys_get_temp_dir();
+if (!mkdir($tmp . '/locked') || !link(getenv('KEEP_FILE'), $tmp . '/locked/link')
+    || !chmod($tmp . '/locked', 0)) {
+    exit(1);
+}
+exec('trap "" TERM; exec 3>"$READY_FILE"; flock 3 && echo $$ >&3 && kill -INT "$RUNNER_PID" && exec sleep 30');
+PHP
+for jobs in 1 2; do
+    interrupt_tmp="$scratch/interrupt-$jobs"
+    mkdir -m 0700 "$interrupt_tmp"
+    echo keep > "$interrupt_tmp/keep"
+    chmod 0400 "$interrupt_tmp/keep"
+    code=0
+    (cd "$scratch" && TMPDIR="$interrupt_tmp" PHP_TEST_JOBS="$jobs" KEEP_FILE="$interrupt_tmp/keep" \
+        READY_FILE="$scratch/ready-$jobs" timeout -k 2 10 env --default-signal=INT,QUIT \
+        bash -c 'export RUNNER_PID=$$; exec bash tests/php-test.sh') > "$scratch/int-$jobs.log" 2>&1 || code=$?
+    descendant=stopped
+    if [ -s "$scratch/ready-$jobs" ] && ! flock -w 2 "$scratch/ready-$jobs" true; then
+        kill -KILL "$(<"$scratch/ready-$jobs")" 2>/dev/null || :
+        descendant=running
+    fi
+    if [ "$code" -ne 130 ] || [ "$descendant" = running ] || [ ! -s "$scratch/ready-$jobs" ] || [ "$(ls -A "$interrupt_tmp")" != keep ] \
+        || [ "$(stat -c %a "$interrupt_tmp/keep")" != 400 ]; then
+        cat "$scratch/int-$jobs.log" >&2
+        ls -lA "$interrupt_tmp" >&2
+        chmod u+rwx -- "$interrupt_tmp"/*/locked 2>/dev/null || :
+        echo "SIGINT cleanup failed (jobs=$jobs, exit $code, descendant $descendant)" >&2
+        exit 1
+    fi
+done
+rm -- "$fixture_dir/InterruptTest.php"
 
 for jobs in 0 -2 two 1.5 65; do
     if (cd "$scratch" && PHP_TEST_JOBS="$jobs" timeout 60 bash tests/php-test.sh) > "$scratch/jobs.log" 2>&1; then
@@ -1120,20 +1176,19 @@ mkdir "$scratch/tmp"
 for n in 1 2; do
 	cat > "$scratch/tests/plugins/Tmp${n}Test.php" <<'PHP'
 <?php
-require_once(__DIR__ . '/TestLib.php');
-$suite = new StrictTestSuite();
-$suite->test('private temporary directory', function () {
+require_once(__DIR__ . '/../php/TestCase.php');
+exit(testRunCases(['private temporary directory' => function () {
     $dir = sys_get_temp_dir();
-    strictAssertTrue(getenv('TMPDIR') === $dir, 'TMPDIR names the temporary directory');
-    strictAssertTrue(glob($dir . '/*') === [], 'it starts empty');
-    strictAssertTrue((fileperms($dir) & 0777) === 0700, 'only its owner may use it');
-    strictAssertTrue(shell_exec(escapeshellarg(PHP_BINARY) . ' -r "echo sys_get_temp_dir();"') === $dir,
+    testAssertTrue(getenv('TMPDIR') === $dir, 'TMPDIR names the temporary directory');
+    testAssertTrue(array_diff(scandir($dir), ['.', '..']) === [], 'it starts empty');
+    testAssertTrue((fileperms($dir) & 0777) === 0700, 'only its owner may use it');
+    testAssertTrue(shell_exec(escapeshellarg(PHP_BINARY) . ' -r "echo sys_get_temp_dir();"') === $dir,
         'a PHP the test starts inherits it');
     mkdir($dir . '/left');
+    file_put_contents($dir . '/left/child', 'remove me');
     chmod($dir . '/left', 0);
     echo "tmpdir=$dir\n";
-});
-exit($suite->run());
+}]));
 PHP
 done
 TMPDIR="$scratch/tmp" check_run 'each file has a private temporary directory' pass 'ok - private temporary directory'

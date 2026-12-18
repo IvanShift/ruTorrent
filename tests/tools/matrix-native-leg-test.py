@@ -151,21 +151,20 @@ os.execvp('cc', ['cc', *args[index+1:]])
         alias.symlink_to(directory, target_is_directory=True)
         with patch.object(runner, "compile_helpers", side_effect=RuntimeError("build-reached")), \
              patch.object(runner, "remove_owned_container"):
-            with self.assertRaisesRegex(RuntimeError, "58"):
+            with self.assertRaisesRegex(RuntimeError, "at most 54 bytes"):
                 runner.run_leg(alias, "local", "leg", os.getuid(), os.getgid())
 
     def test_parallel_local_tmp_keeps_room_for_the_per_file_directory(self):
         with tempfile.TemporaryDirectory(dir="/tmp") as short:
-            # 56 bytes fits the sequential 58 but not the parallel 54.
-            directory = Path(short) / ("p" * (56 - len(short) - len("//tmp")))
-            (directory / "tree").mkdir(parents=True)
-            self.assertEqual(56, len(os.fsencode(directory / "tmp")))
-            with patch.object(runner, "compile_helpers", side_effect=RuntimeError("build-reached")), \
-                 patch.object(runner, "remove_owned_container"):
-                with self.assertRaisesRegex(RuntimeError, "at most 54 bytes"):
-                    runner.run_leg(directory, "local", "leg", os.getuid(), os.getgid(), jobs=2)
-                with self.assertRaisesRegex(RuntimeError, "build-reached"):
-                    runner.run_leg(directory, "local", "leg", os.getuid(), os.getgid(), jobs=1)
+            for size, expected in ((54, "build-reached"), (55, "at most 54 bytes")):
+                directory = Path(short) / ("p" * (size - len(short) - len("//tmp")))
+                (directory / "tree").mkdir(parents=True)
+                self.assertEqual(size, len(os.fsencode(directory / "tmp")))
+                with patch.object(runner, "compile_helpers", side_effect=RuntimeError("build-reached")), \
+                     patch.object(runner, "remove_owned_container"):
+                    for jobs in (1, 2):
+                        with self.subTest(size=size, jobs=jobs), self.assertRaisesRegex(RuntimeError, expected):
+                            runner.run_leg(directory, "local", "leg", os.getuid(), os.getgid(), jobs=jobs)
 
     def test_full_suite_gets_jobs_and_a_durations_file_in_its_tmpdir(self):
         tree = self.root / "jobs"

@@ -28,7 +28,7 @@ function loadWebUI() {
   let code = readFileSync("../js/webui.js", { encoding: "utf-8" });
   code = code.replace(/\n\$\(document\)\.ready\(function\(\)\n\{[\s\S]*?\n\}\);\s*$/, "");
   const scriptEl = document.createElement("script");
-  scriptEl.textContent = code;
+  scriptEl.textContent = readFileSync("../js/plugins.js", "utf8") + "\n" + code;
   document.body.appendChild(scriptEl);
 }
 

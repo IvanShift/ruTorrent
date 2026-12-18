@@ -382,6 +382,39 @@ describe("theWebUI ingestion, status icon cache, view sizes, settings, and resiz
     }
   });
 
+  it("uses a zero statistic and otherwise sums only enabled rows", () => {
+    const ui = window.theWebUI;
+    const origCatList = ui.categoryList;
+    const table = {
+      viewRows: 2, rows: 4,
+      getColById: id => id === "size" ? 0 : -1,
+      rowIDs: ["a", "b", "disabled", "gone"],
+      rowdata: {
+        a: { enabled: true, data: [100] },
+        b: { enabled: true, data: ["55"] },
+        disabled: { enabled: false, data: [200] },
+      },
+    };
+    const getTable = jest.spyOn(ui, "getTable").mockReturnValue(table);
+    const selected = new Set(["first"]);
+    const statistic = { lookup: jest.fn(() => ({ size: 0 })) };
+    const size = () => {
+      ui.updateViewRows(table);
+      return document.getElementById("viewrows_size").textContent;
+    };
+    try {
+      ui.categoryList = { statistic, selection: { activeLabelIds: { panel: selected } } };
+      expect(size()).toBe("0 B");
+      selected.add("second");
+      expect(size()).toBe("155 B");
+      ui.categoryList = null;
+      expect(size()).toBe("155 B");
+    } finally {
+      getTable.mockRestore();
+      ui.categoryList = origCatList;
+    }
+  });
+
   it("calls filterByLabel during addTorrents() when a selection is active on firstLoad", async () => {
     const stat = CategoryListStatistic.from("pview", [], {
       pstate: [(_, t) => [t.done === 1000 ? "com" : "dls"]],

@@ -51,10 +51,15 @@ class Requests
         return false;
     }
 
+    public static function hasAjaxHeader()
+    {
+        return isset($_SERVER['HTTP_X_REQUESTED_WITH'])
+            && strtolower($_SERVER['HTTP_X_REQUESTED_WITH']) === 'xmlhttprequest';
+    }
+
     public static function isSameOriginAjaxRequest()
     {
-        if (!isset($_SERVER['HTTP_X_REQUESTED_WITH'])
-            || $_SERVER['HTTP_X_REQUESTED_WITH'] !== 'XMLHttpRequest'
+        if (!self::hasAjaxHeader()
             || (isset($_SERVER['HTTP_SEC_FETCH_SITE'])
                 && $_SERVER['HTTP_SEC_FETCH_SITE'] !== 'same-origin')) {
             return false;
@@ -125,12 +130,11 @@ class Requests
             // Browser actions, including opaque origins, never use this exception.
             $rpc2Script = realpath(dirname(__DIR__, 2) . '/rpc2.php');
             $httprpcScript = realpath(dirname(__DIR__, 2) . '/plugins/httprpc/action.php');
-            if (!isset($_SERVER['HTTP_ORIGIN']) && !isset($_SERVER['HTTP_REFERER'])
-                && !isset($_SERVER['HTTP_SEC_FETCH_SITE'])
+            if (!self::hasBrowserHeaders()
                 && (($httprpcScript !== false && isset($_SERVER['SCRIPT_FILENAME'])
                     && realpath($_SERVER['SCRIPT_FILENAME']) === $httprpcScript)
                     || ($rpc2Script !== false
-                        && (($_SERVER['RUTORRENT_XMLRPC_ENDPOINT'] ?? null) === 'on')
+                        && self::isRpc2Enabled()
                         && isset($_SERVER['SCRIPT_FILENAME'])
                         && realpath($_SERVER['SCRIPT_FILENAME']) === $rpc2Script))) {
                 return;
@@ -141,6 +145,23 @@ class Requests
             die('Forbidden');
         }
     }
+
+    public static function isRpc2OperatorLocation()
+    {
+        return ($_SERVER['RUTORRENT_XMLRPC_ENDPOINT'] ?? null) === 'on';
+    }
+
+    public static function isRpc2Enabled()
+    {
+        global $XMLRPCEndpointOwnURL;
+        return self::isRpc2OperatorLocation() || ($XMLRPCEndpointOwnURL ?? false) === true;
+    }
+
+    public static function hasBrowserHeaders()
+    {
+        return isset($_SERVER['HTTP_ORIGIN']) || isset($_SERVER['HTTP_REFERER']) || isset($_SERVER['HTTP_SEC_FETCH_SITE']);
+    }
+
     /** Origin takes precedence over Referer, even when it is opaque. */
     public static function isFromThisSite()
     {

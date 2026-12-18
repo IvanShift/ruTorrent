@@ -87,6 +87,7 @@ class RequestsCSRFTest extends TestCase
         );
     }
 
+    // With the optional own URL disabled, only the operator location is open.
     public function testHeaderlessRpc2ClientUsesOnlyServerOwnedEndpointMarker()
     {
         $this->assertEquals('ALLOW', $this->probe([
@@ -106,6 +107,38 @@ class RequestsCSRFTest extends TestCase
             'RUTORRENT_XMLRPC_ENDPOINT' => 'on',
             'HTTP_SEC_FETCH_SITE' => 'cross-site',
         ]), 'browser Fetch Metadata closes the raw-client exception');
+    }
+
+    public function testOnlyAnExplicitlyEnabledRpc2ScriptMayServeItsOwnHeaderlessClients()
+    {
+        $script = ['SCRIPT_FILENAME' => __DIR__ . '/../../rpc2.php'];
+        $this->assertEquals(
+            'ALLOW',
+            $this->probe($script, [], true, false, [], false, true),
+            'the endpoint checks its own credentials separately',
+        );
+        $this->assertEquals(
+            'Forbidden',
+            $this->probe($script, [], true, false, [], false, 'true'),
+            'only a boolean true enables the endpoint',
+        );
+        $this->assertEquals(
+            'Forbidden',
+            $this->probe($script + ['RUTORRENT_XMLRPC_ENDPOINT' => 'off']),
+            'the operator location requires the exact on marker',
+        );
+        foreach ([
+            ['HTTP_ORIGIN' => 'null'],
+            ['HTTP_REFERER' => 'https://foreign.test/'],
+            ['HTTP_SEC_FETCH_SITE' => 'cross-site'],
+            ['SCRIPT_FILENAME' => __DIR__ . '/../../plugins/loginmgr/action.php'],
+        ] as $changes) {
+            $this->assertEquals(
+                'Forbidden',
+                $this->probe($changes + $script, [], true, false, [], false, true),
+                'enabling the URL cannot exempt a browser or another script',
+            );
+        }
     }
 
     public function testRpc2MarkerOnAnotherPhpScriptCannotGrantRawClientException()
@@ -479,7 +512,7 @@ class RequestsCSRFTest extends TestCase
         }
     }
 
-    private function probe($changes, $origins = [], $enabled = true, $requirePost = false, $trusted = [], $ajax = false)
+    private function probe($changes, $origins = [], $enabled = true, $requirePost = false, $trusted = [], $ajax = false, $ownURL = false)
     {
         $server = array_merge([
             'REQUEST_METHOD' => 'POST',
@@ -488,6 +521,7 @@ class RequestsCSRFTest extends TestCase
             'SCRIPT_NAME' => '/plugins/loginmgr/action.php',
         ], $changes);
         $code = '$_SERVER = json_decode(getenv("CSRF_TEST_SERVER"), true);'
+            . '$XMLRPCEndpointOwnURL = json_decode(getenv("CSRF_TEST_OWN_URL"));'
             . '$enableCSRFCheck = getenv("CSRF_TEST_ENABLED") === "1";'
             . '$enabledOrigins = json_decode(getenv("CSRF_TEST_ORIGINS"), true);'
             . '$trustedOrigins = json_decode(getenv("CSRF_TEST_TRUSTED"), true);'
@@ -495,6 +529,7 @@ class RequestsCSRFTest extends TestCase
             . 'require ' . var_export(__DIR__ . '/../../php/utility/requests.php', true) . ';'
             . 'if (getenv("CSRF_TEST_AJAX") === "1") { echo Requests::isSameOriginAjaxRequest() ? "ALLOW" : "Forbidden"; } else { Requests::makeCSRFCheck(); if (getenv("CSRF_TEST_REQUIRE_POST") === "1") Requests::requirePost(); echo "ALLOW"; }';
         $environment = [
+            'CSRF_TEST_OWN_URL' => json_encode($ownURL),
             'CSRF_TEST_SERVER' => json_encode($server),
             'CSRF_TEST_ORIGINS' => json_encode($origins),
             'CSRF_TEST_TRUSTED' => json_encode($trusted),

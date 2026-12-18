@@ -383,7 +383,9 @@ var theUILang = {
   vulnerableRTorrentVersion:
     "rTorrent-versjonen du brukar har kjende sårbarheiter. Oppgrader til den nyaste versjonen. Viss ein trackar krev at du brukar ein bestemd versjon, be dei som driv han om å sjå på den lange lista over tryggleiksrettingar frå dei siste månadene.",
   rpcGatewayConflict:
-    "More than one RPC gateway plugin is enabled, so each one answers a different part of this page. Enable exactly one of them in conf/plugins.ini",
+    "Fleire programtillegg for RPC-gatewayar er slått på, så dei svarar på førespurnader frå kvar sin del av sida. La berre eitt av dei vere slått på i conf/plugins.ini.",
+  rpcGatewayMissing:
+    "Ingen RPC-gateway er tilgjengeleg. Slå på eitt programtillegg for ein RPC-gateway i conf/plugins.ini for å bruke alle funksjonane.",
   doRandomizeHash: "Gjer info-hashar tilfeldige for kryss-seeding",
   Recreate_files: "Lag filer på nytt",
   Address: "Adresse",

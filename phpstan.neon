@@ -6,9 +6,9 @@ parameters:
 		- php
 		- plugins
 		- tests
-		# The only PHP outside php/ and plugins/, and the home of the
-		# Requirements class the tests under tests/php exercise.
+		# Root entry points also define Requirements and the RPC log helper.
 		- env_check.php
+		- rpc2.php
 		# Snoopy is a .php file in all but name, and PHPStan only walks
 		# .php when it scans a directory, so it is named here explicitly.
 		- php/Snoopy.class.inc

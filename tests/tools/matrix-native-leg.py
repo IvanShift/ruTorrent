@@ -38,10 +38,8 @@ JIT_CHECK = ('if (empty(opcache_get_status(false)["jit"]["on"])) { '
 # A parallel php-test.sh keeps its per-file durations here, in the leg's
 # TMPDIR; run_leg carries them to and from the file named by --timings.
 TIMINGS_NAME = "php-test-timings"
-# The 49-byte socket suffix of SCGITransportFixture leaves TMPDIR 58 of the
-# 107 bytes of sun_path; a parallel php-test.sh adds a 4-byte subdirectory.
-SOCKET_TMPDIR_BUDGET = 58
-PARALLEL_TMPDIR_SUFFIX = 4
+# Reserve SCGITransportFixture's socket suffix and php-test.sh's per-file /XXX.
+SOCKET_TMPDIR_BUDGET = 107 - 49 - 4
 
 
 def docker_run(name, image, uid, gid, mounts, command, *, owner, local=False, groups=()):
@@ -149,9 +147,8 @@ def run_leg(directory, leg, name, uid, gid, test_files=(), owner=None, jobs=1, t
     owner = uuid.uuid4().hex if owner is None else owner
     directory = Path(directory).resolve(strict=True)
     tree, temporary = directory / "tree", directory / "tmp"
-    budget = SOCKET_TMPDIR_BUDGET - (PARALLEL_TMPDIR_SUFFIX if jobs > 1 else 0)
-    if leg == "local" and len(os.fsencode(temporary)) > budget:
-        raise RuntimeError("resolved local TMPDIR must be at most " + str(budget) + " bytes: "
+    if leg == "local" and len(os.fsencode(temporary)) > SOCKET_TMPDIR_BUDGET:
+        raise RuntimeError("resolved local TMPDIR must be at most " + str(SOCKET_TMPDIR_BUDGET) + " bytes: "
                            + str(temporary))
     if temporary.is_symlink():
         raise RuntimeError("matrix TMPDIR must be a physical private directory")

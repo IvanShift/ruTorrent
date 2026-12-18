@@ -37,6 +37,7 @@ function getPluginInfo($name, $permissions)
         'rtorrent.version.readable' => '0.8.2',
         'plugin.may_be_shutdowned' => 1,
         'plugin.may_be_launched' => 1,
+        'plugin.gateway' => false,
         'plugin.runlevel' => 10.0,
         'plugin.description' => '',
         'plugin.author' => 'unknown',
@@ -161,6 +162,7 @@ if ($do_diagnostic && (PHP_VERSION_ID < 80000)) {
 // 0.16.27, as (major << 16) + (minor << 8) + patch, like iVersion.
 $rtorrentFirstSafeVersion = 0x101B;
 
+$rpcGateways = [];
 if ($handle = opendir('../plugins')) {
     ignore_user_abort(true);
     set_time_limit(0);
@@ -252,11 +254,7 @@ if ($handle = opendir('../plugins')) {
                 }
             }
         }
-        $plg = FileUtil::getConfFile('plugins.ini');
-        if (!$plg) {
-            $plg = "../conf/plugins.ini";
-        }
-        $permissions = parse_ini_file($plg, true);
+        $permissions = PluginGate::permissions($rootPath);
         $init = [];
         $names = [];
         $disabled = [];
@@ -267,10 +265,7 @@ if ($handle = opendir('../plugins')) {
         $phpIVersion = explode('.', $phpVersion);
         $phpIVersion = (intval($phpIVersion[0]) << 16) + (intval($phpIVersion[1]) << 8) + intval($phpIVersion[2]);
 
-        $userPermissions = [ "__hash__" => "plugins.dat" ];
-        $cache = new rCache();
-        $cache->get($userPermissions);
-
+        $userPermissions = null;
         $cantBeShutdowned = 0x0080;
         $canBeLaunched = 0x0100;
         $disabledByUser = 0x8000;
@@ -279,15 +274,12 @@ if ($handle = opendir('../plugins')) {
 
         while (false !== ($file = readdir($handle))) {
             if ($file != "." && $file != ".." && is_dir('../plugins/' . $file)) {
-                if (!array_key_exists($file, $userPermissions)) {
-                    $userPermissions[$file] = (bool) getFlag($permissions, $file, "enabledByDefault");
-                }
                 $info = getPluginInfo($file, $permissions);
                 if ($info) {
-                    if ($info["plugin.may_be_launched"]
-                        && getFlag($permissions, $file, "enabled") == "user-defined") {
+                    $launch = PluginGate::userChoice($file, $permissions, $info['plugin.may_be_launched'], $userPermissions);
+                    if ($launch !== null) {
                         $info["perms"] |= $canBeLaunched;
-                        if (!$userPermissions[$file]) {
+                        if (!$launch) {
                             $info["perms"] |= $disabledByUser;
                             $disabled[$file] = $info;
                             $info = false;
@@ -297,6 +289,12 @@ if ($handle = opendir('../plugins')) {
                     }
                 }
                 if ($info !== false) {
+                    // A gateway's init.js can replace both the mount point and readers.
+                    if ($info['plugin.gateway'] && RPCGateways::action($file, null, $gatewayError) === null) {
+                        FileUtil::toLog($gatewayError);
+                        $disabled[$file] = $info;
+                        continue;
+                    }
                     if (!$theSettings->linkExist && $info["rtorrent.need"]) {
                         $disabled[$file] = $info;
                         continue;
@@ -461,6 +459,9 @@ if ($handle = opendir('../plugins')) {
             } else {
                 $theSettings->registerPlugin($plugin["name"], $pInfo["perms"]);
             }
+            if ($pInfo['plugin.gateway'] && $theSettings->isPluginRegistered($plugin['name'])) {
+                $rpcGateways[] = $plugin['name'];
+            }
             if ($plugin["js"]) {
                 $js = file_get_contents($plugin["js"]);
                 if ($theSettings->isPluginRegistered($plugin["name"])) {
@@ -485,12 +486,25 @@ if ($handle = opendir('../plugins')) {
     }
     closedir($handle);
 
-    // Each gateway's init.js points the page at itself, so with two enabled
-    // the page is split between them. Said on every load until one is off.
-    $gateways = RPCGateways::enabled();
-    if (count($gateways) > 1) {
-        FileUtil::toLog(RPCGateways::conflictMessage($gateways));
-        $jResult .= "theWebUI.reportRPCGatewayConflict(" . json_encode($gateways) . ");\n";
+    // Only route the page to a plugin that passed its requirements and
+    // registered. Emit the URL before any plugin's JavaScript can use it.
+    if (count($rpcGateways) === 1) {
+        if ($rpcGateways[0] !== 'httprpc') {
+            $url = 'plugins/' . rawurlencode($rpcGateways[0]) . '/action.php';
+            $jResult = 'theURLs.GatewayMountPoint = ' . JSON::jsValue($url) . ";\n" . $jResult;
+        }
+    } elseif (PluginGate::isDisabled('httprpc') || RPCGateways::action('httprpc') === null) {
+        // Turning off the UI plugin alone leaves the server modes available.
+        $jResult = "theURLs.GatewayMountPoint = null;\n" . $jResult;
+        if (!$rpcGateways) {
+            FileUtil::toLog('No RPC gateway is available. Check conf/plugins.ini and the gateway action.php.');
+            $jResult .= "noty(theUILang.rpcGatewayMissing,'error');\n";
+        }
+    }
+    if (count($rpcGateways) > 1) {
+        sort($rpcGateways, SORT_STRING);
+        FileUtil::toLog(RPCGateways::conflictMessage($rpcGateways));
+        $jResult .= "theWebUI.reportRPCGatewayConflict(" . json_encode($rpcGateways) . ");\n";
     }
 }
 

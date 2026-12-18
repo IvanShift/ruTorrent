@@ -56,7 +56,8 @@ mkdir -p "$base" || exit 1
 base="$(cd "$base" && pwd -P)" || exit 1
 marker="${base}/last-green"
 prod_image="${RUTORRENT_MATRIX_PROD_IMAGE:-ivanshift/rutorrent:latest}"
-tmpdir_budget=58  # 58 + the 49-byte socket suffix fits the 107-byte sun_path limit.
+# Both runner modes add /XXX per file before the fixture's socket suffix.
+tmpdir_budget=$((107 - 49 - 4))
 # Four suite legs run side by side, so 6 files per leg keep 24 PHP processes
 # and their fixtures within this machine's 24 cores.
 php_jobs="${MATRIX_PHP_JOBS:-6}"
@@ -183,8 +184,6 @@ if ! [[ "$php_jobs" =~ ^[1-9][0-9]?$ ]] || [ "$php_jobs" -gt 64 ]; then
     echo "matrix.sh: MATRIX_PHP_JOBS must be an integer from 1 to 64, not '$php_jobs'" >&2
     exit 2
 fi
-# In parallel, php-test.sh runs each file under TMPDIR/XXX: 4 bytes more.
-[ "$php_jobs" -eq 1 ] || tmpdir_budget=$((tmpdir_budget - 4))
 legs=("$@")
 record_green=0
 if [ "${#legs[@]}" -eq 0 ]; then

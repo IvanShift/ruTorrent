@@ -2440,7 +2440,8 @@ final class ErasedataCollector
         if ($owners === false) {
             return(null);
         }
-        $force = $manifest['force'] === 2 && $this->enableForceDeletion && !empty($manifest['multi']);
+        $requested = $manifest['force'] === 2;
+        $force = $requested && $this->enableForceDeletion && !empty($manifest['multi']);
         // ErasedataManifestCodec owns the base-directory rule via keep_base.
         $ownDir = !empty($manifest['multi']) && empty($manifest['keep_base']);
         $intent = $force ? $this->readDirectoryIntent($item) : null;
@@ -2454,6 +2455,7 @@ final class ErasedataCollector
         return([
             'claimed' => $owners['claimed'],
             'force' => $force && !$sharedBase && !$narrowed,
+            'force_disabled' => $requested && !$force && $ownDir,
             'narrowed' => $narrowed,
             'shared_base' => $sharedBase,
             'own_dir' => $ownDir,
@@ -2692,7 +2694,7 @@ final class ErasedataCollector
                 . ' escaped spelling, so no file is deleted; remove the payload by hand, then this manifest';
         } else {
             $line = 'erasedata: unsafe-path ' . basename($item)
-                . ' retained; listed parent changed or is not a directory within the base';
+                . ' retained; cannot verify the listed parent or a private capture within the base';
         }
         $handle = @fopen($marker, 'xb');
         if (is_resource($handle)) {
@@ -3140,7 +3142,31 @@ final class ErasedataCollector
         return(true);
     }
 
-    private function deleteBoundFile($logical, $bound, $item, $ownedPaths)
+    // A bridge left by an interrupted capture names a private entry. Only
+    // the existing signed capture for this item can resume through that link.
+    private function contributionState($bound, $entry, $item, $expected)
+    {
+        if (erasedataContributionFile($entry) === $expected) {
+            return 'match';
+        }
+        $roots = erasedataCapturedEntryRoots($bound, $item, $this->filesystem);
+        if ($roots === []) {
+            return 'changed';
+        }
+        if (!is_array($roots) || count($roots) !== 1 || empty($entry['is_link'])) {
+            return 'unresolved';
+        }
+        $info = erasedataCapturedEntryRootInfo($roots[0], $bound, $item, $this->filesystem);
+        if (!is_array($info) || !erasedataCapturedEntryBridgeMatches($bound, $info['entry'], $this->filesystem)) {
+            return 'unresolved';
+        }
+        $captured = $this->filesystem->entryIdentity($info['entry']);
+        return ($captured === false || erasedataContributionFile($captured) === $expected) ? 'match' : 'unresolved';
+    }
+
+    // Null is a terminal keep of a replaced contribution. A failed capture
+    // still returns false, so it remains queued under its original binding.
+    private function deleteBoundFile($logical, $bound, $item, $ownedPaths, $expectedFile)
     {
         $entry = $this->filesystem->entryIdentity($bound);
         $publicEntry = $this->filesystem->entryIdentity($logical);
@@ -3160,6 +3186,16 @@ final class ErasedataCollector
             }
             $this->log('FAIL resume captured file ' . $logical);
             return(false);
+        }
+        if ($expectedFile !== null) {
+            $state = $this->contributionState($bound, $entry, $item, $expectedFile);
+            if ($state === 'changed') {
+                return(null);
+            }
+            if ($state === 'unresolved') {
+                $this->logUnsafeManifestPath($item);
+                return(false);
+            }
         }
         if (erasedataPathTouchesOwnedPaths($logical, $ownedPaths)
             || erasedataPathTouchesOwnedPaths($bound, $ownedPaths)) {
@@ -3214,7 +3250,9 @@ final class ErasedataCollector
         $complete = true;
         $force_delete = $shared['force'];
         $is_multi = !empty($manifest['multi']);
-        $base_path = $manifest['base'];
+        $bindings = $manifest['contributions'] ?? [];
+        $base_path = $bindings ? rtrim($manifest['base'], '/') : $manifest['base'];
+        $keptContributions = [];
         $files = $manifest['files'];
         $this->claimedFiles = $shared['claimed'];
         $this->keptFiles = [];
@@ -3280,7 +3318,22 @@ final class ErasedataCollector
             }
         }
         if (!$force_delete || !$is_multi) {
-            foreach ($files as $file) {
+            foreach ($files as $index => $file) {
+                $binding = $bindings[$index] ?? null;
+                if ($binding !== null) {
+                    $directory = erasedataContributionDirectory($manifest, $this->filesystem, $unresolved);
+                    $identity = erasedataContributionParent($file, $directory, $this->filesystem, $unresolved);
+                    if ($unresolved) {
+                        // A temporary lookup failure can hide our own unfinished capture.
+                        $this->logUnsafeManifestPath($item);
+                        $complete = false;
+                        continue;
+                    }
+                    if ($binding['parent'] !== $identity) {
+                        $keptContributions[] = $file;
+                        continue;
+                    }
+                }
                 if ($is_multi) {
                     $dir = $base_path;
                     $relative = substr($file, strlen($base_path) + 1);
@@ -3329,7 +3382,10 @@ final class ErasedataCollector
                     }
                     $bound = $parent['path'];
                 }
-                if (!$this->deleteBoundFile($file, $bound, $item, $ownedPaths)) {
+                $deleted = $this->deleteBoundFile($file, $bound, $item, $ownedPaths, $binding['file'] ?? null);
+                if ($deleted === null) {
+                    $keptContributions[] = $file;
+                } elseif (!$deleted) {
                     $complete = false;
                     // Later directory probes reset the shared operation context.
                     // Preserve the first actual refusal at this failure boundary.
@@ -3367,7 +3423,28 @@ final class ErasedataCollector
                     $this->filesystem->closeDirectoryReference($parent['reference']);
                 }
             } else {
-                $dirs = array_unique($dirs);
+                // A replaced tree is no longer ours to clean up, even if a
+                // daemon path also contributed one of its empty parents.
+                $preserve = [];
+                $pending = $keptContributions ? $this->readDirectoryIntent($item) : null;
+                $resume = $pending['logical'] ?? null;
+                foreach ($keptContributions as $key => $file) {
+                    $parents = [];
+                    for ($dir = dirname($file); $dir !== $base_path && $dir !== '/'; $dir = dirname($dir)) {
+                        $parents[$dir] = true;
+                    }
+                    if ($resume !== null && ($resume === $base_path || isset($parents[$resume]))) {
+                        // This job already captured the directory. Resume through
+                        // the bound intent checks before cleaning its ancestors.
+                        unset($keptContributions[$key]);
+                        for ($dir = $resume; $dir !== $base_path; $dir = dirname($dir)) {
+                            $dirs[] = $dir;
+                        }
+                    } else {
+                        $preserve += $parents;
+                    }
+                }
+                $dirs = array_diff(array_unique($dirs), array_keys($preserve));
                 usort($dirs, "sortByLevel");
                 foreach ($dirs as $dir) {
                     $parent = $baseState === 'pinned'
@@ -3404,7 +3481,9 @@ final class ErasedataCollector
                         $this->filesystem->closeDirectoryReference($parent['reference']);
                     }
                 }
-                if (empty($shared['own_dir'])) {
+                if ($keptContributions) {
+                    $this->log('Kept dir ' . $base_path . ' after a changed plugin file');
+                } elseif (empty($shared['own_dir'])) {
                     $this->log('Kept dir ' . $base_path . ', not a directory of its own');
                 } elseif ($baseState === 'unsafe') {
                     $this->logUnsafeManifestPath($item);
@@ -3435,7 +3514,15 @@ final class ErasedataCollector
         if (is_array($baseReference)) {
             $this->filesystem->closeDirectoryReference($baseReference);
         }
+        if ($complete && $bindings && $this->readDirectoryIntent($item) !== null) {
+            $this->logUnsafeManifestPath($item, 'directory-intent-unresolved');
+            $complete = false;
+        }
         if ($complete) {
+            if ($keptContributions) {
+                FileUtil::toLog('erasedata: kept ' . count($keptContributions) . ' plugin file(s) for ' . $manifest['hash']
+                    . ' reason=contribution-identity-changed');
+            }
             $this->reportSharedFiles($manifest['hash'], $shared);
         }
         $this->claimedFiles = $this->keptFiles = [];
@@ -3625,6 +3712,12 @@ final class ErasedataCollector
             $ret = $complete && $this->filesystem->unlinkCapturedEntry($path, $stat, 'manifest-consumption');
         }
         @fclose($handle);
+        // Only a pending list can repeat the fallback. Native recovery after
+        // a successful rename handles the terminal record without this pass.
+        if ($shared['force_disabled'] && ($this->nativeIntent !== null ? $renamed : $ret)) {
+            FileUtil::toLog('erasedata: Delete Path of ' . $hash
+                . ' used file-by-file removal reason=contribution-force-disabled');
+        }
         if ($ret) {
             $this->clearUnsafeManifestReports($path);
         }

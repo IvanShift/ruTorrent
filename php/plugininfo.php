@@ -39,6 +39,8 @@ final class PluginInfo
             $value = addcslashes(trim($fields[1]), "\\'\"\n\r\t");
             if (in_array($field, $strings, true)) {
                 $info[$field] = $value;
+            } elseif ($field === 'plugin.gateway') {
+                $info[$field] = in_array(strtolower($value), ['yes', 'true', '1'], true);
             } elseif (in_array($field, $integers, true)) {
                 $info[$field] = intval($value);
             } elseif (in_array($field, $floats, true)) {

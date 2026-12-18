@@ -1,4 +1,7 @@
 import { readFileSync } from "fs";
+import { runInlineClassicScripts } from "./startup-document";
+
+runInlineClassicScripts();
 
 // The add dialog sends its two forms with fetch() and asks php/addtorrent.php
 // for every item's result as json (json_results), so an upload needs no frame:

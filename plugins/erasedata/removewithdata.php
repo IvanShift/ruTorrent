@@ -3535,6 +3535,152 @@ if (!function_exists('erasedataAcquireRemovalCapability')) {
     }
 }
 
+// A plugin may name only files of a multi-file download in its own directory.
+// Links above that directory are common. Its own entry must be a directory.
+function erasedataContributionDirectory($paths, ErasedataFilesystemOps $filesystem, &$unresolved = null)
+{
+    $unresolved = $paths === false;
+    if (empty($paths['multi']) || !ErasedataManifestCodec::isOwnDirectory($paths['name'] ?? null, $paths['base'])) {
+        return(null);
+    }
+    $base = rtrim($paths['base'], '/');
+    $entry = $filesystem->entryIdentity($base);
+    if (empty($entry['is_dir'])) {
+        $unresolved = $entry === false && ($filesystem->pathIdentity($base)['exists'] ?? true);
+        return(null);
+    }
+    // The name and its resolved target must still be that same directory.
+    $identity = erasedataIdentityDeviceAndInode($entry);
+    $real = $filesystem->pathIdentity($base);
+    if (empty($real['exists']) || $identity !== erasedataIdentityDeviceAndInode($real['lstat'])
+        || $identity !== erasedataIdentityDeviceAndInode($real['stat'])) {
+        $unresolved = true;
+        return(null);
+    }
+    return(['base' => $base, 'real_base' => $real['path'], 'name' => $paths['name'], 'identity' => $identity]);
+}
+
+function erasedataReportSkippedPluginFiles($hash, $reason)
+{
+    FileUtil::toLog('erasedata: skipped plugin files for ' . $hash . ' reason=' . $reason);
+}
+
+// Ask before taking the queue locks. A hook can call back into ruTorrent.
+// Only a fresh removal may add files, never a retry of a bound manifest.
+function erasedataProposedFiles(array $hashes, $native, ErasedataFilesystemOps $filesystem)
+{
+    $event = 'EraseDataFiles';
+    if (!method_exists('rTorrentSettings', 'pushEventWithSource') || empty(rTorrentSettings::get()->hooks[$event])) {
+        return([]);
+    }
+    $proposed = [];
+    foreach ($hashes as $hash) {
+        $incarnation = $native ? erasedataNativeIncarnation($hash) : null;
+        $directory = erasedataContributionDirectory(erasedataCollectPaths($hash), $filesystem, $unresolved);
+        if ($directory === null) {
+            if ($unresolved) {
+                erasedataReportSkippedPluginFiles($hash, 'contribution-directory-unresolved');
+            }
+            continue;
+        }
+        if ($incarnation === false) {
+            erasedataReportSkippedPluginFiles($hash, 'contribution-incarnation-unknown');
+            continue;
+        }
+        $files = [];
+        $plugin = null;
+        try {
+            rTorrentSettings::get()->pushEventWithSource($event, [
+                'hash' => $hash,
+                'base' => $directory['base'],
+                'real_base' => $directory['real_base'],
+                'name' => $directory['name'],
+                'files' => &$files,
+            ], $plugin);
+        } catch (Throwable $error) {
+            $plugin = is_string($plugin) && preg_match('/^[-a-zA-Z0-9_]{1,255}$/D', $plugin) ? $plugin : 'unknown';
+            // PHP appends the source path after a NUL in anonymous class names.
+            $class = function_exists('get_class') ? get_class($error) : 'unknown';
+            erasedataReportSkippedPluginFiles($hash, 'contribution-hook-failed plugin=' . $plugin
+                . ' exception=' . substr(explode("\0", $class, 2)[0], 0, 255));
+            continue;
+        }
+        if (!is_array($files)) {
+            erasedataReportSkippedPluginFiles($hash, 'contribution-invalid-response');
+        } elseif ($files) {
+            $proposed[$hash] = [$directory, $incarnation, $files];
+        }
+    }
+    return($proposed);
+}
+
+// A later collector must recognize the admitted directory chain even when
+// the same file is moved into a replacement directory. Keep raw path bytes
+// outside JSON and use the filesystem's stable device/inode representation.
+function erasedataContributionParent($file, $directory, ErasedataFilesystemOps $filesystem, &$unresolved = null)
+{
+    if ($directory === null) {
+        return(false);
+    }
+    $identities = [$directory['identity']];
+    for ($dir = dirname($file); $dir !== $directory['base']; $dir = dirname($dir)) {
+        $entry = $filesystem->entryIdentity($dir);
+        if ($dir === '/' || empty($entry['is_dir'])) {
+            $unresolved = $entry === false && ($filesystem->pathIdentity($dir)['exists'] ?? true);
+            return(false);
+        }
+        $identities[] = erasedataIdentityDeviceAndInode($entry);
+    }
+    return(hash('sha256', $directory['real_base'] . "\0" . $file . "\0" . json_encode($identities)));
+}
+
+function erasedataContributionFile($entry)
+{
+    return(!empty($entry['is_file']) ? hash('sha256', json_encode([
+        erasedataEntryIdentityParts($entry), (string) $entry['size'], (string) $entry['mtime'],
+    ])) : false);
+}
+
+// Recheck the download and its directory at staging. Accepted paths go into
+// the same rename preflight, journal and native digest as the daemon's files.
+function erasedataAddContributedFiles($hash, array &$paths, $incarnation, array $proposal, ErasedataFilesystemOps $filesystem)
+{
+    [$directory, $expected, $files] = $proposal;
+    if ($incarnation !== $expected || $directory !== erasedataContributionDirectory($paths, $filesystem)) {
+        erasedataReportSkippedPluginFiles($hash, 'contribution-owner-changed');
+        return;
+    }
+    $seen = array_fill_keys($paths['files'], true);
+    $refused = 0;
+    foreach ($files as $file) {
+        if (!ErasedataManifestCodec::isStrictlyUnderBase($file, $directory['base'])) {
+            ++$refused;
+            continue;
+        }
+        if (isset($seen[$file])) {
+            continue;
+        }
+        $physical = $directory['real_base'] . substr($file, strlen($directory['base']));
+        if (!ErasedataFilesystemOps::payloadDirectoryTrusted(dirname($physical))
+            || !ErasedataFilesystemOps::payloadFileTrusted($physical)) {
+            ++$refused;
+            continue;
+        }
+        $parent = erasedataContributionParent($file, $directory, $filesystem);
+        $identity = erasedataContributionFile($filesystem->entryIdentity($physical));
+        if ($parent === false || $identity === false) {
+            ++$refused;
+            continue;
+        }
+        $paths['contributions'][count($paths['files'])] = ['parent' => $parent, 'file' => $identity];
+        $paths['files'][] = $file;
+        $seen[$file] = true;
+    }
+    if ($refused) {
+        FileUtil::toLog('erasedata: skipped ' . $refused . ' plugin file(s) for ' . $hash . ' reason=invalid-contributed-file');
+    }
+}
+
 if (!function_exists('erasedataRemovalAdmissionRun')) {
     // Probe all actual parents a captured payload/manifest may restore into,
     // through the shared ErasedataFilesystemOps::preflightParents() rule.
@@ -3637,6 +3783,9 @@ if (!function_exists('erasedataRemovalAdmissionRun')) {
             );
             return(false);
         }
+
+        $proposed = $force === 1
+            ? erasedataProposedFiles($accepted, $nativeCapability === 'available', $filesystem) : [];
 
         // (2) Sorted per-hash locks first, then the state lock.
         $locks = erasedataLockObligations($listPath, $accepted);
@@ -4016,6 +4165,9 @@ if (!function_exists('erasedataRemovalAdmissionRun')) {
                     // with nothing left to identify it.
                     $failure = ['paths', $hash];
                     break;
+                }
+                if (isset($proposed[$hash])) {
+                    erasedataAddContributedFiles($hash, $paths, $incarnation, $proposed[$hash], $filesystem);
                 }
                 // Path answers can change while the schedule is being armed.
                 if (!erasedataRemovalRenameReady($listPath, $paths, $filesystem, $probed)) {

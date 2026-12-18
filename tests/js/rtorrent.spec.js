@@ -26,6 +26,8 @@ for (const src of [
   document.body.appendChild(scriptEl);
 }
 correctContent();
+// The server explicitly disabled httprpc and has no other gateway.
+theURLs.GatewayMountPoint = null;
 
 function h(char) {
   return Array.from({ length: 40 }, () => char).join("");
@@ -335,6 +337,17 @@ describe("xmlrpc calls", () => {
     }
   });
 
+  it("reads untyped XML-RPC values as trimmed strings", () => {
+    const stub = new rTorrentStub("?list=1");
+    const values = $.parseXML(
+      "<data><value> a &amp; b </value><value/><value><string> typed </string></value></data>"
+    ).getElementsByTagName("value");
+    expect(stub.getXMLValue(values, 0)).toBe("a & b");
+    expect(stub.getXMLValue(values, 1)).toBe("");
+    expect(stub.getXMLValue(values, 2)).toBe("typed");
+    expect(stub.getXMLValue(values, 3)).toBe("");
+  });
+
   it("should parse getprops response", () => {
     const stub = new rTorrentStub(`?action=getprops&hash=${h("A")}`);
     //console.log(stub.content);
@@ -368,10 +381,24 @@ describe("xmlrpc calls", () => {
     expect(ret).toStrictEqual({ http: 1, sock: 22, fd: -1 });
   });
 
+  it.each([
+    [0x0908, "0.9.8", "d.multicall2"],
+    [0x101e, "0.16.24", "d.multicall"],
+  ])("uses the proxy's captured settings batch and the mapped list on daemon %i", (version, capture, method) => {
+    withRtorrentVersion(version, () => {
+      const settings = new rTorrentStub("?action=getsettings");
+      const expected = readFileSync(`php/fixtures/settings-read-rtorrent-${capture}.xml`, "utf8");
+      expect(settings.mountPoint).toBe(theURLs.XMLRPCMountPoint);
+      expect(settings.content).toBe(expected.trimEnd());
+      const list = new rTorrentStub("?list=1");
+      expect(list.commands[0].command).toBe(method);
+      expect(list.commands[0].params.slice(0, 3).map(param => param.value)).toEqual(["", "main", "d.hash="]);
+    });
+  });
+
   it("should parse getsettings response", () => {
     const stub = new rTorrentStub("?action=getsettings");
-    // Retain coverage of the legacy XML decoder for captured responses.
-    stub.dataType = "xml";
+    expect(stub.dataType).toBe("xml");
     //console.log(stub.content);
     const ret = stub.getResponse(loadXML(stub.action));
     //console.log(ret);
@@ -403,8 +430,15 @@ describe("xmlrpc calls", () => {
 
   it("should parse getfiles response", () => {
     const stub = new rTorrentStub(`?action=getfiles&hash=${h("A")}`);
-    //console.log(stub.content);
-    const ret = stub.getResponse(stub.getfilesParseXML(loadXML(stub.action)));
+    expect(stub.mountPoint).toBe(theURLs.XMLRPCMountPoint);
+    expect(stub.dataType).toBe("xml");
+    expect(stub.fileNameIndex).toBeUndefined();
+    expect(stub.commands[0].command).toBe("f.multicall");
+    expect(stub.commands[0].params.slice(0, 9).map(param => param.value)).toEqual([
+      h("A"), "", "f.path=", "f.completed_chunks=", "f.size_chunks=", "f.size_bytes=",
+      "f.priority=", "f.prioritize_first=", "f.prioritize_last=",
+    ]);
+    const ret = stub.getResponse(loadXML(stub.action));
     //console.log(ret);
     expect(Object.keys(ret).length).toBe(1);
     const size = 512 * 512;
@@ -442,7 +476,7 @@ describe("xmlrpc calls", () => {
   it("should parse list response", () => {
     const stub = new rTorrentStub("?list=1");
     //console.log(stub.content);
-    const ret = stub.getResponse(stub.listParseXML(loadXML(stub.action)));
+    const ret = stub.getResponse(loadXML(stub.action));
     //console.log(ret);
     for (const [hash, label, comment] of [
       [h("A"), "Cat A", ""],
@@ -462,7 +496,7 @@ describe("xmlrpc calls", () => {
   // sends the whole list and no deletions, and says so with "full".
   function seedListState() {
     const stub = new rTorrentStub("?list=1");
-    stub.getResponse(stub.listParseXML(loadXML(stub.action)));
+    stub.getResponse(loadXML(stub.action));
     return stub;
   }
 
@@ -490,7 +524,7 @@ describe("xmlrpc calls", () => {
 
   it("reads the partially done flag from the list response", () => {
     const stub = new rTorrentStub("?list=1");
-    const ret = stub.getResponse(stub.listParseXML(loadXML(stub.action)));
+    const ret = stub.getResponse(loadXML(stub.action));
     expect(ret.torrents[h("A")].partially_done).toBe(0);
     // B is the fixture's partial seed: incomplete (done 500) yet every
     // selected chunk on disk. Without one such torrent the flag could be

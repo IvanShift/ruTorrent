@@ -54,9 +54,12 @@ class GetPluginsAccessTest extends TestCase
 
     public function testLegacySameOriginAjaxIsAllowed()
     {
-        list($out) = $this->check([
-            'HTTP_X_REQUESTED_WITH' => 'XMLHttpRequest']);
-        $this->assertSame('allowed', $out);
+        foreach (['XMLHttpRequest', 'xmlhttprequest'] as $value) {
+            list($out) = $this->check(['HTTP_X_REQUESTED_WITH' => $value], 'strcasecmp');
+            $this->assertSame('allowed', $out);
+        }
+        list($out) = $this->check(['HTTP_X_REQUESTED_WITH' => 'other']);
+        $this->assertSame('Forbidden', $out);
     }
 
     public function testInternalHealthFlagIsAllowedWithoutBrowserHeaders()
@@ -91,7 +94,7 @@ class GetPluginsAccessTest extends TestCase
         $this->assertTrue(strpos($source, 'Requests::requirePluginBootstrapRequest()')
             < strpos($source, "require_once('which.php')"));
     }
-    private function check($headers)
+    private function check($headers, $disable = '')
     {
         $server = array_merge(['REQUEST_METHOD' => 'GET',
             'HTTP_HOST' => '127.0.0.1:19082', 'REQUEST_SCHEME' => 'http'], $headers);
@@ -99,7 +102,8 @@ class GetPluginsAccessTest extends TestCase
             . 'require_once ' . var_export(__DIR__ . '/../../php/utility/requests.php', true) . ';'
             . 'Requests::requirePluginBootstrapRequest(); echo "allowed";';
         $run = PhpProcess::run(array_merge(PhpProcess::sameIni(), [
-            '-d', 'display_errors=0', '-d', 'error_log=', '-r', $code, base64_encode(json_encode($server)),
+            '-d', 'display_errors=0', '-d', 'error_log=', '-d', 'disable_functions=' . $disable,
+            '-r', $code, base64_encode(json_encode($server)),
         ]));
         $expected = $run['out'] === 'Forbidden' ? "getplugins: refused request: same-origin AJAX required\n" : '';
         $this->assertSame($expected, $run['err'], 'the request produces only its expected refusal message');

@@ -1,5 +1,6 @@
 import { readFileSync } from "fs";
 import { CategoryList } from "../../js/category-list";
+import * as bbcode from "../../plugins/rss/bbcode";
 
 window.$ = require("jquery");
 
@@ -38,7 +39,11 @@ const webui = readFileSync("../js/webui.js", "utf-8").replace(
   "",
 );
 const rssLang = readFileSync("../plugins/rss/lang/en.js", "utf-8");
-const rssInit = readFileSync("../plugins/rss/init.js", "utf-8");
+// jsdom does not import modules. Drive the real BBCode module and both
+// classic scripts independently of the RSS reply.
+const rssInit = readFileSync("../plugins/rss/init.js", "utf-8")
+  .replace(/\bimport\(/g, "window.__importBBCode(");
+let resolveBBCode, rejectBBCode;
 
 let settingsRequests;
 let pluginRequests;
@@ -88,7 +93,6 @@ beforeEach(() => {
     injectCustomElementCSS: () => {},
     injectCustomElementAttribute: () => {},
     injectScript: () => {},
-    noty: jest.fn(),
   });
   loadScript(webui);
 
@@ -142,6 +146,10 @@ beforeEach(() => {
     },
   );
   window.__rssPlugin = rssPlugin;
+  window.__importBBCode = jest.fn(() => new Promise((resolve, reject) => {
+    resolveBBCode = resolve;
+    rejectBBCode = reject;
+  }));
   loadScript(rssLang);
   loadScript("(function(){ var plugin = window.__rssPlugin;\n" + rssInit + "\n})();");
   rssPlugin.onLangLoaded();
@@ -154,6 +162,7 @@ afterEach(() => {
   window.Ajax = ajax;
   theTabs.onShow = tabsOnShow;
   delete window.__rssPlugin;
+  delete window.__importBBCode;
   jest.clearAllTimers();
   jest.useRealTimers();
   jest.restoreAllMocks();
@@ -196,4 +205,162 @@ test("showing the log tab after startup syncs the rss panel", () => {
   theTabs.show("lcont");
   expect(catListSyncs.length).toBe(before + 1);
   expect(catListSyncs[before]).toEqual({ configured: true, prss: ["prss_all"] });
+});
+
+describe("RSS details during startup", () => {
+  let scripts;
+  const settle = () => jest.advanceTimersByTimeAsync(0);
+  const logEntries = () => $("#lcont > span").toArray()
+    .map(entry => entry.textContent.replace(/^\[[^\]]*\] /, ""));
+
+  beforeEach(() => {
+    $("#lcont").empty();
+    scripts = [];
+    window.Sanitize = undefined;
+    jest.spyOn(document.head, "appendChild").mockImplementation(script => {
+      scripts.push(script);
+      return script;
+    });
+    theWebUI.rssItems = { a: { rssFirst: "feed" }, b: { rssFirst: "feed" } };
+  });
+
+  function select(id) {
+    theWebUI.switchLayout(true, id);
+    return new rTorrentStub(theWebUI.request.mock.lastCall[0]);
+  }
+
+  async function load(index) {
+    const script = scripts[index];
+    window.eval(readFileSync("../" + script.getAttribute("src"), "utf-8"));
+    script.dispatchEvent(new Event("load"));
+    await settle();
+  }
+
+  it.each([0, 1])("holds the reply until both scripts have run (%i already loaded)", async loaded => {
+    resolveBBCode(bbcode);
+    expect(scripts).toHaveLength(0);
+    theWebUI.show();
+    expect(scripts).toHaveLength(0);
+    await settle();
+    if (loaded) await load(0);
+    const stub = select("a");
+    expect(stub.getResponse("[b]entry[/b]<img src=x>")).toBe(false);
+    await settle();
+    expect($("#rsslayout").text()).toBe("");
+    if (!loaded) await load(0);
+    expect($("#rsslayout").text()).toBe("");
+    await load(1);
+    expect($("#rsslayout div").html()).toBe("<b>entry</b>");
+    expect($("#rsslayout img")).toHaveLength(0);
+    expect(scripts).toHaveLength(2);
+  });
+
+  it("keeps the latest selection when BBCode and the previous request finish late", async () => {
+    theWebUI.loadDeferredScripts();
+    await load(0);
+    await load(1);
+    const previous = select("a");
+    select("b").getResponse("[b]latest[/b]");
+    expect(window.__importBBCode).toHaveBeenCalledTimes(1);
+    expect($("#rsslayout").text()).toBe("");
+    resolveBBCode(bbcode);
+    await settle();
+    previous.getResponse("old");
+    await settle();
+    expect($("#rsslayout div").html()).toBe("<b>latest</b>");
+    select("a");
+    expect($("#rsslayout").text()).toBe("");
+  });
+
+  it.each([true, false])("drops a pending reply if the selection is cleared or hidden (RSS visible %s)", async visible => {
+    resolveBBCode(bbcode);
+    await settle();
+    select("a").getResponse("old");
+    theWebUI.switchLayout(visible);
+    await load(0);
+    await load(1);
+    expect($("#rsslayout").text()).toBe("");
+  });
+
+  it("logs render errors without feed data and only marks the current selection", async () => {
+    resolveBBCode({ ...bbcode, mapBBCodeToHTML(text) { throw new Error(text); } });
+    theWebUI.loadDeferredScripts();
+    await load(0);
+    await load(1);
+    select("a").getResponse("first");
+    const current = select("b");
+    await settle();
+    expect($("#rsslayout").text()).toBe("");
+    const message = theUILang.Error + " (renderRSSDetails)";
+    expect(logEntries()).toEqual([message]);
+    current.getResponse("second");
+    await settle();
+    expect($("#rsslayout").text()).toBe(theUILang.Error);
+    expect(logEntries()).toEqual([message + " ×2"]);
+  });
+
+  it.each([
+    ["library", "./js/sanitize.js"],
+    ["missing constructor", "./js/sanitize.js"],
+    ["config", "./js/sanitize.config.js"],
+    ["missing config", "./js/sanitize.config.js"],
+    ["BBCode", "rss/bbcode.js"],
+  ])(
+    "logs the failed script and lets the next selection retry when %s fails", async (failed, src) => {
+      theWebUI.show();
+      if (failed !== "BBCode") resolveBBCode(bbcode);
+      await settle();
+      select("a").getResponse("<b>entry</b>");
+      if (failed === "BBCode") rejectBBCode(new Error("https://private.example/token"));
+      if (failed === "library" || failed === "missing constructor") {
+        if (failed === "library") scripts[0].dispatchEvent(new Event("error"));
+        else scripts[0].dispatchEvent(new Event("load"));
+        await settle();
+        expect(scripts).toHaveLength(1);
+      } else {
+        await load(0);
+        if (failed === "config") scripts[1].dispatchEvent(new Event("error"));
+        else if (failed === "missing config") scripts[1].dispatchEvent(new Event("load"));
+        else await load(1);
+        await settle();
+      }
+      expect($("#rsslayout").text()).toBe(theUILang.rssStatusError);
+      expect($("#rsslayout").children()).toHaveLength(0);
+      const message = theUILang.Error + " (" + src + ")";
+      expect(logEntries()).toEqual([message]);
+
+      const next = scripts.length;
+      // A graph waiting for Flot can keep calling the loader in the background.
+      theWebUI.loadDeferredScripts();
+      await settle();
+      expect(scripts).toHaveLength(next);
+      select("a").getResponse("[b]retry[/b]");
+      if (failed === "BBCode") {
+        const imports = window.__importBBCode.mock.calls;
+        expect(imports).toHaveLength(2);
+        expect(imports[1][0]).not.toBe(imports[0][0]);
+        resolveBBCode(bbcode);
+        await settle();
+      } else {
+        expect(scripts).toHaveLength(next + 1);
+        await load(next);
+        await load(next + 1);
+      }
+      expect($("#rsslayout div").html()).toBe("<b>retry</b>");
+      expect(logEntries()).toEqual([message]);
+    }
+  );
+
+  it("logs each failed preload before any RSS selection", async () => {
+    theWebUI.show();
+    rejectBBCode(new Error("https://private.example/token"));
+    await settle();
+    scripts[0].dispatchEvent(new Event("error"));
+    await settle();
+    expect(logEntries()).toEqual([
+      theUILang.Error + " (rss/bbcode.js)",
+      theUILang.Error + " (./js/sanitize.js)",
+    ]);
+    expect($("#rsslayout").text()).toBe("");
+  });
 });

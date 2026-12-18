@@ -23,79 +23,56 @@
  *         fastcgi_pass unix:/run/php/php-fpm.sock;
  *     }
  *
- * RUTORRENT_XMLRPC_ENDPOINT is required, and without it this file does
- * nothing. It is what stops the endpoint also being reachable at its own URL
- * under the ruTorrent docroot, through whatever authentication the rest of
- * ruTorrent uses — which would make tightening the XMLRPC credential
- * pointless. Set it in the one location block you meant to expose, and the
- * endpoint has exactly one door.
+ * RUTORRENT_XMLRPC_ENDPOINT marks the location the operator chose. By
+ * default the endpoint answers there only. Setting $XMLRPCEndpointOwnURL
+ * to true in conf/config.php also exposes this file at its own URL, behind
+ * the authentication the web server applies to the rest of ruTorrent.
+ * Requests there need HTTP credentials or X-Requested-With, since a browser
+ * can attach its cookies to requests initiated on another site.
  *
- * $XMLRPCEndpointOwnURL = true in conf/config.php opens a second door on
- * purpose: this file at its own URL, behind the authentication the web server
- * applies to the rest of ruTorrent. A browser holding that authentication
- * sends it with any request a page on another site makes it send, so there a
- * request must also prove it is not one of those: it has to carry HTTP
- * credentials (an Authorization header), or the X-Requested-With header that
- * only a script on this site can send; a cookie alone is refused. Its body
- * has to be declared text/xml or application/xml, which an HTML form cannot
- * declare and a script on another site cannot send without a CORS preflight
- * this file never approves.
- *
- * A form or JSON body is not XMLRPC: it asks in the vocabulary of ruTorrent's
- * RPC gateway plugins (mode=list, ...), and is handed to the one that is
- * enabled; see php/rpcdispatch.php. The same rules about who may send it
- * apply at both doors, and a request sent from another site is refused.
+ * Both locations accept XMLRPC with text/xml or application/xml. Set
+ * $XMLRPCEndpointGateways = true in conf/config.php only if every caller
+ * may also use the gateway's trusted UI actions. Its form and JSON requests
+ * bypass the XML command filter. All formats require an enabled proxy, a
+ * valid policy and a configured directory boundary or explicit root grant.
+ * Browser requests must pass the site's origin policy in either case.
  *
  * It does not authenticate. That is the web server's job here, exactly as it
  * is for ruTorrent itself.
  */
 
-$rpc2OwnURL = !isset($_SERVER['RUTORRENT_XMLRPC_ENDPOINT'])
-    || ($_SERVER['RUTORRENT_XMLRPC_ENDPOINT'] !== 'on');
-
 require_once __DIR__ . '/php/environment.php';
 require_once(dirname(__FILE__) . '/conf/config.php');
+require_once __DIR__ . '/php/utility/requests.php';
 
 // Not reachable except from the location block the operator wrote for it,
 // unless the operator has also opened its own URL.
-if ($rpc2OwnURL && (!isset($XMLRPCEndpointOwnURL) || ($XMLRPCEndpointOwnURL !== true))) {
+if (!Requests::isRpc2Enabled()) {
     header('HTTP/1.1 404 Not Found');
     exit;
 }
+$rpc2OwnURL = !Requests::isRpc2OperatorLocation();
 
-// A form or JSON body is a gateway request: the gateway's action.php runs as
-// a request to it would, at the top level and from its own directory. An
-// XMLRPC body sent with a form's type was XMLRPC here before there were
-// gateways, and it still is; nothing below is loaded for XMLRPC.
-$rpc2Type = isset($_SERVER['CONTENT_TYPE']) ? strtolower(trim(explode(';', $_SERVER['CONTENT_TYPE'], 2)[0])) : '';
-if ((($rpc2Type === 'application/x-www-form-urlencoded') || ($rpc2Type === 'application/json'))
-    && (substr(ltrim((string) file_get_contents('php://input')), 0, 1) !== '<')) {
-    require_once(dirname(__FILE__) . '/php/util.php');
-    require_once(dirname(__FILE__) . '/php/rpcgateways.php');
-    require_once(dirname(__FILE__) . '/php/rpcdispatch.php');
-    $rpc2Gateway = RPCDispatch::gatewayFor($rpc2OwnURL);
-    chdir(dirname($rpc2Gateway));
-    require($rpc2Gateway);
-    exit;
+// XML posted with a form or JSON type still goes through the XML media
+// check below. Never hand it to a gateway, even with a mode in the body.
+$rpc2Type = strtolower(trim(explode(';', $_SERVER['CONTENT_TYPE'] ?? '', 2)[0]));
+$rpc2Body = in_array($rpc2Type, ['application/x-www-form-urlencoded', 'application/json'], true)
+    ? file_get_contents('php://input') : null;
+$rpc2GatewayRequest = $rpc2Body !== null && substr(ltrim((string) $rpc2Body), 0, 1) !== '<';
+if ($rpc2GatewayRequest) {
+    require_once(__DIR__ . '/php/rpcdispatch.php');
+} else {
+    require_once(__DIR__ . '/php/xmlrpc_proxy.php');
 }
 
-require_once(dirname(__FILE__) . '/php/xmlrpc_path.php');
-require_once(dirname(__FILE__) . '/php/xmlrpc_proxy.php');
+if ($rpc2OwnURL) {
+    rpc2_own_url_gate($rpc2GatewayRequest);
+}
 
 if (!require(dirname(__FILE__) . '/php/xmlrpc_proxy_policy.php')) {
     // Configuration failure must remain visible even if logging is off.
-    $logging = true;
-    rpc2_log('conf/xmlrpc_proxy.php exists but is not readable; proxy disabled');
-    rpc2_fault('503 Service Unavailable', 'XMLRPC proxy policy is not readable.');
-}
-$policy = XMLRPCProxy::policySettings(get_defined_vars());
-$mode = $policy['mode'];
-$logging = $policy['log'];
-if ($policy['policyError'] !== null) {
-    // Configuration errors stay visible even when routine decision logging is off.
-    $logging = true;
-    rpc2_log($policy['policyError']);
-    rpc2_fault('503 Service Unavailable', $policy['policyError']);
+    rpc2_log('conf/xmlrpc_proxy.php exists but is not readable; proxy disabled', true);
+    rpc2_refuse('503 Service Unavailable', 'XMLRPC proxy policy is not readable.');
 }
 // An explicit empty list stays an override. A tree with no policy file at
 // all gets the shipped list, so this door and httprpc decide the same request.
@@ -106,30 +83,41 @@ if ($policy['policyError'] !== null) {
 // is every multicall refused; it now gets the shipped default, which is wider
 // than a list it trimmed on purpose. Move the list into conf/xmlrpc_proxy.php
 // to have the one policy at both doors.
-$safeParams = $policy['safeParams'];
-$allowLocalPaths = $policy['allowLocalPaths'];
-$allowRootDirectory = $policy['allowRootDirectory'];
-
-/**
- * Written here rather than through FileUtil so that this file needs nothing
- * but the proxy and the configuration — the point of the endpoint is that it
- * does one thing.
- */
-function rpc2_log($message, $force = false)
-{
-    global $logging, $log_file;
-    if (!$logging && !$force) {
-        return;
-    }
-    $line = date('d.m.Y H:i:s') . ' rpc2: ' . str_replace(["\r", "\n"], ' ', $message) . "\n";
-    if (!empty($log_file) && (@file_put_contents($log_file, $line, FILE_APPEND | LOCK_EX) !== false)) {
-        return;
-    }
-    error_log('rpc2: ' . $line);
+$rpc2Policy = XMLRPCProxy::policySettings(get_defined_vars());
+if ($rpc2Policy['policyError'] !== null) {
+    rpc2_log($rpc2Policy['policyError'], true);
+    rpc2_refuse('503 Service Unavailable', $rpc2Policy['policyError']);
 }
 
-function rpc2_fault($status, $message)
+// The XML route and early refusals run without the profile bootstrap.
+function rpc2_log($message, $force = false)
 {
+    global $rpc2Policy, $log_file;
+    if (!$force && empty($rpc2Policy['log'])) {
+        return;
+    }
+    $message = 'rpc2: ' . str_replace(["\r", "\n"], ' ', $message);
+    try {
+        $line = date('d.m.Y H:i:s') . ' ' . $message . "\n";
+        if (!empty($log_file) && @file_put_contents($log_file, $line, FILE_APPEND | LOCK_EX) === strlen($line)) {
+            return;
+        }
+    } catch (Throwable $error) {
+        // An invalid path or a disabled writer can throw on PHP 8. Try the PHP log.
+    }
+    try {
+        @error_log($message);
+    } catch (Throwable $error) {
+        // Even with both writers disabled the caller must receive the refusal.
+    }
+}
+
+function rpc2_refuse($status, $message)
+{
+    global $rpc2GatewayRequest;
+    if ($rpc2GatewayRequest) {
+        RPCDispatch::refuse($status, $message);
+    }
     header('HTTP/1.1 ' . $status);
     header('Content-Type: text/xml');
     echo XMLRPCProxy::faultXml($message);
@@ -167,71 +155,65 @@ function rpc2_send($payload, $trusted)
     return $result;
 }
 
-/**
- * At its own URL, refuse what a browser could have been made to send by a
- * page on another site; see the comment at the top of this file.
- */
-function rpc2_own_url_gate()
+// The credential rule is shared. Keep each protocol's error envelope.
+function rpc2_own_url_gate($gateway)
 {
     $credentials = !empty($_SERVER['HTTP_AUTHORIZATION']) || !empty($_SERVER['PHP_AUTH_USER']);
-    $sameSiteScript = isset($_SERVER['HTTP_X_REQUESTED_WITH'])
-        && (strcasecmp($_SERVER['HTTP_X_REQUESTED_WITH'], 'XMLHttpRequest') === 0);
-    if (!$credentials && !$sameSiteScript) {
-        if (!empty($_SERVER['HTTP_COOKIE'])) {
-            rpc2_log('refused at its own URL: a cookie and no HTTP credentials or X-Requested-With header');
-            rpc2_fault('403 Forbidden', 'A cookie alone does not authorise XMLRPC requests here: '
-                . 'send HTTP credentials, or the X-Requested-With header from a script on this site.');
-        }
-        // Ask for credentials only where no browser will show a prompt for it.
-        $navigation = isset($_SERVER['HTTP_ACCEPT']) && (stripos($_SERVER['HTTP_ACCEPT'], 'text/html') !== false);
-        if (!$navigation) {
+    if ($credentials || Requests::hasAjaxHeader()) {
+        return;
+    }
+    if (!empty($_SERVER['HTTP_COOKIE'])) {
+        rpc2_log('refused at its own URL: a cookie and no HTTP credentials or X-Requested-With header', true);
+        $status = '403 Forbidden';
+        $message = 'A cookie alone does not authorise ' . ($gateway ? '' : 'XMLRPC ') . 'requests here: '
+            . 'send HTTP credentials, or the X-Requested-With header from a script on this site.';
+    } else {
+        // Avoid prompting a browser opening a page.
+        if (stripos($_SERVER['HTTP_ACCEPT'] ?? '', 'text/html') === false) {
             header('WWW-Authenticate: Basic realm="ruTorrent XMLRPC", charset="UTF-8"');
         }
-        rpc2_fault('401 Unauthorized', 'XMLRPC requests here need HTTP credentials.');
+        $status = '401 Unauthorized';
+        $message = ($gateway ? 'Requests' : 'XMLRPC requests') . ' here need HTTP credentials.';
     }
-    $type = isset($_SERVER['CONTENT_TYPE']) ? strtolower(trim(explode(';', $_SERVER['CONTENT_TYPE'], 2)[0])) : '';
-    if (($type !== 'text/xml') && ($type !== 'application/xml')) {
-        rpc2_log('refused at its own URL: content type "' . $type . '" is not text/xml');
-        rpc2_fault('415 Unsupported Media Type', 'XMLRPC requests here must be sent as text/xml.');
+    rpc2_refuse($status, $message);
+}
+
+if (!$rpc2GatewayRequest) {
+    if (!isset($_SERVER['REQUEST_METHOD']) || ($_SERVER['REQUEST_METHOD'] !== 'POST')) {
+        header('HTTP/1.1 405 Method Not Allowed');
+        header('Allow: POST');
+        exit;
     }
+
+    // Browser forms can encode valid XML using text/plain name=value. Requiring
+    // an XML media type forces cross-origin browser requests through CORS preflight.
+    if (!in_array($rpc2Type, ['text/xml', 'application/xml'], true)) {
+        rpc2_log('refused POST: XML Content-Type required', true);
+        rpc2_refuse('415 Unsupported Media Type', $rpc2OwnURL
+            ? 'XMLRPC requests here must be sent as text/xml or application/xml.' : 'XML Content-Type required.');
+    }
+
+    // This dedicated door preserves headerless raw XMLRPC clients, while browser
+    // requests must pass the same Origin/Referer check as other mutation doors.
+    $enableCSRFCheck = true;
+    Requests::makeCSRFCheck();
 }
 
-if ($rpc2OwnURL) {
-    rpc2_own_url_gate();
+// Apply the operator's policy before any profile or gateway can run.
+$rpc2Disabled = XMLRPCProxy::disabledReason($rpc2Policy['mode']);
+if ($rpc2Disabled !== null) {
+    rpc2_log($rpc2Disabled);
+    rpc2_refuse('403 Forbidden', $rpc2GatewayRequest
+        ? 'This endpoint is disabled by $XMLRPCProxy.' : XMLRPCProxy::rejectionMessage(null));
 }
 
-if (!isset($_SERVER['REQUEST_METHOD']) || ($_SERVER['REQUEST_METHOD'] !== 'POST')) {
-    header('HTTP/1.1 405 Method Not Allowed');
-    header('Allow: POST');
-    exit;
-}
-
-// Browser forms can encode valid XML using text/plain name=value. Requiring
-// an XML media type forces cross-origin browser requests through CORS preflight.
-$contentType = isset($_SERVER['CONTENT_TYPE'])
-    ? strtolower(trim(explode(';', $_SERVER['CONTENT_TYPE'], 2)[0])) : '';
-if (!in_array($contentType, ['text/xml', 'application/xml'], true)) {
-    rpc2_log('refused POST: XML Content-Type required', true);
-    rpc2_fault('415 Unsupported Media Type', 'XML Content-Type required.');
-}
-
-require_once(dirname(__FILE__) . '/php/utility/requests.php');
-// This dedicated door preserves headerless raw XMLRPC clients, while browser
-// requests must pass the same Origin/Referer check as other mutation doors.
-$enableCSRFCheck = true;
-Requests::makeCSRFCheck();
-
-// A caller may name the directory a download is written into, so the endpoint
-// has to know what is out of bounds before it answers anything. $topDirectory
-// is ruTorrent's own answer and correctDirectory() already holds the panel to
-// it; stock ruTorrent ships it as "/", which is not a boundary. Rather than
-// apply a check that confines nothing, refuse to serve until somebody has said
-// which it is.
-$topDirectory = isset($topDirectory) ? trim($topDirectory) : '';
-if ((($topDirectory === '') || ($topDirectory === '/')) && !$allowRootDirectory) {
-    rpc2_log('refusing to serve: $topDirectory is "' . $topDirectory . '"'
+// Both protocols can choose where a download is written. The shipped "/"
+// confines nothing, so require an explicit decision even for gateway calls.
+$rpc2Root = isset($topDirectory) ? trim($topDirectory) : '';
+if ((($rpc2Root === '') || ($rpc2Root === '/')) && !$rpc2Policy['allowRootDirectory']) {
+    rpc2_log('refusing to serve: $topDirectory is "' . $rpc2Root . '"'
         . ' and $XMLRPCProxyAllowRootDirectory is false');
-    rpc2_fault(
+    rpc2_refuse(
         '503 Service Unavailable',
         'This XMLRPC endpoint is not configured: set $topDirectory in conf/config.php '
         . 'to the directory downloads may be written under, or set '
@@ -239,21 +221,42 @@ if ((($topDirectory === '') || ($topDirectory === '/')) && !$allowRootDirectory)
     );
 }
 
+if ($rpc2GatewayRequest) {
+    if (($XMLRPCEndpointGateways ?? false) !== true) {
+        $message = 'RPC gateway requests are disabled. Set $XMLRPCEndpointGateways = true in conf/config.php to enable them.';
+        rpc2_log($message, true);
+        rpc2_refuse('403 Forbidden', $message);
+    }
+    // Return gateway errors as JSON before util.php's plain-text guards.
+    rutorrent_apply_server_policy();
+    RPCDispatch::checkRequest();
+    require_once(__DIR__ . '/php/util.php');
+    // A profile can narrow a server grant or, with CSRF off, grant one.
+    RPCDispatch::checkOrigin();
+    require_once(__DIR__ . '/php/rpcgateways.php');
+    $rpc2Gateway = RPCDispatch::gatewayFor($rpc2Type, $rpc2Body);
+    chdir(dirname($rpc2Gateway));
+    require($rpc2Gateway);
+    exit;
+}
+
+require_once(dirname(__FILE__) . '/php/xmlrpc_path.php');
+
 $raw = file_get_contents('php://input');
 if ($raw === false) {
     rpc2_log('could not read request body');
-    rpc2_fault('400 Bad Request', 'Could not read XMLRPC request.');
+    rpc2_refuse('400 Bad Request', 'Could not read XMLRPC request.');
 }
 if ($raw === '') {
     rpc2_log('empty request body');
-    rpc2_fault('400 Bad Request', 'Empty XMLRPC request.');
+    rpc2_refuse('400 Bad Request', 'Empty XMLRPC request.');
 }
 
 $proxyOptions = ['directory' => [
-    'root' => ($topDirectory === '') ? '/' : $topDirectory,
+    'root' => ($rpc2Root === '') ? '/' : $rpc2Root,
     'resolve' => ['XMLRPCPathResolver', 'deepestExistingAncestor'],
 ]];
-if ($mode === 'sanitize') {
+if ($rpc2Policy['mode'] === 'sanitize') {
     // rpc2 does not load ruTorrent settings. Pin the native command ceiling
     // from the daemon itself before any caller-selected command is classified.
     $probe = XMLRPCProxy::daemonVersionProbe();
@@ -264,13 +267,13 @@ if ($mode === 'sanitize') {
         $why = XMLRPCProxy::daemonVersionRefusal($reply);
         rpc2_log('refusing request: rTorrent version unavailable or unsupported'
             . (($why === null) ? '' : ': ' . $why), true);
-        rpc2_fault('503 Service Unavailable', 'Could not verify the rTorrent version.'
+        rpc2_refuse('503 Service Unavailable', 'Could not verify the rTorrent version.'
             . (($why === null) ? '' : ' ' . $why . '.'));
     }
     $proxyOptions['rtorrentVersion'] = $version;
 }
-$decision = XMLRPCProxy::decide($raw, $mode, $safeParams, $allowLocalPaths, $proxyOptions);
-foreach (XMLRPCProxy::decisionLogLines($decision, $policy) as $line) {
+$decision = XMLRPCProxy::decide($raw, $rpc2Policy['mode'], $rpc2Policy['safeParams'], $rpc2Policy['allowLocalPaths'], $proxyOptions);
+foreach (XMLRPCProxy::decisionLogLines($decision, $rpc2Policy) as $line) {
     rpc2_log($line);
 }
 
@@ -281,12 +284,12 @@ if ($decision['action'] !== 'send') {
     // refusal must not read as two different answers depending on which door
     // took it.
     $refused = isset($decision['method']) ? $decision['method'] : null;
-    rpc2_fault('403 Forbidden', XMLRPCProxy::rejectionMessage($refused));
+    rpc2_refuse('403 Forbidden', XMLRPCProxy::rejectionMessage($refused));
 }
 
 $result = rpc2_send($decision['payload'], $decision['trusted']);
 if ($result === null) {
-    rpc2_fault('502 Bad Gateway', 'Could not complete the rTorrent XMLRPC request.');
+    rpc2_refuse('502 Bad Gateway', 'Could not complete the rTorrent XMLRPC request.');
 }
 
 header('Content-Type: text/xml');

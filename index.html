@@ -29,19 +29,46 @@
 			{"imports":{"./js/panel.js":"./js/panel.js?v=development"}}
 		</script>
 		<script>
+			// fetch rejects credentials inherited from the page URL. Keep this
+			// helper available before the first request and for later scripts.
+			function fetchURL(url) {
+				try {
+					const address = new URL(url, document.baseURI);
+					address.username = "";
+					address.password = "";
+					return(address.href);
+				} catch(e) {
+					return(url);
+				}
+			}
+
 			(function() {
 				try {
 					document.cookie = "browser_timezone=" + Intl.DateTimeFormat().resolvedOptions().timeZone;
 				} catch (e) {}
 				if (typeof fetch !== "function") return;
-				var safeUrl = function(u) {
-					try { var a = new URL(u, document.baseURI); a.username = ""; a.password = ""; return a.href; }
-					catch (e) { return u; }
-				};
+				var listKey = "rutorrent_list_body";
 				var listBody = null;
-				try {
-					listBody = sessionStorage.getItem("rutorrent_list_body") || localStorage.getItem("rutorrent_list_body") || null;
-				} catch (e) {}
+				var stores = [];
+				["sessionStorage", "localStorage"].forEach(function(name) {
+					try {
+						var storage = window[name];
+						var body = storage.getItem(listKey);
+						listBody = listBody || body;
+						// Another tab may already have stored a different list.
+						if (!body || body === listBody) stores.push({ storage: storage, body: body });
+					} catch (e) {}
+				});
+				var updateListBody = function(body) {
+					stores.forEach(function(saved) {
+						try {
+							if (saved.body === body || saved.storage.getItem(listKey) !== saved.body) return;
+							if (body) saved.storage.setItem(listKey, body);
+							else saved.storage.removeItem(listKey);
+							saved.body = body;
+						} catch (e) {}
+					});
+				};
 				var readHeaders = function(res) {
 					var hdrs = "";
 					res.headers.forEach(function(val, key) { hdrs += key + ": " + val + "\r\n"; });
@@ -57,29 +84,37 @@
 				};
 				var xhrHeaders = { "X-Requested-With": "XMLHttpRequest" };
 				var early = {
-					"php/getsettings.php": fetchText(fetch(safeUrl("php/getsettings.php"), { credentials: "same-origin", cache: "no-store", headers: xhrHeaders })),
-					"php/getplugins.php": fetchText(fetch(safeUrl("php/getplugins.php"), { credentials: "same-origin", headers: xhrHeaders })),
+					"php/getsettings.php": fetchText(fetch(fetchURL("php/getsettings.php"), { credentials: "same-origin", cache: "no-store", headers: xhrHeaders })),
+					"php/getplugins.php": fetchText(fetch(fetchURL("php/getplugins.php"), { credentials: "same-origin", headers: xhrHeaders })),
+				};
+				var currentBody = listBody;
+				var sequence = 0;
+				var accepted = false;
+				early.prepareList = function(body) {
+					var request = ++sequence;
+					if (body !== currentBody) updateListBody(null);
+					currentBody = body;
+					if (body) return function() {
+						if (request !== sequence) return;
+						accepted = true;
+						updateListBody(body);
+					};
 				};
 				if (listBody) {
 					var listAbort = typeof AbortController === "function" ? new AbortController() : null;
 					early["POST:plugins/httprpc/action.php"] = {
 						body: listBody,
 						abort: listAbort,
-						rawText: fetchText(fetch(safeUrl("plugins/httprpc/action.php"), {
+						rawText: fetchText(fetch(fetchURL("plugins/httprpc/action.php"), {
 							method: "POST",
 							credentials: "same-origin",
 							headers: { "Content-Type": "application/x-www-form-urlencoded", "X-Requested-With": "XMLHttpRequest" },
 							body: listBody,
 							signal: listAbort ? listAbort.signal : undefined,
 						})).then(function(r) {
-							// A refused or missing endpoint (e.g. httprpc disabled) would be
-							// asked again on every load; forget the body until a list is sent there.
-							if (r && r.status >= 400 && r.status < 500) {
-								try {
-									sessionStorage.removeItem("rutorrent_list_body");
-									localStorage.removeItem("rutorrent_list_body");
-								} catch (e) {}
-							}
+							// A retry can succeed before the speculative refusal arrives.
+							if (r && r.status >= 400 && r.status < 500 && !accepted)
+								updateListBody(null);
 							return r;
 						}),
 					};
@@ -119,33 +154,33 @@
 			}
 			@media(min-width:992px){.d-lg-block{display:block!important}.d-lg-flex{display:flex!important}}
 		</style>
-		<link href="./css/bootstrap.min.css?v=5329" rel="stylesheet" type="text/css" media="print" onload="this.media='all'" fetchpriority="low" />
-		<noscript><link href="./css/bootstrap.min.css?v=5329" rel="stylesheet" type="text/css" /></noscript>
-		<link href="./css/style.css?v=5329" rel="stylesheet" type="text/css" />
-		<link href="./css/stable.css?v=5329" rel="stylesheet" type="text/css" />
-		<link rel="modulepreload" href="./js/backgroundtask.js" />
-		<link rel="modulepreload" href="./js/category-list.js" />
-		<link rel="modulepreload" href="./js/panel.js" />
-		<script type="text/javascript" src="./js/jquery.js?v=5329" defer fetchpriority="high"></script>
-		<script type="text/javascript" src="./js/jquery.flot.js?v=5329" defer></script>
-		<script type="text/javascript" src="./js/custom-elements.js?v=5329" defer fetchpriority="high"></script>
-		<script type="text/javascript" src="./lang/en.js?v=5329" defer fetchpriority="high"></script>
-		<script type="text/javascript" src="./lang/langs.js?v=5329" defer fetchpriority="high"></script>
-		<script type="text/javascript" src="./js/category-list-elements.js?v=5329" defer fetchpriority="high"></script>
-		<script type="text/javascript" src="./js/browser.js?v=5329" defer fetchpriority="high"></script>
-		<script type="text/javascript" src="./js/common.js?v=5329" defer fetchpriority="high"></script>
-		<script type="text/javascript" src="./js/objects.js?v=5329" defer fetchpriority="high"></script>
-		<script type="text/javascript" src="./js/options.js?v=5329" defer fetchpriority="high"></script>
-		<script type="text/javascript" src="./js/content.js?v=5329" defer fetchpriority="high"></script>
-		<script type="text/javascript" src="./js/stable.js?v=5329" defer fetchpriority="high"></script>
-		<script type="text/javascript" src="./js/graph.js?v=5329" defer fetchpriority="high"></script>
-		<script type="text/javascript" src="./js/plugins.js?v=5329" defer fetchpriority="high"></script>
-		<script type="text/javascript" src="./js/rtorrent.js?v=5329" defer fetchpriority="high"></script>
-		<script type="text/javascript" src="./js/webui.js?v=5329" defer fetchpriority="high"></script>
-		<script type="text/javascript" src="./js/bootstrap.bundle.min.js?v=5329" defer></script>
+		<link href="./css/bootstrap.min.css?v=development" rel="stylesheet" type="text/css" media="print" onload="this.media='all'" fetchpriority="low" />
+		<noscript><link href="./css/bootstrap.min.css?v=development" rel="stylesheet" type="text/css" /></noscript>
+		<link href="./css/style.css?v=development" rel="stylesheet" type="text/css" />
+		<link href="./css/stable.css?v=development" rel="stylesheet" type="text/css" />
+		<link rel="modulepreload" href="./js/backgroundtask.js?v=development" />
+		<link rel="modulepreload" href="./js/category-list.js?v=development" />
+		<link rel="modulepreload" href="./js/panel.js?v=development" />
+		<script type="text/javascript" src="./js/jquery.js?v=development" defer fetchpriority="high"></script>
+		<script type="text/javascript" src="./js/jquery.flot.js?v=development" defer></script>
+		<script type="text/javascript" src="./js/custom-elements.js?v=development" defer fetchpriority="high"></script>
+		<script type="text/javascript" src="./lang/en.js?v=development" defer fetchpriority="high"></script>
+		<script type="text/javascript" src="./lang/langs.js?v=development" defer fetchpriority="high"></script>
+		<script type="text/javascript" src="./js/category-list-elements.js?v=development" defer fetchpriority="high"></script>
+		<script type="text/javascript" src="./js/browser.js?v=development" defer fetchpriority="high"></script>
+		<script type="text/javascript" src="./js/common.js?v=development" defer fetchpriority="high"></script>
+		<script type="text/javascript" src="./js/objects.js?v=development" defer fetchpriority="high"></script>
+		<script type="text/javascript" src="./js/options.js?v=development" defer fetchpriority="high"></script>
+		<script type="text/javascript" src="./js/content.js?v=development" defer fetchpriority="high"></script>
+		<script type="text/javascript" src="./js/stable.js?v=development" defer fetchpriority="high"></script>
+		<script type="text/javascript" src="./js/graph.js?v=development" defer fetchpriority="high"></script>
+		<script type="text/javascript" src="./js/plugins.js?v=development" defer fetchpriority="high"></script>
+		<script type="text/javascript" src="./js/rtorrent.js?v=development" defer fetchpriority="high"></script>
+		<script type="text/javascript" src="./js/webui.js?v=development" defer fetchpriority="high"></script>
+		<script type="text/javascript" src="./js/bootstrap.bundle.min.js?v=development" defer></script>
 		<script type="module">
-			import * as bgModule from "./js/backgroundtask.js";
-			import * as catModule from "./js/category-list.js";
+			import * as bgModule from "./js/backgroundtask.js?v=development";
+			import * as catModule from "./js/category-list.js?v=development";
 			window.__rutorrentModules = [bgModule, catModule];
 			if (typeof loadUILang === "function") {
 				window.__uiLangReady = new Promise((resolve) => loadUILang(resolve));

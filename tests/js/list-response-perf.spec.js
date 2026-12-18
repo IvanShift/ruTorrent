@@ -14,6 +14,7 @@ function loadStack() {
     el.textContent = readFileSync(src, { encoding: "utf-8" });
     document.body.appendChild(el);
   }
+  window.theURLs.GatewayMountPoint = null;
   window.theRequestManager.cid = 0;
   window.theRequestManager.torrents = {};
 }
