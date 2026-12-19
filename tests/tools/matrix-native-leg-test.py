@@ -200,10 +200,15 @@ os.execvp('cc', ['cc', *args[index+1:]])
         self.assertLess(command.index("rename-noreplace-test.sh"), check)
         self.assertLess(check, command.index("bash tests/php-test.sh"))
         self.assertIn("php -c tests/php-test.ini -r", command)
-        plain_args, plain_command, plain_files = self.launch_leg("8.1")
-        self.assertIn("php:8.1-cli", plain_args)
-        self.assertEqual({}, plain_files)
-        self.assertNotIn("opcache", plain_command)
+
+    def test_plain_legs_run_the_suite_on_the_requested_cli_image(self):
+        for leg, image in (("7.4", "php:7.4-cli"), ("8.1", "php:8.1-cli"), ("8.6", "php:8.6-nts")):
+            with self.subTest(leg=leg):
+                args, command, files = self.launch_leg(leg)
+                self.assertIn(image, args)
+                self.assertIn("bash tests/php-test.sh", command)
+                self.assertEqual({}, files)
+                self.assertNotIn("opcache", command)
 
     def test_jit_check_passes_only_when_the_jit_is_on(self):
         php = shutil.which("php")

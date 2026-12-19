@@ -4,7 +4,7 @@
 # pre-commit hook can skip a run it has already seen.
 #
 #   tools/matrix.sh                 all legs: local PHP, php:8.1-cli, php:8.1-cli with
-#                                   hosted CI's tracing JIT (8.1-jit), php:7.4-cli,
+#                                   hosted CI's tracing JIT (8.1-jit), php:8.6-nts, php:7.4-cli,
 #                                   plus no-iconv tracker suites and packaged creator and unpack smokes in the shipped image
 #   tools/matrix.sh local 7.4       only these legs
 #   tools/matrix.sh prod-kinozal    shipped-image no-iconv tracker suites, creator and unpack smokes
@@ -35,7 +35,7 @@
 # Why the run directory is ~/.cache/rtm and not something readable: a leg's
 # TMPDIR must stay short. The unique run suffix still fits the budget.
 # SCGITransportFixture binds a UNIX socket at
-# TMPDIR/rutorrent-scgi-<23-char uniqid>/scgi.sock, 49 bytes below TMPDIR,
+# TMPDIR/rutorrent-scgi-<23-char uniqid>/s.sock, 46 bytes below TMPDIR,
 # and Linux sun_path holds 107. PHP does not refuse a longer path -- it
 # truncates it (a Notice the fixture silences with @), bind() then lands on
 # the directory itself, and the test reports "SCGI fixture peer exited:
@@ -56,10 +56,10 @@ mkdir -p "$base" || exit 1
 base="$(cd "$base" && pwd -P)" || exit 1
 marker="${base}/last-green"
 prod_image="${RUTORRENT_MATRIX_PROD_IMAGE:-ivanshift/rutorrent:latest}"
-# Both runner modes add /XXX per file before the fixture's socket suffix.
-tmpdir_budget=$((107 - 49 - 4))
-# Four suite legs run side by side, so 6 files per leg keep 24 PHP processes
-# and their fixtures within this machine's 24 cores.
+# Both runner modes add /XXXXXX per file before the fixture's socket suffix.
+tmpdir_budget=$((107 - 46 - 7))
+# On 24 CPUs the full matrix took 132s with six jobs per suite leg (up to
+# 30 files across five legs), compared with 171s with four jobs per leg.
 php_jobs="${MATRIX_PHP_JOBS:-6}"
 
 # A tracked path removed in the working tree is deliberately absent. A file
@@ -157,7 +157,7 @@ runtime_fingerprint() (
         else
             printf 'local PHP: not selected\n'
         fi
-        for image in php:8.1-cli php:7.4-cli "$prod_image"; do
+        for image in php:8.1-cli php:8.6-nts php:7.4-cli "$prod_image"; do
             printf '%s ' "$image"
             timeout 5s docker image inspect --format '{{.Id}}' "$image" 2>/dev/null || printf 'unavailable\n'
         done
@@ -187,7 +187,7 @@ fi
 legs=("$@")
 record_green=0
 if [ "${#legs[@]}" -eq 0 ]; then
-	legs=(local 8.1 8.1-jit 7.4 prod-kinozal)
+	legs=(local 8.1 8.1-jit 8.6 7.4 prod-kinozal)
 	record_green=1
 fi
 
@@ -195,7 +195,7 @@ stamp="$(date -u +%y%m%d%H%M%S)"
 declare -A seen_legs=()
 for leg in "${legs[@]}"; do
     case "$leg" in
-        local|7.4|8.1|8.1-jit|prod-kinozal) ;;
+        local|7.4|8.1|8.1-jit|8.6|prod-kinozal) ;;
         *) echo "matrix.sh: unknown leg: $leg" >&2; exit 2 ;;
     esac
     if [ -n "${seen_legs[$leg]+set}" ]; then

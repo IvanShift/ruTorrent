@@ -1651,9 +1651,9 @@ function erasedataStagingFile($directory, $prefix)
 // a caller that does not check the return value cannot proceed on one either,
 // because there is nothing under the final name to proceed on.
 //
-// Returns true only when the bytes are published. Every failure leaves the final
-// name exactly as it was and removes the staging object.
-function erasedataWriteDurableFile($path, $bytes, $mode = null)
+// Marker recovery requires a private mode. Other callers retain best-effort
+// chmod. A failed publication leaves the final name alone.
+function erasedataWriteDurableFile($path, $bytes, $mode = null, $requireMode = false)
 {
     if (!is_string($path) || $path === '' || strpos($path, "\0") !== false
         || !is_string($bytes)) {
@@ -1703,8 +1703,8 @@ function erasedataWriteDurableFile($path, $bytes, $mode = null)
         $complete = false;
     }
     if ($complete) {
-        @chmod($staging, $mode);
-        if (@rename($staging, $path) === true) {
+        $configured = @chmod($staging, $mode);
+        if (($configured || !$requireMode) && @rename($staging, $path) === true) {
             return(true);
         }
     }
@@ -1884,25 +1884,76 @@ function erasedataProtectPrivateParent($root)
     return(true);
 }
 
-// The only key is stored in the protected obligation queue. An incomplete key
-// after a crash is a visible hold, never a reason to invent replacement trust.
-// Only an empty, service-owned unsigned shell can be discarded after a
-// crash-before-marker. A body or marker of unknown provenance remains held.
-function erasedataDiscardEmptyUnsignedRoot($root)
+// Reads can change atime. Compare the identity and the metadata we admitted.
+function erasedataSamePrivateMetadata($before, $after)
 {
+    return(erasedataSameStatIdentity($before, $after)
+        && $before['uid'] === $after['uid'] && $before['mode'] === $after['mode']
+        && $before['nlink'] === $after['nlink'] && $before['size'] === $after['size']);
+}
+
+// A crash before the atomic marker publication can leave only the writer's
+// staging file. Never accept an unsigned .name or a partial final marker.
+function erasedataDiscardUninitializedRoot(
+    $root,
+    $reservationKey,
+    ErasedataFilesystemOps $filesystem,
+    &$failure = null
+) {
     if (!erasedataProtectPrivateParent($root)) {
         return(false);
     }
     $uid = erasedataEffectiveUid();
     clearstatcache(true, $root);
     $stat = @lstat($root);
-    $entries = @scandir($root);
-    return($uid !== false && is_array($stat) && $stat['uid'] === $uid
-        && ($stat['mode'] & 0170000) === 0040000
-        && is_array($entries) && count(array_diff($entries, ['.', '..'])) === 0
-        && @rmdir($root));
+    if ($uid === false || !is_array($stat) || $stat['uid'] !== $uid
+        || ($stat['mode'] & 0170000) !== 0040000) {
+        return(false);
+    }
+    $lock = erasedataLockCapturedRoot($root, $failure);
+    if (!$lock) {
+        return(false);
+    }
+    $entries = $filesystem->scanDirectory($root);
+    if (!is_array($entries) || in_array('.initialized', $entries, true)) {
+        return(false);
+    }
+    if ($entries === ['.', '..']) {
+        $failure = 'retry';
+        return($filesystem->removeDirectory($root));
+    }
+    if (count($entries) !== 3
+        || !preg_match('/^\.\.initialized\.[a-f0-9]{32}\.tmp$/D', $entries[2])
+        || ($stat['mode'] & 0777) !== 0700 || !erasedataLeafDirectoryLinks($stat['nlink'])) {
+        $failure = 'refused';
+        return(false);
+    }
+    $path = $root . '/' . $entries[2];
+    clearstatcache(true, $path);
+    $file = @lstat($path);
+    // readBoundedFile also checks the file type before and after open.
+    if (!is_array($file) || $file['uid'] !== $uid || $file['nlink'] !== 1) {
+        return(false);
+    }
+    $expected = $reservationKey === 'manifest-consumption' ? ''
+        : erasedataPrivateRootSignature($root, $reservationKey, false);
+    $bytes = ErasedataManifestCodec::readBoundedFile($path, 64);
+    if (!is_string($expected) || !is_string($bytes) || $bytes !== substr($expected, 0, strlen($bytes))
+        || !erasedataCaptureHasNoBridge($root, $filesystem)
+        || $entries !== $filesystem->scanDirectory($root)) {
+        return(false);
+    }
+    clearstatcache();
+    if (!erasedataSamePrivateMetadata($stat, @lstat($root)) || !erasedataSamePrivateMetadata($file, @lstat($path))
+        || ErasedataManifestCodec::readBoundedFile($path, 64) !== $bytes) {
+        return(false);
+    }
+    $failure = 'retry';
+    return($filesystem->unlink($path) && $filesystem->removeDirectory($root));
 }
 
+// The only key is stored in the protected obligation queue. An incomplete key
+// after a crash is a visible hold, never a reason to invent replacement trust.
 function erasedataPrivateRootKey($reservationKey, $create)
 {
     if (!is_string($reservationKey) || $reservationKey === ''
@@ -2009,26 +2060,17 @@ function erasedataPrivateRootSignature($root, $reservationKey, $createKey)
         . $stat['dev'] . "\0" . $stat['ino'], $key));
 }
 
-function erasedataCreatePrivateMarker($root, $reservationKey = null)
+// A captured entry keeps this lock through its subsequent .name write.
+function erasedataCreatePrivateMarker($root, $reservationKey = null, &$lock = null)
 {
+    $lock = erasedataLockCapturedRoot($root);
+    $path = erasedataPrivateMarkerPath($root);
+    if (!$lock || erasedataPathExists($path) || !function_exists('chmod') || !function_exists('rename')) {
+        return(false);
+    }
     $signature = $reservationKey === null ? ''
         : erasedataPrivateRootSignature($root, $reservationKey, true);
-    if ($signature === false) {
-        return(false);
-    }
-    $path = erasedataPrivateMarkerPath($root);
-    $handle = @fopen($path, 'xb');
-    if ($handle === false) {
-        return(false);
-    }
-    @chmod($path, 0600);
-    $written = $signature === '' ? 0 : @fwrite($handle, $signature);
-    $flushed = @fflush($handle);
-    $closed = @fclose($handle);
-    if ($written !== strlen($signature) || !$flushed || !$closed) {
-        return(false);
-    }
-    return(true);
+    return($signature !== false && erasedataWriteDurableFile($path, $signature, 0600, true));
 }
 
 function erasedataPrivateMarkerIsValid($root, $reservationKey = null)
@@ -2111,8 +2153,11 @@ function erasedataCapturedEntryRoots(
                 substr($entry, strlen($prefix)),
             )) {
             $root = $parent . '/' . $entry;
-            if (erasedataDiscardCompletedCapturedRoot($root, $reservationKey, $filesystem)) {
+            if (erasedataDiscardCompletedCapturedRoot($root, $reservationKey, $filesystem, $failure)) {
                 continue;
+            }
+            if ($failure === 'busy') {
+                return(false);
             }
             if (!erasedataPathExists($root) && erasedataPathLookupAnswers($root)) {
                 continue;
@@ -2121,9 +2166,6 @@ function erasedataCapturedEntryRoots(
                 $root,
                 $reservationKey === 'manifest-consumption' ? null : $reservationKey,
             )) {
-                if (erasedataDiscardEmptyUnsignedRoot($root)) {
-                    continue;
-                }
                 FileUtil::toLog('erasedata: private root retained: unsigned or changed ' . basename($root));
                 return(false);
             }
@@ -2188,6 +2230,19 @@ function erasedataCapturedEntryRootInfo(
     ]);
 }
 
+// A marker alone can also be a completed teardown. Keep its sweeper out
+// until the name is published. The descriptor closes on return or exit.
+function erasedataLockCapturedRoot($root, &$failure = null)
+{
+    $busy = 0;
+    $handle = function_exists('fopen') && function_exists('flock') ? @fopen($root, 're') : false;
+    if (is_resource($handle) && @flock($handle, LOCK_EX | LOCK_NB, $busy)) {
+        return($handle);
+    }
+    $failure = $busy ? 'busy' : 'retry';
+    return(false);
+}
+
 function erasedataCreateCapturedEntryRoot(
     $path,
     $reservationKey,
@@ -2196,7 +2251,8 @@ function erasedataCreateCapturedEntryRoot(
 ) {
     $parts = erasedataEntryIdentityParts($expected);
     $token = erasedataPrivateToken();
-    if ($parts === false || $token === false) {
+    if ($parts === false || $token === false
+        || !function_exists('chmod') || !function_exists('file_put_contents')) {
         return(false);
     }
     $root = erasedataCapturedEntryPrefix($path, $reservationKey)
@@ -2205,20 +2261,26 @@ function erasedataCreateCapturedEntryRoot(
         || !$filesystem->makeDirectory($root, 0700)) {
         return(false);
     }
-    $namePath = erasedataCapturedEntryNamePath($root);
-    $name = base64_encode(FileUtil::getFileName($path));
-    $written = @file_put_contents($namePath, $name, LOCK_EX);
-    @chmod($namePath, 0600);
-    if ($written !== strlen($name) || !erasedataCreatePrivateMarker(
-        $root,
-        $reservationKey === 'manifest-consumption' ? null : $reservationKey,
-    )) {
-        $filesystem->unlink($namePath);
-        $filesystem->unlink(erasedataPrivateMarkerPath($root));
+    // mkdir can inherit setgid. Recovery requires the exact private mode.
+    if (!@chmod($root, 0700)) {
         $filesystem->removeDirectory($root);
         return(false);
     }
-    return($root);
+    if (erasedataCreatePrivateMarker(
+        $root,
+        $reservationKey === 'manifest-consumption' ? null : $reservationKey,
+        $lock,
+    )) {
+        $namePath = erasedataCapturedEntryNamePath($root);
+        $name = base64_encode(FileUtil::getFileName($path));
+        $written = @file_put_contents($namePath, $name, LOCK_EX);
+        @chmod($namePath, 0600);
+        if ($written === strlen($name)) {
+            return($root);
+        }
+    }
+    erasedataRemoveCapturedEntryRoot($root, $filesystem);
+    return(false);
 }
 
 function erasedataCapturedEntryBridgeMatches(
@@ -2330,41 +2392,107 @@ function erasedataRemoveCapturedEntryRoot(
     return($filesystem->removeDirectory($root) || !erasedataPathExists($root));
 }
 
-// Cleanup removes .name before .initialized. A crash there leaves no public
-// basename, but the signed marker still authenticates the root and parent
-// inodes. Retire only that exact metadata shell; never resume payload work or
-// remove a public bridge from a shell whose name record has gone.
+// An interrupted open can leave a zero-byte .name before its first write.
+// Return its identity, null for a lone marker, or false for any other state.
+function erasedataCapturedShellNameStat($root, $contents, $uid)
+{
+    $marker = basename(erasedataPrivateMarkerPath($root));
+    if (!is_array($contents) || !in_array($marker, $contents, true)) {
+        return(false);
+    }
+    $name = erasedataCapturedEntryNamePath($root);
+    $extra = array_values(array_diff($contents, ['.', '..', $marker]));
+    if (!$extra) {
+        return(null);
+    }
+    clearstatcache(true, $name);
+    $stat = @lstat($name);
+    return($extra === [basename($name)] && is_array($stat)
+        && ($stat['mode'] & 0170000) === 0100000 && $stat['uid'] === $uid
+        && $stat['nlink'] === 1 && $stat['size'] === 0 ? $stat : false);
+}
+
+function erasedataCaptureHasNoBridge($root, ErasedataFilesystemOps $filesystem)
+{
+    $parent = dirname($root);
+    $entries = $filesystem->scanDirectory($parent);
+    if (!is_array($entries)) {
+        return(false);
+    }
+    foreach ($entries as $entry) {
+        if ($entry === '.' || $entry === '..') {
+            continue;
+        }
+        $stat = erasedataListedEntryStat($parent, $entry);
+        if ($stat === null) {
+            continue;
+        }
+        if (!is_array($stat)) {
+            return(false);
+        }
+        if (($stat['mode'] & 0170000) === 0120000) {
+            $target = $filesystem->readLink($parent . '/' . $entry);
+            if (!is_string($target) || strpos($target, basename($root)) !== false) {
+                return(false);
+            }
+        }
+    }
+    return(true);
+}
+
+// Creation writes .initialized first and cleanup removes it last. Between
+// the two records the public basename is unavailable. Retire only the
+// metadata shell, without touching a public bridge or resuming payload work.
 function erasedataDiscardCompletedCapturedRoot(
     $root,
     $reservationKey,
-    ErasedataFilesystemOps $filesystem
+    ErasedataFilesystemOps $filesystem,
+    &$failure = null
 ) {
+    $failure = 'unresolved';
     if (preg_match(
         '/^\.erasedata-entry-[a-f0-9]{64}-[0-9]+-[0-9]+-[ldfo]-[a-f0-9]{32}$/D',
         basename($root),
-    ) !== 1 || !erasedataProtectPrivateParent($root)) {
+    ) !== 1) {
+        $failure = 'refused';
         return(false);
+    }
+    if (!erasedataProtectPrivateParent($root)) {
+        return(false);
+    }
+    $marker = erasedataPrivateMarkerPath($root);
+    if (!erasedataPathExists($marker)) {
+        return(erasedataDiscardUninitializedRoot($root, $reservationKey, $filesystem, $failure));
     }
     $uid = erasedataEffectiveUid();
     $parent = dirname($root);
     $parentStat = @lstat($parent);
     clearstatcache(true, $root);
     $rootStat = @lstat($root);
+    if ($uid === false || !is_array($parentStat) || !is_array($rootStat)
+        || $rootStat['uid'] !== $uid || ($rootStat['mode'] & 0177777) !== 0040700) {
+        return(false);
+    }
+    $lock = erasedataLockCapturedRoot($root, $failure);
+    if (!$lock) {
+        return(false);
+    }
     $contents = $filesystem->scanDirectory($root);
-    $marker = erasedataPrivateMarkerPath($root);
     clearstatcache(true, $marker);
     $markerStat = @lstat($marker);
-    if ($uid === false || !is_array($parentStat) || !is_array($rootStat)
-        || $rootStat['uid'] !== $uid || ($rootStat['mode'] & 0177777) !== 0040700
-        || !erasedataLeafDirectoryLinks($rootStat['nlink']) || !is_array($contents)
-        || array_values(array_diff($contents, ['.', '..'])) !== [basename($marker)]
-        || !is_array($markerStat) || $markerStat['uid'] !== $uid
+    $nameStat = erasedataCapturedShellNameStat($root, $contents, $uid);
+    if (!erasedataLeafDirectoryLinks($rootStat['nlink']) || $nameStat === false || !is_array($markerStat)) {
+        return(false);
+    }
+    if ($markerStat['uid'] !== $uid
         || ($markerStat['mode'] & 0177777) !== 0100600 || $markerStat['nlink'] !== 1
         || $markerStat['size'] !== ($reservationKey === 'manifest-consumption' ? 0 : 64)) {
+        $failure = 'refused';
         return(false);
     }
     $handle = @fopen($marker, 'rb');
     if (!is_resource($handle)) {
+        $failure = 'retry';
         return(false);
     }
     try {
@@ -2378,55 +2506,26 @@ function erasedataDiscardCompletedCapturedRoot(
         if (!is_string($signature) || !is_string($stored) || !hash_equals($signature, $stored)) {
             return(false);
         }
-        $entries = $filesystem->scanDirectory($parent);
-        if (!is_array($entries)) {
+        if (!erasedataCaptureHasNoBridge($root, $filesystem)) {
             return(false);
-        }
-        foreach ($entries as $entry) {
-            if ($entry === '.' || $entry === '..') {
-                continue;
-            }
-            $path = $parent . '/' . $entry;
-            $stat = erasedataListedEntryStat($parent, $entry);
-            if ($stat === null) {
-                continue;
-            }
-            if (!is_array($stat)) {
-                return(false);
-            }
-            if (($stat['mode'] & 0170000) === 0120000) {
-                $target = $filesystem->readLink($path);
-                if (!is_string($target) || strpos($target, basename($root)) !== false) {
-                    return(false);
-                }
-            }
         }
         clearstatcache();
         $currentContents = $filesystem->scanDirectory($root);
         $currentRoot = @lstat($root);
         $currentMarker = @lstat($marker);
         if (!erasedataSameStatIdentity($parentStat, @lstat($parent))
-            || !erasedataSameStatIdentity($rootStat, $currentRoot)
-            || !erasedataSameStatIdentity($markerStat, $currentMarker)
-            || !is_array($currentContents)
-            || array_values(array_diff($currentContents, ['.', '..'])) !== [basename($marker)]) {
+            || !erasedataSamePrivateMetadata($rootStat, $currentRoot)
+            || !erasedataSamePrivateMetadata($markerStat, $currentMarker)
+            || erasedataCapturedShellNameStat($root, $currentContents, $uid) !== $nameStat) {
             return(false);
-        }
-        foreach (['uid','mode','nlink'] as $field) {
-            if ($currentRoot[$field] !== $rootStat[$field]) {
-                return(false);
-            }
-        }
-        foreach (['uid','mode','nlink','size'] as $field) {
-            if ($currentMarker[$field] !== $markerStat[$field]) {
-                return(false);
-            }
         }
         if (!@rewind($handle) || ErasedataManifestCodec::readBoundedHandle($handle, 64) !== $stored
             || !erasedataProtectPrivateParent($root)) {
             return(false);
         }
-        if (!$filesystem->unlink($marker)) {
+        $failure = 'retry';
+        if (($nameStat !== null && !$filesystem->unlink(erasedataCapturedEntryNamePath($root)))
+            || !$filesystem->unlink($marker)) {
             return(false);
         }
         return($filesystem->removeDirectory($root) || (!erasedataPathExists($root) && erasedataPathLookupAnswers($root)));
@@ -2567,16 +2666,16 @@ function erasedataDeleteCapturedEntry(
     return(erasedataRemoveCapturedEntryRoot($info['root'], $filesystem));
 }
 
-// A false return here stops the caller's whole pass, not one entry of it, so
-// $blocker carries out the single leftover that could not be got past. Callers
-// that only branch on the boolean are unaffected; the one that reports to an
-// operator has something to name.
+// A false return stops the whole pass. Name the first blocker and only
+// promise a retry for a busy lock or a known I/O failure.
 function erasedataResumeCapturedEntries(
     $parent,
     $reservationKey,
     ErasedataFilesystemOps $filesystem,
-    &$blocker = null
+    &$blocker = null,
+    &$failure = null
 ) {
+    $failure = 'retry';
     $entries = $filesystem->scanDirectory($parent);
     if ($entries === false) {
         $blocker = $parent;
@@ -2587,40 +2686,24 @@ function erasedataResumeCapturedEntries(
             continue;
         }
         $root = $parent . '/' . $entry;
-        if (erasedataDiscardCompletedCapturedRoot($root, $reservationKey, $filesystem)) {
+        if (erasedataDiscardCompletedCapturedRoot($root, $reservationKey, $filesystem, $failure)) {
             continue;
+        }
+        if ($failure === 'busy') {
+            $blocker = $root;
+            return(false);
         }
         if (!erasedataPathExists($root) && erasedataPathLookupAnswers($root)) {
             continue;
         }
         if ($reservationKey !== 'manifest-consumption'
             && !erasedataPrivateMarkerIsValid($root, $reservationKey)) {
-            if (erasedataDiscardEmptyUnsignedRoot($root)) {
-                continue;
-            }
             FileUtil::toLog('erasedata: private root retained: unsigned or changed ' . basename($root));
             $blocker = $root;
             return(false);
         }
         $name = erasedataCapturedEntryName($root);
         if ($name === false) {
-            // A crash inside erasedataCreateCapturedEntryRoot(), in the window
-            // between makeDirectory() and the .name/.initialized writes, leaves
-            // this root EMPTY, and an empty one has nothing in it to lose.
-            // rmdir() is the entire heal: it is atomic, it refuses a directory
-            // that holds anything, and it refuses a symlink, so the only thing
-            // it can ever take away is that window's residue -- including when
-            // the process still inside the window races this one, because the
-            // creator's next act is to write .name, which fails against a
-            // removed directory and is retried whole. A root that still holds
-            // bytes is not this function's to guess at: it is named and
-            // refused, and the caller has to say so.
-            $contents = $filesystem->scanDirectory($root);
-            if (is_array($contents)
-                && count(array_diff($contents, ['.', '..'])) === 0
-                && $filesystem->removeDirectory($root)) {
-                continue;
-            }
             $blocker = $root;
             return(false);
         }
@@ -2629,6 +2712,8 @@ function erasedataResumeCapturedEntries(
             continue;
         }
         if (!erasedataDeleteCapturedEntry($path, null, $reservationKey, $filesystem)) {
+            // The shell check cannot explain a failed resume of a named entry.
+            $failure = 'unresolved';
             $blocker = $root;
             return(false);
         }

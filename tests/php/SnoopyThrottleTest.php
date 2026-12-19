@@ -9,9 +9,8 @@
 // Wire times are the fixture's: hrtime() when the stand-in started, the same
 // monotonic clock in every process, so they compare across processes. They
 // come after the stand-in's own process and PHP startup, though: a late start
-// only lengthens a measured wait, so a lower bound may use them, but how soon
-// a request left, and the turns of two processes, are judged where fetch()
-// hands the request to curl (ThrottleRecordingSnoopy below).
+// only lengthens a measured wait. Judge individual turns by the reservation
+// and hand-off to curl (ThrottleRecordingSnoopy below).
 
 // A child process runs this file with --child <config.json>: it shares the
 // parent's profile and scripted curl, fetches the configured URLs and prints
@@ -118,10 +117,23 @@ function throttleFetch($url, $deadline = null, $tag = null, $complex = false, $m
 class ThrottleStateFiles
 {
     public static $refuseLocks = false;
-    public static $firstWrite;
     public $context;
+    private static $firstWrite;
     private $handle;
     private $throttleFile;
+
+    public static function observeFetch($url)
+    {
+        self::$firstWrite = null;
+        try {
+            self::install();
+            $fetch = throttleFetch($url);
+            $fetch['firstWrite'] = self::$firstWrite;
+            return $fetch;
+        } finally {
+            stream_wrapper_restore('file');
+        }
+    }
 
     public static function install()
     {
@@ -452,13 +464,26 @@ function throttleHandoff(array $fetch, array $request, $message)
     return $launch;
 }
 
-// A request that waits for no turn is handed to curl promptly. Ignore the
-// stand-in's startup after that (see ThrottleRecordingSnoopy).
-function throttleAssertPrompt(array $fetch, array $request, $limit, $message)
+function throttleAssertNoTurn(array $fetch, array $request, $message)
 {
     $launch = throttleHandoff($fetch, $request, $message);
-    $wait = $launch['clock'] - $fetch['called'];
-    testAssertTrue($wait < $limit, sprintf('%s (handed to curl %.3f s after the call)', $message, $wait));
+    testAssertSame(null, $launch['turn'], $message . ': no turn was reserved');
+}
+
+// enterThrottle() writes the reservation before sleeping. Compare the
+// granted start to that write so descheduling before or after the
+// reservation cannot look like a wait for an extra turn.
+function throttleAssertPrompt(array $fetch, array $request, $message)
+{
+    $launch = throttleHandoff($fetch, $request, $message);
+    $firstWriteAt = $fetch['firstWrite'];
+    testAssertTrue(
+        is_float($launch['turn']) && is_float($firstWriteAt)
+            && $fetch['wallCalled'] <= $firstWriteAt && $firstWriteAt <= $launch['wall'],
+        $message . ': the request received a turn and attempted a state write before the hand-off',
+    );
+    $wait = max(0.0, $launch['turn'] - $firstWriteAt);
+    testAssertTrue($wait <= 0.000001, sprintf('%s (reserved delay %.6f s)', $message, $wait));
 }
 
 function throttleAssertBetween($value, $low, $high, $message)
@@ -726,7 +751,7 @@ $tests = [
         $wire = throttleWire();
         foreach ($others as $i => $other) {
             testAssertSame(true, $other['ok'], $outside[$i] . ' is answered');
-            throttleAssertPrompt($other, $wire[$i + 1], $interval / 2, $outside[$i] . ' does not wait for the group');
+            throttleAssertNoTurn($other, $wire[$i + 1], $outside[$i] . ' is outside the group');
         }
         throttleAssertAfter($first, $subdomain, $interval, 'A subdomain waits for the group\'s turn');
         testAssertSame(true, $subdomain['ok'], 'The subdomain is answered');
@@ -1244,12 +1269,11 @@ $tests = [
             testAssertSame(false, $lost['ok'], "curl exit $exit fails the fetch");
             testAssertSame($exit, $lost['status'], "curl's exit code $exit is the status");
             testAssertSame("Error: cURL could not retrieve the document, error $exit.", $lost['error'], "curl exit $exit is reported");
-            $wire = throttleWire();
             throttleAssertAfter($first, $lost, $interval, "The request lost with exit $exit waited for its turn");
             testAssertSame($before['next'], throttleState($group)['next'], "Exit $exit hands the turn back: the next turn is the one before it");
-            $after = throttleFetch("$host/after");
+            $after = ThrottleStateFiles::observeFetch("$host/after");
             $wire = throttleWire();
-            throttleAssertPrompt($after, $wire[2], $interval / 2, "After exit $exit the next request takes the returned turn at once");
+            throttleAssertPrompt($after, $wire[2], "After exit $exit the next request takes the returned turn at once");
             testAssertTrue($wire[2]['time'] - $wire[0]['time'] >= $interval, "and stays an interval after the last request that reached the host");
             throttleAssertWire(["$host/first", "$host/lost", "$host/after"], "Each request went out once (exit $exit)");
         }
@@ -1528,26 +1552,8 @@ $tests = [
             sprintf('It was admitted and waited for its turn (%.3f s, precondition)', $late['returned'] - $late['called']),
         );
         testAssertSame($turn, throttleState('phantom'), 'Its unused turn was handed back');
-        // enterThrottle() writes the reservation before sleeping. Compare the
-        // granted start to that write so descheduling before or after the
-        // reservation cannot look like a wait for an extra turn.
-        ThrottleStateFiles::install();
-        try {
-            $next = throttleFetch('https://phantom.test/next');
-        } finally {
-            stream_wrapper_restore('file');
-        }
-        $launch = throttleHandoff($next, throttleWire()[1], 'The next request');
-        $firstWriteAt = ThrottleStateFiles::$firstWrite;
-        testAssertTrue(
-            is_float($launch['turn']) && is_float($firstWriteAt) && $firstWriteAt <= $launch['wall'],
-            'The next request received a turn and attempted a state write before the hand-off',
-        );
-        $wait = max(0.0, $launch['turn'] - $firstWriteAt);
-        testAssertTrue(
-            $wait < $interval / 2,
-            sprintf('The next request does not wait for a turn nobody used (reserved delay %.3f s)', $wait),
-        );
+        $next = ThrottleStateFiles::observeFetch('https://phantom.test/next');
+        throttleAssertPrompt($next, throttleWire()[1], 'The next request does not wait for a turn nobody used');
         throttleAssertWire(['https://phantom.test/first', 'https://phantom.test/next'], 'The refused request never reached the wire');
     },
     'stored turns, pauses and strikes no writer could have stored are ignored and replaced' => function () {
@@ -1728,7 +1734,7 @@ $tests = [
             throttleFetch("https://invalid$i.test/one");
             $second = throttleFetch("https://invalid$i.test/two");
             $wire = throttleWire();
-            throttleAssertPrompt($second, $wire[count($wire) - 1], $interval / 2, 'Group name ' . json_encode($name) . ' throttles nothing');
+            throttleAssertNoTurn($second, $wire[count($wire) - 1], 'Group name ' . json_encode($name) . ' throttles nothing');
         }
         testAssertSame($files, glob($settings . '/throttle-*'), 'Invalid names create no state file');
         Snoopy::throttleHosts(str_repeat('a', 32), ['boundary.test'], $interval, 1, 1);
@@ -1743,39 +1749,33 @@ $tests = [
     },
     'a disabled group takes no turns, and each half of a group works on its own' => function () {
         $interval = 0.4;
-        $offs = ['negative' => [-1, -1], 'text' => ['none', 'none'], 'infinite' => [INF, 1]];
-        $plan = [ScriptedCurlFixture::reply('GET', 'https://toggle.test/one', 200, ''),
-            ScriptedCurlFixture::reply('GET', 'https://toggle.test/two', 200, '')];
-        foreach ($offs as $name => $values) {
+        $offs = ['toggle' => [0, 0, 0], 'off-negative' => [-1, -1, 10],
+            'off-text' => ['none', 'none', 10], 'off-infinite' => [INF, 1, 10]];
+        $plan = [];
+        foreach (array_keys($offs) as $group) {
             foreach (['one', 'two'] as $path) {
-                $plan[] = ScriptedCurlFixture::reply('GET', "https://off-$name.test/$path", 200, '');
+                $plan[] = ScriptedCurlFixture::reply('GET', "https://$group.test/$path", 200, '');
             }
         }
         $plan = array_merge($plan, [ScriptedCurlFixture::reply('GET', 'https://pauseonly.test/1', 200, ''),
             ScriptedCurlFixture::reply('GET', 'https://pauseonly.test/2', 200, ''), ScriptedCurlFixture::reply('GET', 'https://pauseonly.test/3', 429, ''),
             ScriptedCurlFixture::reply('GET', 'https://paceonly.test/1', 429, ''), ScriptedCurlFixture::reply('GET', 'https://paceonly.test/2', 200, '')]);
         throttlePlan($plan);
-        Snoopy::throttleHosts('toggle', ['toggle.test'], $interval, 1, 1);
-        throttleFetch('https://toggle.test/one');
-        $turn = throttleState('toggle');
-        Snoopy::throttleHosts('toggle', ['toggle.test'], 0, 0, 0);
-        $second = throttleFetch('https://toggle.test/two');
-        $wire = throttleWire();
-        throttleAssertPrompt($second, $wire[1], $interval / 2, 'An interval and a pause of 0 disable the group');
-        testAssertSame($turn, throttleState('toggle'), 'A disabled group takes no turns');
-        foreach ($offs as $name => $values) {
-            Snoopy::throttleHosts("off-$name", ["off-$name.test"], $interval, 1, 1);
-            throttleFetch("https://off-$name.test/one");
-            Snoopy::throttleHosts("off-$name", ["off-$name.test"], $values[0], $values[1], 10);
-            $second = throttleFetch("https://off-$name.test/two");
+        foreach ($offs as $group => $values) {
+            Snoopy::throttleHosts($group, ["$group.test"], $interval, 1, 1);
+            throttleFetch("https://$group.test/one");
+            $turn = throttleState($group);
+            Snoopy::throttleHosts($group, ["$group.test"], ...$values);
+            $second = throttleFetch("https://$group.test/two");
             $wire = throttleWire();
-            throttleAssertPrompt($second, $wire[count($wire) - 1], $interval / 2, "A $name interval and pause disable the group");
+            throttleAssertNoTurn($second, $wire[count($wire) - 1], "$group is disabled");
+            testAssertSame($turn, throttleState($group), "Disabling $group leaves its state unchanged");
         }
         Snoopy::throttleHosts('pauseonly', ['pauseonly.test'], 0, 0.5, 0.5);
         throttleFetch('https://pauseonly.test/1');
-        $second = throttleFetch('https://pauseonly.test/2');
+        $second = ThrottleStateFiles::observeFetch('https://pauseonly.test/2');
         $wire = throttleWire();
-        throttleAssertPrompt($second, $wire[count($wire) - 1], $interval / 2, 'An interval of 0 spaces nothing');
+        throttleAssertPrompt($second, $wire[count($wire) - 1], 'An interval of 0 spaces nothing');
         testAssertSame('429', throttleFetch('https://pauseonly.test/3')['status'], 'The pause-only group draws a 429');
         throttleAssertRefused(throttleFetch('https://pauseonly.test/4'), Snoopy::REQUEST_THROTTLED, 'and still pauses on it');
         Snoopy::throttleHosts('paceonly', ['paceonly.test'], $interval, 0, 0);

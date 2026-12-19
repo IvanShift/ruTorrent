@@ -94,7 +94,7 @@ function erasedataDirectoryReservations(
             )) {
             $root = $directory . '/' . $entry;
             if (!erasedataPrivateMarkerIsValid($root, $reservationKey)) {
-                if (erasedataDiscardEmptyUnsignedRoot($root)) {
+                if (erasedataDiscardUninitializedRoot($root, $reservationKey, $filesystem)) {
                     continue;
                 }
                 FileUtil::toLog('erasedata: private root retained: unsigned or changed ' . basename($root));
@@ -348,7 +348,7 @@ function erasedataRecoveryCaptureRoots($target, ErasedataFilesystemOps $filesyst
             && preg_match('/^[a-f0-9]{32}$/D', substr($entry, strlen($prefix)))) {
             $root = $directory . '/' . $entry;
             if (!erasedataPrivateMarkerIsValid($root, $reservationKey)) {
-                if (erasedataDiscardEmptyUnsignedRoot($root)) {
+                if (erasedataDiscardUninitializedRoot($root, $reservationKey, $filesystem)) {
                     continue;
                 }
                 FileUtil::toLog('erasedata: private root retained: unsigned or changed ' . basename($root));
@@ -1172,24 +1172,14 @@ function erasedataCompleteForcedDirectory(
             $filesystem,
             $linkTarget,
         );
-        if (!erasedataPathExists($reserved)) {
-            if ($restoredLink && is_callable($markPhase)
-                && call_user_func($markPhase, $reservation, 'verify-deleting')) {
-                $recovery = erasedataRecoveryLinkTarget(
-                    $path,
-                    $filesystem,
-                    $logicalPath,
-                    $reservationKey,
-                );
-                return($recovery !== false && erasedataDeleteRecoveryDirectory(
-                    $path,
-                    $recovery,
-                    $reservationKey,
-                    $filesystem,
-                    $markPhase,
-                    $reservation,
-                ));
-            }
+        $missing = !erasedataPathExists($reserved);
+        $deleting = is_callable($markPhase)
+            && call_user_func($markPhase, $reservation, 'verify-deleting');
+        // In the captured phase, require the same live directory before and
+        // after the second rename's link is published in the first slot.
+        $resuming = $restoredLink && ($missing || is_link($reserved)) && is_callable($markPhase)
+            && call_user_func($markPhase, $reservation, 'verify-captured');
+        if ($missing && !$resuming && !($restoredLink && $deleting)) {
             if (is_callable($markPhase)
                 && !call_user_func($markPhase, $reservation, 'verify-missing')) {
                 return(false);
@@ -1227,9 +1217,7 @@ function erasedataCompleteForcedDirectory(
                 )
                 : true);
         }
-        $deleting = is_callable($markPhase)
-            && call_user_func($markPhase, $reservation, 'verify-deleting');
-        if (!$deleting && (!erasedataReservationHasEncodedIdentity(
+        if (!$deleting && !$resuming && (!erasedataReservationHasEncodedIdentity(
             $reservation,
             $path,
             $reservationKey,
@@ -1252,6 +1240,10 @@ function erasedataCompleteForcedDirectory(
             return(false);
         }
         $recovery = erasedataRecoveryLinkTarget($path, $filesystem, $logicalPath, $reservationKey);
+        // Only the later deleting phase can account for a missing directory.
+        if ($resuming && (empty($recovery['captured']) || empty($recovery['exists']))) {
+            return(false);
+        }
         return($recovery !== false && erasedataDeleteRecoveryDirectory(
             $path,
             $recovery,
@@ -1964,15 +1956,24 @@ function erasedataResumeCleanupCapturedTargets(
             }
             $root = $parent . '/' . $name;
             $original = erasedataCapturedEntryName($root);
-            $candidate = $parent . '/' . $original;
-            if ($original === false || !isset($targets["p\0" . $candidate])
-                || strpos(
-                    $root,
-                    erasedataCapturedEntryPrefix($candidate, $reservationKey),
-                ) !== 0) {
-                $reason = 'capture-unbound';
-                return(false);
+            if ($original !== false) {
+                $candidate = $parent . '/' . $original;
+                if (isset($targets["p\0" . $candidate])
+                    && strpos($root, erasedataCapturedEntryPrefix($candidate, $reservationKey)) === 0) {
+                    continue;
+                }
+            } else {
+                // An interrupted metadata write or removal may leave no name.
+                // Only recover a shell bound to one of this job's targets.
+                foreach ($targets as $target) {
+                    if (strpos($root, erasedataCapturedEntryPrefix($target, $reservationKey)) === 0
+                        && erasedataDiscardCompletedCapturedRoot($root, $reservationKey, $filesystem)) {
+                        continue 2;
+                    }
+                }
             }
+            $reason = 'capture-unbound';
+            return(false);
         }
     }
     foreach ($targets as $file) {
@@ -2230,18 +2231,24 @@ final class ErasedataCollector
             'manifest-consumption',
             $this->filesystem,
             $blocker,
+            $failure,
         )) {
-            // This refusal stands in front of the whole queue rather than in
-            // front of one job, and it does not heal by itself, so it goes out
-            // through the channel $erasedebug_enabled cannot silence -- the one
-            // the retained case already uses -- and it names the exact
-            // directory to remove. The name is built from the settings path and
-            // a reservation digest: no payload path, no credential, nothing to
-            // redact.
+            // Never recommend manual cleanup of a live capture or of the queue itself.
+            if ($blocker === $listPath) {
+                $reason = 'the queue could not be read. Check directory access.';
+            } elseif ($failure === 'busy') {
+                $reason = 'the capture lock is busy. The next collection will retry.';
+            } elseif ($failure === 'refused') {
+                $reason = 'inspect this unresolved capture before removal.'
+                    . ' Nothing in the queue runs until that directory is removed by hand.';
+            } else {
+                $reason = 'the capture could not be resumed.';
+                $reason .= $failure === 'retry' ? ' The next collection will retry.'
+                    : ' Inspect it before any manual removal. Nothing in the queue runs until the capture is resolved.';
+            }
             FileUtil::toLog('erasedata: no manifest was collected for any'
-                . ' torrent and no payload was deleted, because the leftover '
-                . $blocker . ' could not be resumed or removed; nothing in the'
-                . ' queue runs until that directory is removed by hand');
+                . ' torrent and no payload was deleted. key=manifest-consumption directory='
+                . erasedataLogPath($blocker) . ' - ' . $reason);
             return;
         }
         if ($this->nativeCapability === 'legacy') {
@@ -2799,13 +2806,13 @@ final class ErasedataCollector
                     && basename($reservations[0]) !== $current['reservation'])) {
                 return(false);
             }
-            // V1 captured cannot prove removal when the private shell is gone.
-            // V2 deleting was written before rmdir under the trusted-UID contract.
+            // A forced capture can still hold the directory in its second slot.
+            // The forced replay checks that slot before accepting a missing first one.
             if ($current['phase'] === 'captured'
                 && (count($reservations) === 0
-                    || !erasedataPathExists(
+                    || (!$forced && !erasedataPathExists(
                         erasedataReservationDataPath($reservations[0]),
-                    ))) {
+                    )))) {
                 return(false);
             }
             if ($current['phase'] === 'completed'
@@ -2841,7 +2848,7 @@ final class ErasedataCollector
                         && $current['targetIno'] === (string) $entry['ino'];
                     if ($forced && !$forcedLinkMatches
                         && $current['version'] === 2
-                        && $current['phase'] === 'deleting'
+                        && in_array($current['phase'], ['captured', 'deleting'], true)
                         && $current['reservation'] !== null) {
                         $layout = erasedataRecoveryLinkLayout(
                             $parent['path'],
@@ -2947,9 +2954,9 @@ final class ErasedataCollector
             || ($phase === 'captured' && $record['phase'] === 'deleting')) {
             return($record['reservation'] === $name);
         }
-        if ($phase === 'verify-deleting') {
+        if ($phase === 'verify-deleting' || $phase === 'verify-captured') {
             return($record['version'] === 2
-                && $record['phase'] === 'deleting'
+                && 'verify-' . $record['phase'] === $phase
                 && $record['reservation'] === $name);
         }
         if ($record['reservation'] !== null && $record['reservation'] !== $name) {

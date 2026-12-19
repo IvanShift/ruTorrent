@@ -18,7 +18,8 @@ spec = importlib.util.spec_from_file_location(
 setup = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(setup)
 LOCAL_LAUNCHER = "php:8.1-cli"
-LEG_IMAGES = {"7.4": "php:7.4-cli", "8.1": "php:8.1-cli", "8.1-jit": "php:8.1-cli"}
+# PHP 8.6's default CLI image is ZTS. Match setup-php's NTS build on Ubuntu.
+LEG_IMAGES = {"7.4": "php:7.4-cli", "8.1": "php:8.1-cli", "8.1-jit": "php:8.1-cli", "8.6": "php:8.6-nts"}
 # Hosted CI's PHP 8.1 job runs setup-php's tracing JIT without Xdebug, and
 # PHP 8.1.34 miscompiled a loop under it (UTF::characterLength, 2026-10-31)
 # that the plain 8.1 leg cannot see. The image already loads opcache; this
@@ -38,8 +39,8 @@ JIT_CHECK = ('if (empty(opcache_get_status(false)["jit"]["on"])) { '
 # A parallel php-test.sh keeps its per-file durations here, in the leg's
 # TMPDIR; run_leg carries them to and from the file named by --timings.
 TIMINGS_NAME = "php-test-timings"
-# Reserve SCGITransportFixture's socket suffix and php-test.sh's per-file /XXX.
-SOCKET_TMPDIR_BUDGET = 107 - 49 - 4
+# Reserve SCGITransportFixture's socket suffix and php-test.sh's per-file /XXXXXX.
+SOCKET_TMPDIR_BUDGET = 107 - 46 - 7
 
 
 def docker_run(name, image, uid, gid, mounts, command, *, owner, local=False, groups=()):

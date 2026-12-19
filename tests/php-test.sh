@@ -188,9 +188,9 @@ run_worker() {
 test_dirs=()
 cleanup_failed=()
 start_worker() {
-	# The four-byte suffix keeps socket paths within tools/matrix.sh's budget.
+	# BusyBox mktemp requires six trailing Xs.
 	# Let mktemp finish printing the path even if the whole run is interrupted.
-	test_dirs[$1]="$(trap '' HUP INT TERM; exec mktemp -d "${TMPDIR:-/tmp}/XXX")" || test_dirs[$1]=''
+	test_dirs[$1]="$(trap '' HUP INT TERM; exec mktemp -d "${TMPDIR:-/tmp}/XXXXXX")" || test_dirs[$1]=''
 	set -m
 	run_worker "$1" </dev/null &
 	set +m

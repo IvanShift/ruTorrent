@@ -19,7 +19,7 @@ cleanup() {
     done
 }
 trap cleanup EXIT
-short_home_real="$(mktemp -d /tmp/mxXXX)"
+short_home_real="$(mktemp -d /tmp/mXXXXXX)"
 long_home="$(mktemp -d "${TMPDIR:-/tmp}/rtmlonghome.XXXXXX")"
 # The fixture needs a short HOME for the UNIX-socket path budget; only this
 # directory and symlink live in /tmp. Run data stays under TMPDIR.
@@ -52,7 +52,7 @@ os.execvp('docker', ['docker', 'run', '--rm', '--pull=never', '--name', a.name,
                     '--label', 'io.rutorrent.matrix.owner=' + a.owner,
                     '--user', a.uid + ':' + a.gid, '-v', str(d / 'tree') + ':/w',
                     '-v', str(d / 'tmp') + ':/mtmp', '-w', '/w/tests',
-                    'php:' + a.leg + '-cli', 'bash', 'php-test.sh'])
+                    'matrix-fixture:' + a.leg, 'bash', 'php-test.sh'])
 NATIVE_LEG_FIXTURE
 printf 'fixture\n' > "$scratch/tests/php/aTest.php"
 printf 'fixture\n' > "$scratch/tests/plugins/aux"
@@ -119,9 +119,9 @@ grep -q 'duplicate leg: local' "$short_home/duplicate.log" || {
     cat "$short_home/duplicate.log" >&2
     echo 'duplicate leg did not produce a clear error' >&2; exit 1
 }
-# Both runner modes give each file TMPDIR/XXX. A 14-byte HOME leaves
+# Both runner modes give each file TMPDIR/XXXXXX. A 14-byte HOME leaves
 # 55 bytes in the parent path, one over the budget for socket fixtures.
-budget_home="$short_home_real/pad"
+budget_home="$short_home_real/p"
 mkdir "$budget_home"
 for jobs in 6 1; do
     if HOME="$budget_home" MATRIX_PHP_JOBS="$jobs" "$scratch/tools/matrix.sh" local > "$short_home/budget.log" 2>&1; then
@@ -158,17 +158,23 @@ HOME="$short_home" PATH="$scratch/bin-green:$PATH" MATRIX_PHP_JOBS=64 MATRIX_TES
     cat "$short_home/jobs-full.log" >&2
     echo 'the stand-in full run was not green' >&2; exit 1
 }
-# The default run includes the tracing-JIT leg of hosted CI's PHP 8.1 job,
-# with its own durations file beside the plain 8.1 leg's.
-[ "$(LC_ALL=C sort "$short_home/jobs-full-legs.log")" = "$(printf '7.4 64 php-timings-7.4\n8.1 64 php-timings-8.1\n8.1-jit 64 php-timings-8.1-jit\nlocal 64 php-timings-local')" ] || {
+# Each runtime, including the extra 8.1 JIT run, needs its own timings file.
+suite_legs=(local 8.1 8.1-jit 8.6 7.4)
+expected_legs="${suite_legs[*]} prod-kinozal"
+expected_jobs="$(
+    for leg in "${suite_legs[@]}"; do
+        printf '%s 64 php-timings-%s\n' "$leg" "$leg"
+    done | LC_ALL=C sort
+)"
+[ "$(LC_ALL=C sort "$short_home/jobs-full-legs.log")" = "$expected_jobs" ] || {
     cat "$short_home/jobs-full-legs.log" >&2
-    echo 'the default run did not start every suite leg, the 8.1-jit leg included' >&2; exit 1
+    echo 'the default run did not start every suite leg with its own timings file' >&2; exit 1
 }
-[ "$(HOME="$short_home" "$scratch/tools/matrix.sh" last | sed -n 4p)" = jobs=64 ] \
-    && grep -q '^green on local 8.1 8.1-jit 7.4 prod-kinozal with jobs=64 in ' "$short_home/jobs-full.log" || {
+[ "$(HOME="$short_home" "$scratch/tools/matrix.sh" last | sed -n '3,4p')" = "$(printf '%s\njobs=64' "$expected_legs")" ] \
+    && grep -Fq "green on $expected_legs with jobs=64 in " "$short_home/jobs-full.log" || {
     cat "$short_home/jobs-full.log" >&2
     HOME="$short_home" "$scratch/tools/matrix.sh" last >&2
-    echo 'the green marker or summary did not name jobs=64' >&2; exit 1
+    echo 'the green marker or summary did not name every leg and jobs=64' >&2; exit 1
 }
 rm -rf -- "$scratch/bin-green" "$short_home/.cache/rtm/last-green"
 for jobs in 0 -1 two 65; do
@@ -623,11 +629,14 @@ matrix_pid=''
 sleep 0.2
 [ ! -e "$long_home/container" ] || { echo 'late-created container survived' >&2; exit 1; }
 grep -q '^removed$' "$long_home/docker.log" || { echo 'named container was not removed' >&2; exit 1; }
-# A green marker belongs to the exact runtime images, not only to source bytes.
+# Change only the PHP 8.6 image ID so another image cannot mask a missing input.
 cat > "$scratch/bin/docker" <<'DOCKER_ID'
 #!/bin/sh
 if [ "$1" = image ] && [ "$2" = inspect ]; then
-    cat "$MATRIX_TEST_IMAGE_ID"
+    case "$5" in
+        php:8.6-nts) cat "$MATRIX_TEST_IMAGE_ID" ;;
+        *) echo sha256:unchanged ;;
+    esac
     exit 0
 fi
 exit 1
@@ -638,7 +647,7 @@ image_before="$(HOME="$short_home" PATH="$scratch/bin:$PATH" MATRIX_TEST_IMAGE_I
 printf 'sha256:after\n' > "$short_home/image-id"
 image_after="$(HOME="$short_home" PATH="$scratch/bin:$PATH" MATRIX_TEST_IMAGE_ID="$short_home/image-id" "$scratch/tools/matrix.sh" digest)"
 [ "$image_before" != "$image_after" ] || {
-    echo 'runtime image replacement did not invalidate digest' >&2; exit 1
+    echo 'PHP 8.6 image replacement did not invalidate digest' >&2; exit 1
 }
 # The full marker must change when local PHP bytes or reported runtime inputs change.
 # Keep the fake Docker image ID fixed so each comparison isolates host PHP.
@@ -691,7 +700,7 @@ exit 0
 DOCKER_RED
 chmod +x "$scratch/bin/docker"
 full_marker="$(fingerprint_digest)"
-printf '%s\n2026-09-25T00:00:00Z\nlocal 8.1 8.1-jit 7.4 prod-kinozal\n' "$full_marker" \
+printf '%s\n2026-09-25T00:00:00Z\n%s\n' "$full_marker" "$expected_legs" \
     > "$short_home/.cache/rtm/last-green"
 if HOME="$short_home" PATH="$short_home/php-bin:$scratch/bin:$PATH" MATRIX_TEST_IMAGE_ID="$short_home/image-id" \
     MATRIX_TEST_PHP_INI="$short_home/php-ini" MATRIX_TEST_PHP_EXTENSION="$short_home/php-extension" \
@@ -722,7 +731,7 @@ fi
 exit 0
 DOCKER_ONLY
 chmod +x "$scratch/bin/php" "$scratch/bin/docker"
-if ! HOME="$short_home" PATH="$scratch/bin:$PATH" MATRIX_TEST_PHP_LOG="$short_home/host-php.log" "$scratch/tools/matrix.sh" 7.4 > "$short_home/no-host-php.log" 2>&1; then
+if ! HOME="$short_home" PATH="$scratch/bin:$PATH" MATRIX_TEST_PHP_LOG="$short_home/host-php.log" "$scratch/tools/matrix.sh" 7.4 8.6 > "$short_home/no-host-php.log" 2>&1; then
     cat "$short_home/no-host-php.log" >&2
     echo 'Docker-only leg incorrectly requires host PHP' >&2; exit 1
 fi

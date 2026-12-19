@@ -27,12 +27,12 @@ class SCGITransportFixtureTest extends TestCase
 
     public function testASocketPathLongerThanSunPathIsRefusedByName()
     {
-        // The fixture adds 49 bytes to TMPDIR: /rutorrent-scgi-<uniqid>/scgi.sock.
+        // The fixture adds 46 bytes to TMPDIR: /rutorrent-scgi-<uniqid>/s.sock.
         $parent = sys_get_temp_dir();
-        $room = 58 - strlen($parent) - 1;
+        $room = 61 - strlen($parent) - 1;
         $fitting = ($room > 0) ? $parent . '/' . str_repeat('f', $room) : null;
         $tooLong = $parent . '/' . str_repeat('l', max(1, $room + 1));
-        $expected = strlen($tooLong) + 49;
+        $expected = strlen($tooLong) + 46;
         if ($fitting !== null) {
             mkdir($fitting, 0700);
         }

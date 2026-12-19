@@ -422,8 +422,8 @@ cat > "$fixture_dir/PrivateTmpTest.php" <<'PHP'
 <?php
 $tmp = sys_get_temp_dir();
 $entries = array_diff(scandir($tmp), array('.', '..'));
-// tools/matrix.sh budgets exactly 4 bytes for this directory.
-if (dirname($tmp) !== getenv('RUN_TMPDIR') || strlen($tmp) !== strlen(getenv('RUN_TMPDIR')) + 4
+// BusyBox mktemp needs six Xs. The matrix budgets seven bytes including the slash.
+if (dirname($tmp) !== getenv('RUN_TMPDIR') || strlen($tmp) !== strlen(getenv('RUN_TMPDIR')) + 7
     || $entries !== array()) {
     echo "not ok - shared or used TMPDIR $tmp: " . implode(' ', $entries) . "\n1 tests, 1 failures\n";
     exit(1);

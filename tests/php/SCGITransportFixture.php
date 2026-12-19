@@ -197,7 +197,7 @@ class SCGITransportFixture
     private function boot($chunks, $holdOpen, $unix, $repeatBytes, $readDelay, $closeSecond, $versionProbe, $probeOnly)
     {
         $this->dir = sys_get_temp_dir() . '/rutorrent-scgi-' . uniqid('', true);
-        $socketPath = $this->dir . '/scgi.sock';
+        $socketPath = $this->dir . '/s.sock';
         // PHP cuts a longer path with a silenced notice, and the peer then
         // binds a name outside its directory or fails with an empty error.
         if ($unix && (strlen($socketPath) > self::MAX_SOCKET_PATH)) {
