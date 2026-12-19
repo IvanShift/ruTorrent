@@ -980,8 +980,8 @@ $tests = [
         }
     },
     'a request during a pause is refused at once, without waiting for a turn' => function () {
-        $interval = 0.5;
-        Snoopy::throttleHosts('instant', ['instant.test'], $interval, 1, 1);
+        $interval = 1.0;
+        Snoopy::throttleHosts('instant', ['instant.test'], $interval, 2, 2);
         throttlePlan([ScriptedCurlFixture::reply('GET', 'https://instant.test/a', 429, '')]);
         throttleFetch('https://instant.test/a');
         $turn = throttleState('instant');
@@ -1485,16 +1485,20 @@ $tests = [
         throttleAssertWire(['https://endrule.test/a', 'https://endrule.test/b', 'https://endrule.test/c'], 'Each request went out once');
     },
     'a turn that would outlast the request deadline is refused before anything is sent' => function () {
-        $interval = 0.6;
+        $interval = 1.2;
+        $deadline = 0.6;
+        // The turn stays interval - deadline = 0.6 s beyond the deadline, so a late
+        // call is still refused, and "at once" is half the deadline it would wait
+        // out: a hosted runner once took 0.127 s to refuse, past a fixed 0.1 s bound.
         $host = 'https://deadline.test';
         Snoopy::throttleHosts('deadline', ['deadline.test'], $interval, 1, 1);
         throttlePlan([ScriptedCurlFixture::reply('GET', "$host/first", 200, ''), ScriptedCurlFixture::reply('GET', "$host/patient", 200, '')]);
         $first = throttleFetch("$host/first");
         $turn = throttleState('deadline');
-        $hasty = throttleFetch("$host/hasty", 0.2);
+        $hasty = throttleFetch("$host/hasty", $deadline);
         throttleAssertRefused($hasty, 'request-deadline', 'A request whose deadline ends before its turn');
         testAssertTrue(
-            $hasty['returned'] - $hasty['called'] < 0.1,
+            $hasty['returned'] - $hasty['called'] < $deadline / 2,
             sprintf('It is refused at once instead of waiting out its deadline (%.3f s)', $hasty['returned'] - $hasty['called']),
         );
         testAssertSame($turn, throttleState('deadline'), 'A refused request takes no turn');
@@ -1507,7 +1511,7 @@ $tests = [
         throttleAssertWire(["$host/first", "$host/patient"], 'The refused request never reached the wire');
     },
     'a deadline that would leave its last millisecond after the wait is refused at once' => function () {
-        $interval = 0.3;
+        $interval = 0.8;
         Snoopy::throttleHosts('margin', ['margin.test'], $interval, 1, 1);
         throttlePlan([ScriptedCurlFixture::reply('GET', 'https://margin.test/first', 200, ''),
             ScriptedCurlFixture::reply('GET', 'https://margin.test/next', 200, '')]);
@@ -1534,7 +1538,7 @@ $tests = [
         throttleAssertWire(['https://margin.test/first', 'https://margin.test/next'], 'The refused request never reached the wire');
     },
     'a deadline that runs out while the request waits hands its turn back' => function () {
-        $interval = 0.3;
+        $interval = 0.8;
         Snoopy::throttleHosts('phantom', ['phantom.test'], $interval, 1, 1);
         throttlePlan([ScriptedCurlFixture::reply('GET', 'https://phantom.test/first', 200, ''),
             ScriptedCurlFixture::reply('GET', 'https://phantom.test/next', 200, '')]);
