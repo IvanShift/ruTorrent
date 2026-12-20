@@ -18,8 +18,16 @@ spec = importlib.util.spec_from_file_location(
 setup = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(setup)
 LOCAL_LAUNCHER = "php:8.1-cli"
-# PHP 8.6's default CLI image is ZTS. Match setup-php's NTS build on Ubuntu.
-LEG_IMAGES = {"7.4": "php:7.4-cli", "8.1": "php:8.1-cli", "8.1-jit": "php:8.1-cli", "8.6": "php:8.6-nts"}
+# PHP 8.6's default CLI image is ZTS. Keep both NTS (matching setup-php on
+# Ubuntu) and ZTS (php:8.6-cli, whose TSRM virtual directory layer catches
+# ZTS-only filesystem bugs in link(), stat(dir/.), /proc/fd and symlinks).
+LEG_IMAGES = {
+    "7.4": "php:7.4-cli",
+    "8.1": "php:8.1-cli",
+    "8.1-jit": "php:8.1-cli",
+    "8.6": "php:8.6-nts",
+    "8.6-zts": "php:8.6-cli",
+}
 # Hosted CI's PHP 8.1 job runs setup-php's tracing JIT without Xdebug, and
 # PHP 8.1.34 miscompiled a loop under it (UTF::characterLength, 2026-10-31)
 # that the plain 8.1 leg cannot see. The image already loads opcache; this

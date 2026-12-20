@@ -3,6 +3,7 @@
 require_once(__DIR__ . '/../../../php/utility/json.php');
 // Extracted classes omit the production bootstrap which supplies Utility.
 require_once(__DIR__ . '/../../../php/utility/utility.php');
+require_once dirname(__DIR__, 2) . '/php/PhpProcess.php';
 require_once dirname(__DIR__, 2) . '/plugins/rutracker_check/TestLib.php';
 eval(loadClassDefinition(testFindRepoRoot() . '/php/rtorrent.php', 'rTorrent'));
 class FileUtil
@@ -54,11 +55,16 @@ class BackupRaceNonMove extends AutoToolsFileTransaction
 {
     public static $dest;
     public static $killAfterMove = false;
+    public static $replaceWithSymlink = false;
     protected static function checkpoint($name)
     {
         if ($name === 'before-backup-0') {
             rename(self::$dest, self::$dest . '.other-backup');
-            file_put_contents(self::$dest, 'foreign-new');
+            if (self::$replaceWithSymlink) {
+                symlink('raced-foreign-target', self::$dest);
+            } else {
+                file_put_contents(self::$dest, 'foreign-new');
+            }
         }
         if ($name === 'after-backup-unverified-0' && self::$killAfterMove) {
             exec('kill -9 ' . getmypid());
@@ -86,6 +92,16 @@ class RestoreCollisionNonMove extends AutoToolsFileTransaction
         }
         if ($name === 'after-backup-unverified-0') {
             file_put_contents(self::$dest, 'foreign-current');
+        }
+    }
+}
+class PublishCollisionNonMove extends AutoToolsFileTransaction
+{
+    public static $dest;
+    protected static function checkpoint($name)
+    {
+        if ($name === 'after-backup-1') {
+            file_put_contents(self::$dest, 'foreign-at-link');
         }
     }
 }
@@ -291,8 +307,22 @@ foreach (['Copy', 'HardLink', 'SoftLink'] as $mode) {
             file_put_contents($root . '/dst/item/b/f', 'old-beta');
             RaceNonMove::$dest = $root . '/dst/item/b/f';
             strictAssertSame(false, RaceNonMove::run(['a/f','b/f'], $root . '/src', $root . '/dst/item', $mode), 'collision refuses');
+            strictAssertSame('foreign-new', file_get_contents($root . '/dst/item/b/f'), 'later collision actually occurred');
             strictAssertSame(true, is_link($root . '/dst/item/a/f'), 'old link restored');
             strictAssertSame('missing-old-target', readlink($root . '/dst/item/a/f'), 'link target preserved');
+        } finally {
+            strictRemoveTree($root);
+        }
+    });
+    $suite->test($mode . ' replaces occupied dangling symlink destination', function () use ($mode) {
+        $root = txFixture();
+        try {
+            symlink('missing-old-target', $root . '/dst/item/a/f');
+            strictAssertSame(true, rtOpFiles(['a/f'], $root . '/src', $root . '/dst/item', $mode), 'dangling destination replaced');
+            strictAssertSame('new-alpha', file_get_contents($root . '/dst/item/a/f'), 'new payload reachable');
+            if ($mode === 'SoftLink') {
+                strictAssertSame(true, is_link($root . '/dst/item/a/f'), 'published as symlink');
+            }
         } finally {
             strictRemoveTree($root);
         }
@@ -460,6 +490,48 @@ $suite->test('SoftLink can preserve a dangling source link', function () {
     try {
         strictAssertSame(true, rtOpFiles(['a/missing'], $root . '/src', $root . '/dst/item', 'SoftLink'), 'link');
         strictAssertSame(true, is_link($root . '/dst/item/a/missing'), 'dangling link');
+    } finally {
+        strictRemoveTree($root);
+    }
+});
+$suite->test('HardLink preserves symlink source inode without dereferencing', function () {
+    $root = txFixture();
+    try {
+        symlink($root . '/src/a/f', $root . '/src/a/live-link');
+        symlink('missing-hardlink-target', $root . '/src/a/dangling-link');
+        strictAssertSame(true, rtOpFiles(['a/live-link', 'a/dangling-link'], $root . '/src', $root . '/dst/item', 'HardLink'), 'hardlink symlinks');
+        strictAssertSame(true, is_link($root . '/dst/item/a/live-link'), 'live symlink kept as symlink');
+        strictAssertSame(lstat($root . '/src/a/live-link')['ino'], lstat($root . '/dst/item/a/live-link')['ino'], 'live symlink shares inode');
+        strictAssertSame(true, is_link($root . '/dst/item/a/dangling-link'), 'dangling symlink kept as symlink');
+        strictAssertSame(lstat($root . '/src/a/dangling-link')['ino'], lstat($root . '/dst/item/a/dangling-link')['ino'], 'dangling symlink shares inode');
+    } finally {
+        strictRemoveTree($root);
+    }
+});
+$suite->test('Copy restores a raced foreign dangling symlink after a backup identity mismatch', function () {
+    $root = txFixture();
+    try {
+        file_put_contents($root . '/dst/item/a/f', 'old-alpha');
+        BackupRaceNonMove::$dest = $root . '/dst/item/a/f';
+        BackupRaceNonMove::$killAfterMove = false;
+        BackupRaceNonMove::$replaceWithSymlink = true;
+        strictAssertSame(false, BackupRaceNonMove::run(['a/f'], $root . '/src', $root . '/dst/item', 'Copy'), 'race refuses');
+        strictAssertSame(true, is_link($root . '/dst/item/a/f'), 'raced foreign symlink restored');
+        strictAssertSame('raced-foreign-target', readlink($root . '/dst/item/a/f'), 'raced symlink target preserved');
+    } finally {
+        BackupRaceNonMove::$replaceWithSymlink = false;
+        strictRemoveTree($root);
+    }
+});
+$suite->test('SoftLink rolls back earlier publication when destination link fails EEXIST', function () {
+    $root = txFixture();
+    try {
+        file_put_contents($root . '/dst/item/a/f', 'old-alpha');
+        file_put_contents($root . '/dst/item/b/f', 'old-beta');
+        PublishCollisionNonMove::$dest = $root . '/dst/item/b/f';
+        strictAssertSame(false, PublishCollisionNonMove::run(['a/f', 'b/f'], $root . '/src', $root . '/dst/item', 'SoftLink'), 'EEXIST refuses');
+        strictAssertSame('old-alpha', file_get_contents($root . '/dst/item/a/f'), 'earlier file rolled back');
+        strictAssertSame('foreign-at-link', file_get_contents($root . '/dst/item/b/f'), 'foreign occupant preserved');
     } finally {
         strictRemoveTree($root);
     }
@@ -2125,6 +2197,147 @@ $suite->test('legacy byte paths survive committed Copy receipt recovery without 
         strictAssertSame($context['destination'], $stages[0]['commands'][1]->params[2], 'RPC destination is the original raw path');
     } finally {
         rXMLRPCRequest::reset();
+        strictRemoveTree($root);
+    }
+});
+
+class MissingLinkBinaryNonMove extends AutoToolsFileTransaction
+{
+    protected static function linkBinary()
+    {
+        return false;
+    }
+}
+
+class FailedSpawnLinkNonMove extends AutoToolsFileTransaction
+{
+    protected static function openLinkProcess($binary, $from, $to, $descriptors, &$pipes)
+    {
+        return false;
+    }
+}
+
+$suite->test('ZTS symlink link failure without link(1) names its cause in the log', function () {
+    if (!PHP_ZTS) {
+        echo "scope - link(1) helper is only used on ZTS\n";
+        return;
+    }
+    $root = txFixture();
+    try {
+        $link = $root . '/src/a/link';
+        strictAssertSame(true, symlink('f', $link), 'source symlink created');
+        FileUtil::$messages = [];
+        strictAssertSame(
+            false,
+            MissingLinkBinaryNonMove::run(['a/link'], $root . '/src', $root . '/dst/item', 'HardLink'),
+            'HardLink of symlink refuses without link(1)',
+        );
+        strictAssertSame('file-operation-refused', MissingLinkBinaryNonMove::lastRefusal()['reason'], 'HardLink refusal visible');
+        strictAssertSame(
+            true,
+            strpos(implode("\n", FileUtil::$messages), 'link(1) unavailable for ZTS symlink link') !== false,
+            'HardLink log names missing link(1): ' . implode(' | ', FileUtil::$messages),
+        );
+        strictAssertSame([], glob($root . '/session/.autotools-file-jobs/*.nonmove.json'), 'HardLink leaves no held receipt');
+
+        FileUtil::$messages = [];
+        strictAssertSame(
+            false,
+            MissingLinkBinaryNonMove::run(['a/f'], $root . '/src', $root . '/dst/item', 'SoftLink'),
+            'SoftLink refuses without link(1)',
+        );
+        strictAssertSame('file-operation-refused', MissingLinkBinaryNonMove::lastRefusal()['reason'], 'SoftLink refusal visible');
+        strictAssertSame(
+            true,
+            strpos(implode("\n", FileUtil::$messages), 'link(1) unavailable for ZTS symlink link') !== false,
+            'SoftLink log names missing link(1): ' . implode(' | ', FileUtil::$messages),
+        );
+        strictAssertSame([], glob($root . '/session/.autotools-file-jobs/*.nonmove.json'), 'SoftLink leaves no held receipt');
+    } finally {
+        strictRemoveTree($root);
+    }
+});
+
+$suite->test('ZTS symlink link failure when link(1) spawn fails names spawn failure in the log', function () {
+    if (!PHP_ZTS) {
+        echo "scope - link(1) helper is only used on ZTS\n";
+        return;
+    }
+    $root = txFixture();
+    try {
+        $link = $root . '/src/a/link';
+        strictAssertSame(true, symlink('f', $link), 'source symlink created');
+        FileUtil::$messages = [];
+        strictAssertSame(
+            false,
+            FailedSpawnLinkNonMove::run(['a/link'], $root . '/src', $root . '/dst/item', 'HardLink'),
+            'HardLink of symlink refuses when link(1) fails to start',
+        );
+        strictAssertSame('file-operation-refused', FailedSpawnLinkNonMove::lastRefusal()['reason'], 'spawn refusal visible');
+        strictAssertSame(
+            true,
+            strpos(implode("\n", FileUtil::$messages), 'link(1) could not be started for ZTS symlink link') !== false,
+            'HardLink log names link(1) spawn failure: ' . implode(' | ', FileUtil::$messages),
+        );
+        strictAssertSame([], glob($root . '/session/.autotools-file-jobs/*.nonmove.json'), 'spawn failure leaves no held receipt');
+    } finally {
+        strictRemoveTree($root);
+    }
+});
+
+$suite->test('ZTS symlink link failure with disable_functions=proc_open names proc_open in the log', function () {
+    if (!PHP_ZTS) {
+        echo "scope - link(1) helper is only used on ZTS\n";
+        return;
+    }
+    $root = txFixture();
+    try {
+        $link = $root . '/src/a/link';
+        strictAssertSame(true, symlink('f', $link), 'source symlink created');
+        $repo = dirname(__DIR__, 3);
+        $code = 'require_once ' . var_export($repo . '/php/utility/json.php', true) . ';'
+            . 'require_once ' . var_export($repo . '/php/utility/utility.php', true) . ';'
+            . 'require_once ' . var_export($repo . '/tests/plugins/rutracker_check/TestLib.php', true) . ';'
+            . 'class FileUtil { public static $messages = []; public static function toLog($m) { self::$messages[] = $m; }'
+            . ' public static function getFileName($p) { $a = explode("/", $p); return end($a); } }'
+            . 'require_once ' . var_export($repo . '/plugins/erasedata/filesystem.php', true) . ';'
+            . 'require_once ' . var_export($repo . '/plugins/erasedata/outcome.php', true) . ';'
+            . 'eval(loadClassDefinition(' . var_export($repo . '/plugins/autotools/util_rt.php', true) . ', "AutoToolsFileTransaction"));'
+            . '$root = $argv[1]; rTorrentSettings::get()->session = $root . "/session";'
+            . 'FileUtil::$messages = [];'
+            . '$ok1 = AutoToolsFileTransaction::run(["a/link"], $root . "/src", $root . "/dst/item", "HardLink");'
+            . '$ref1 = AutoToolsFileTransaction::lastRefusal(); $msg1 = FileUtil::$messages;'
+            . '$rec1 = glob($root . "/session/.autotools-file-jobs/*.nonmove.json");'
+            . 'FileUtil::$messages = [];'
+            . '$ok2 = AutoToolsFileTransaction::run(["a/f"], $root . "/src", $root . "/dst/item", "SoftLink");'
+            . '$ref2 = AutoToolsFileTransaction::lastRefusal(); $msg2 = FileUtil::$messages;'
+            . '$rec2 = glob($root . "/session/.autotools-file-jobs/*.nonmove.json");'
+            . 'echo json_encode(["ok1" => $ok1, "ref1" => $ref1, "msg1" => $msg1, "rec1" => $rec1,'
+            . ' "ok2" => $ok2, "ref2" => $ref2, "msg2" => $msg2, "rec2" => $rec2]);';
+        $run = PhpProcess::run(array_merge(
+            PhpProcess::sameIni(),
+            ['-d', 'disable_functions=proc_open', '-r', $code, '--', $root],
+        ));
+        strictAssertSame(0, $run['code'], 'proc_open-disabled child exited cleanly: ' . $run['err']);
+        $res = json_decode($run['out'], true);
+        strictAssertSame(true, is_array($res), 'child printed JSON: ' . $run['out']);
+        strictAssertSame(false, $res['ok1'], 'HardLink of symlink refuses without proc_open');
+        strictAssertSame('file-operation-refused', $res['ref1']['reason'], 'HardLink refusal visible');
+        strictAssertSame(
+            true,
+            strpos(implode("\n", $res['msg1']), 'proc_open unavailable for ZTS symlink link') !== false,
+            'HardLink log names disabled proc_open: ' . implode(' | ', $res['msg1']),
+        );
+        strictAssertSame([], $res['rec1'], 'HardLink leaves no held receipt');
+        strictAssertSame(false, $res['ok2'], 'SoftLink refuses without proc_open');
+        strictAssertSame('file-operation-refused', $res['ref2']['reason'], 'SoftLink refusal visible');
+        strictAssertSame(
+            true,
+            strpos(implode("\n", $res['msg2']), 'proc_open unavailable for ZTS symlink link') !== false,
+            'SoftLink log names disabled proc_open: ' . implode(' | ', $res['msg2']),
+        );
+        strictAssertSame([], $res['rec2'], 'SoftLink leaves no held receipt');
+    } finally {
         strictRemoveTree($root);
     }
 });

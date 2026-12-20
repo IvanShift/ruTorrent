@@ -1910,11 +1910,11 @@ plugin.sendDataDir = function() {
       // then closes.
       var warnings = (d && d.warnings) || [];
       for (var w = 0; w < warnings.length; w++) {
-        plugin.showAlert(plugin.dataDirNoticeText(warnings[w]), 'alert-warning');
+        plugin.showAlert(dataDirNoticeText(warnings[w]), 'alert-warning');
       }
       if (d && d.errors && d.errors.length) {
         for (var i = 0; i < d.errors.length; i++) {
-          plugin.showAlert(plugin.dataDirNoticeText(d.errors[i]), 'alert-danger');
+          plugin.showAlert(dataDirNoticeText(d.errors[i]), 'alert-danger');
         }
       } else {
         plugin.goBack();
@@ -1929,18 +1929,6 @@ plugin.sendDataDir = function() {
         ((xhr && xhr.status) ? 'HTTP ' + xhr.status : textStatus) + ')', 'alert-danger');
     }
   });
-};
-
-// The text of a DataDir error or warning: the answer names a language key
-// as "theUILang.<key>" in desc and may add a parameter. The key is looked
-// up, not evaluated; any other desc is shown as it came.
-plugin.dataDirNoticeText = function(notice) {
-  var key = /^theUILang\.([A-Za-z_][A-Za-z0-9_]*)$/.exec(String(notice.desc));
-  var s = (key && theUILang[key[1]] !== undefined) ? theUILang[key[1]] : String(notice.desc);
-  if (notice.prm) {
-    s += ' (' + notice.prm + ')';
-  }
-  return s;
 };
 
 /*** Optional plugin integrations (ratio, throttle, seedingtime) ***/

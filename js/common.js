@@ -1129,6 +1129,18 @@ function uploadTorrentForm(form, done) {
 	}).then(done));
 }
 
+// Desktop and mobile share the DataDir answer. Only desc names a language
+// key. The reason code and optional daemon detail are plain text.
+function dataDirNoticeText(notice) {
+	var key = /^theUILang\.([A-Za-z_][A-Za-z0-9_]*)$/.exec(String(notice.desc));
+	var text = (key && theUILang[key[1]] !== undefined) ? theUILang[key[1]] : String(notice.desc);
+	if(notice.prm)
+		text += " (" + notice.prm + ")";
+	if(notice.detail)
+		text += ": " + notice.detail;
+	return(text);
+}
+
 // One {text, kind} per item of php/addtorrent.php's json_results answer,
 // worded and styled as its result page words them: the name and " - " when
 // the item has one, then theUILang["addTorrent" + status]; "success",

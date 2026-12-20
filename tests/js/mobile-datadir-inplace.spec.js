@@ -121,6 +121,18 @@ describe("mobile DataDir answer (R3FS-02)", () => {
     expect(plugin.goBack).toHaveBeenCalledTimes(1);
   });
 
+  test("a daemon refusal keeps the page open and explains the error", () => {
+    const prm = "daemon-claim-unconfirmed";
+    const detail = "stop claim: reserved by another job";
+    send().success({ errors: [{ desc: "theUILang.datadirSetDirFail", prm, detail }] });
+
+    expect(plugin.showAlert.mock.calls).toEqual([
+      [theUILang.datadirSetDirFail + " (" + prm + "): " + detail, "alert-danger"],
+    ]);
+    expect(plugin.goBack).not.toHaveBeenCalled();
+    expect($("#dataDirOk").prop("disabled")).toBe(false);
+  });
+
   test("a warning next to an error is shown too, and the page stays", () => {
     send().success({ errors: ANSWERS.busy.errors, warnings: ANSWERS.stoppedAfterCheck.warnings });
 

@@ -198,6 +198,32 @@ class FileUtil
         return($overwriteUploadedTorrents ? $fname : self::getUniqueFilename($fname));
     }
 
+    // Whether $path is an existing directory whose entries this process may
+    // look up. Checking "$path/." via file_exists() fails on PHP ZTS because
+    // php_stat() routes FS_EXISTS through VCWD_ACCESS/virtual_access(), where
+    // TSRM's CWD_REALPATH expansion drops the trailing "/." before access(), so
+    // a 0600 directory answers true even though lookups inside it fail EACCES.
+    //
+    // Mirror of erasedataDirectoryLookupsAnswer() in plugins/erasedata/filesystem.php;
+    // core cannot depend on the plugin and plugin tests stub FileUtil.
+    public static function isSearchableDirectory($path)
+    {
+        if (!is_string($path) || $path === '' || strpos($path, "\0") !== false) {
+            return(false);
+        }
+        clearstatcache(true, $path);
+        if (!is_dir($path)) {
+            return(false);
+        }
+        if (function_exists('is_executable')) {
+            return(@is_executable($path));
+        }
+        // When is_executable() is disabled, keep the legacy "/." probe on NTS
+        // (preserving PHP 7.4 behaviour); on ZTS TSRM drops "/." before
+        // access(), so fail closed rather than falsely trusting a 0600 dir.
+        return(!PHP_ZTS && @file_exists(self::addslash($path) . '.'));
+    }
+
     public static function getTempDirectory()
     {
         global $tempDirectory;
@@ -216,7 +242,7 @@ class FileUtil
                 $directories[] = '/tmp';
                 $directories[] = '/var/tmp';
                 foreach ($directories as $directory) {
-                    if (!is_dir($directory) || !@file_exists($directory . '/.')) {
+                    if (!self::isSearchableDirectory($directory)) {
                         continue;
                     }
                     if (!is_readable($directory) || !is_writable($directory)) {

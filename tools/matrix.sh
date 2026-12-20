@@ -4,8 +4,8 @@
 # pre-commit hook can skip a run it has already seen.
 #
 #   tools/matrix.sh                 all legs: local PHP, php:8.1-cli, php:8.1-cli with
-#                                   hosted CI's tracing JIT (8.1-jit), php:8.6-nts, php:7.4-cli,
-#                                   plus no-iconv tracker suites and packaged creator and unpack smokes in the shipped image
+#                                   hosted CI's tracing JIT (8.1-jit), php:8.6-nts, php:8.6-cli (8.6-zts),
+#                                   php:7.4-cli, plus no-iconv tracker suites and packaged creator and unpack smokes in the shipped image
 #   tools/matrix.sh local 7.4       only these legs
 #   tools/matrix.sh prod-kinozal    shipped-image no-iconv tracker suites, creator and unpack smokes
 # Set RUTORRENT_MATRIX_BASE to a private disk-backed directory to isolate
@@ -58,8 +58,8 @@ marker="${base}/last-green"
 prod_image="${RUTORRENT_MATRIX_PROD_IMAGE:-ivanshift/rutorrent:latest}"
 # Both runner modes add /XXXXXX per file before the fixture's socket suffix.
 tmpdir_budget=$((107 - 46 - 7))
-# On 24 CPUs the full matrix took 132s with six jobs per suite leg (up to
-# 30 files across five legs), compared with 171s with four jobs per leg.
+# On 24 CPUs, five suite legs took 132s with six jobs per leg vs 171s with
+# four; with six suite legs (including 8.6-zts), up to 36 files run at once.
 php_jobs="${MATRIX_PHP_JOBS:-6}"
 
 # A tracked path removed in the working tree is deliberately absent. A file
@@ -157,7 +157,7 @@ runtime_fingerprint() (
         else
             printf 'local PHP: not selected\n'
         fi
-        for image in php:8.1-cli php:8.6-nts php:7.4-cli "$prod_image"; do
+        for image in php:8.1-cli php:8.6-nts php:8.6-cli php:7.4-cli "$prod_image"; do
             printf '%s ' "$image"
             timeout 5s docker image inspect --format '{{.Id}}' "$image" 2>/dev/null || printf 'unavailable\n'
         done
@@ -187,7 +187,7 @@ fi
 legs=("$@")
 record_green=0
 if [ "${#legs[@]}" -eq 0 ]; then
-	legs=(local 8.1 8.1-jit 8.6 7.4 prod-kinozal)
+	legs=(local 8.1 8.1-jit 8.6 8.6-zts 7.4 prod-kinozal)
 	record_green=1
 fi
 
@@ -195,7 +195,7 @@ stamp="$(date -u +%y%m%d%H%M%S)"
 declare -A seen_legs=()
 for leg in "${legs[@]}"; do
     case "$leg" in
-        local|7.4|8.1|8.1-jit|8.6|prod-kinozal) ;;
+        local|7.4|8.1|8.1-jit|8.6|8.6-zts|prod-kinozal) ;;
         *) echo "matrix.sh: unknown leg: $leg" >&2; exit 2 ;;
     esac
     if [ -n "${seen_legs[$leg]+set}" ]; then

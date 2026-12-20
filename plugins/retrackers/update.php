@@ -6228,7 +6228,24 @@ class RetrackersAnonymousStage
 
     protected function statProcEntry($path)
     {
-        return(@stat($path));
+        $stat = @stat($path);
+        if (is_array($stat) || !PHP_ZTS || !is_string($path)) {
+            return($stat);
+        }
+        // On ZTS, stat() resolves /proc/self/fd/<n> through tsrm_realpath(),
+        // which fails ENOENT on an unlinked descriptor ("... (deleted)").
+        // php://fd/<n> dups the descriptor directly without path resolution.
+        if (preg_match('#^/proc/self/fd/(0|[1-9][0-9]*)$#D', $path, $match) === 1) {
+            $handle = @fopen('php://fd/' . $match[1], 'rb');
+            if (is_resource($handle)) {
+                $fstat = @fstat($handle);
+                @fclose($handle);
+                if (is_array($fstat)) {
+                    return($fstat);
+                }
+            }
+        }
+        return(false);
     }
 
     protected function processId()
@@ -10566,7 +10583,18 @@ class RetrackersWorkerRpcAdapter extends RetrackersLifecycleRpcAdapter
             . 'preg_match("/^(?:0|[1-9][0-9]*)$/D",$a[2])!==1||preg_match("/^(?:0|[1-9][0-9]*)$/D",$a[3])!==1||'
             . 'preg_match("/^(?:0|[1-9][0-9]*)$/D",$a[4])!==1||preg_match("/^[0-9a-f]{64}$/D",$a[5])!==1||'
             . 'preg_match("/^[0-9a-f]{32}$/D",$a[6])!==1)exit(20);$n=(int)$a[4];if((string)$n!==$a[4]||$n>67108864)exit(21);'
-            . '$s=@stat($a[1]);if(!is_array($s)||'
+            . '$s=@stat($a[1]);if(!is_array($s)&&PHP_ZTS'
+            . '&&function_exists("proc_open")&&function_exists("is_executable")){'
+            . '$sb=@is_executable("/usr/bin/stat")?"/usr/bin/stat":(@is_executable("/bin/stat")?"/bin/stat":"");'
+            . 'if($sb!==""){$sp=@proc_open(array($sb,"-L","-c","%d %i %s %h %f",$a[1]),'
+            . 'array(0=>array("pipe","r"),1=>array("pipe","w"),2=>array("pipe","w")),$sq);'
+            . 'if(is_resource($sp)&&is_array($sq)&&array_keys($sq)===array(0,1,2)){'
+            . 'fclose($sq[0]);$so=@stream_get_contents($sq[1],257);$se=@stream_get_contents($sq[2],1);'
+            . 'fclose($sq[1]);fclose($sq[2]);'
+            . 'if(@proc_close($sp)===0&&$se===""&&is_string($so)'
+            . '&&preg_match("/^(0|[1-9][0-9]*) (0|[1-9][0-9]*) (0|[1-9][0-9]*) (0|[1-9][0-9]*) ([0-9a-fA-F]{1,6})\n?\$/D",$so,$sm)===1){'
+            . '$s=array("dev"=>$sm[1],"ino"=>$sm[2],"size"=>$sm[3],"nlink"=>(int)$sm[4],"mode"=>(int)hexdec($sm[5]));'
+            . '}}}}if(!is_array($s)||'
             . '($s["mode"]&0170000)!==0100000||($s["mode"]&0777)!==0600||$s["nlink"]!==0||'
             . '(string)$s["dev"]!==$a[2]||(string)$s["ino"]!==$a[3]||(string)$s["size"]!==$a[4])exit(23);'
             . 'if(!function_exists("proc_open"))exit(24);$d=array(0=>array("pipe","r"),1=>array("pipe","w"),'

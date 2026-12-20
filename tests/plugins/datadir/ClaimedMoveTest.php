@@ -204,7 +204,7 @@ class FileUtil
     }
 }
 require_once __DIR__ . '/../../../plugins/erasedata/outcome.php';
-foreach (['rtDataDirRecover', 'rtDataDirHeld', 'rtDataDirWorkerRefusal'] as $function) {
+foreach (['rtDataDirRecover', 'rtDataDirRecoveryRefused', 'rtDataDirHeld', 'rtDataDirWorkerRefusal'] as $function) {
     eval(loadFunctionDefinition(__DIR__ . '/../../../plugins/datadir/util_setdir.php', $function));
 }
 function rtDataDirJournal()
@@ -459,6 +459,36 @@ $suite->test('a refused uncaptured claim retires the new job with a classified r
         strictRemoveTree($root);
     }
 });
+
+foreach (['missing', 'refuseClaim'] as $failure) {
+    $suite->test('failed retirement also reports the earlier claim fault: ' . $failure, function () use ($failure) {
+        $root = dataDirClaimFixture();
+        try {
+            $daemon = new class extends DataDirClaimFake {
+                public function rpc($method, $hash, $args, &$fault = null)
+                {
+                    $value = parent::rpc($method, $hash, $args);
+                    if ($value === null) {
+                        $fault = new MoveRpcFault('stop claim: reserved by another job');
+                    }
+                    return $value;
+                }
+            };
+            $daemon->$failure = true;
+            $job = dataDirClaimJob($root, $daemon, [], false);
+            rename($root . '/jobs', $root . '/unavailable');
+            try {
+                $job->run();
+                throw new RuntimeException('job unexpectedly retired');
+            } catch (RuntimeException $e) {
+                strictAssertSame('job-retire-failed', $e->getMessage(), 'the job is still held');
+                strictAssertSame('stop claim: reserved by another job', MoveRpcFault::detail($e), 'the refusal survives cleanup');
+            }
+        } finally {
+            strictRemoveTree($root);
+        }
+    });
+}
 
 $suite->test('an erased torrent retires only a new job without a payload receipt', function () {
     $root = dataDirClaimFixture();

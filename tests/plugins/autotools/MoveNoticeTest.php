@@ -105,6 +105,7 @@ $suite->test('large byte receipts are released before notice and next-job readba
 require 'tests/plugins/rutracker_check/TestLib.php';
 require 'php/utility/json.php';
 require 'plugins/erasedata/filesystem.php';
+require 'plugins/erasedata/outcome.php';
 class FileUtil { public static $log=array(); public static function toLog($line){self::$log[]=$line;} }
 class AutoToolsFileTransaction {public static function journalRoot($required=false){return getenv('JOURNAL_ROOT');}}
 class AutoToolsMoveQueue {

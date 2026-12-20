@@ -112,15 +112,6 @@ theWebUI.sendDataDir = function()
 
 }
 
-// Errors and warnings both carry a theUILang key and an optional parameter.
-function dataDirNoticeText( notice )
-{
-	var s = eval( notice.desc );
-	if( notice.prm )
-		s += " (" + notice.prm + ")";
-	return( s );
-}
-
 theWebUI.receiveDataDir = function( d )
 {
 	$('#btn_datadir_ok').prop("disabled",false);

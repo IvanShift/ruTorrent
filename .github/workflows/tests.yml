@@ -12,10 +12,11 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Native helper setup contract tests
+      - name: Python tool contract tests
         run: |
           python3 tests/tools/native-helper-setup-test.py
           python3 tests/tools/matrix-native-leg-test.py
+          python3 -I tests/tools/prod-probe-test.py
       - name: Shell fixture tests
         run: |
           mkdir -p "$RUNNER_TEMP/rutorrent-tool-tests"

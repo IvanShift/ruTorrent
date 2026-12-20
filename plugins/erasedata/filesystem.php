@@ -564,14 +564,8 @@ class ErasedataFilesystemOps
             // Prove the tail is ABSENT rather than merely unreadable. A
             // directory this process may not search fails lstat() on its
             // children exactly like a directory that does not hold them, so the
-            // deepest ancestor is required to answer a search of its own '.'
-            // entry -- which needs the very execute bit the walk above needed
-            // and could not otherwise have been shown to hold.
-            $search = ($ancestor === '/' ? '' : $ancestor) . '/.';
-            clearstatcache(true, $search);
-            $searchStat = @stat($search);
-            if (!is_array($searchStat) || !isset($searchStat['mode'])
-                || ($searchStat['mode'] & 0170000) !== 0040000) {
+            // deepest ancestor must be a directory whose lookups actually answer.
+            if (!erasedataDirectoryLookupsAnswer($ancestor)) {
                 return(false);
             }
             $probe = $ancestor;
@@ -1045,6 +1039,50 @@ function erasedataPathExists($path)
 {
     clearstatcache(true, $path);
     return(file_exists($path) || is_link($path));
+}
+
+if (!function_exists('erasedataDirectoryLookupsAnswer')) {
+    // Can a lookup of a child of $directory actually ANSWER in this process, or
+    // would "not there" only ever mean "I was not allowed to look"?
+    //
+    // A directory at mode 0400 or 0600 is readable (or writable) but not
+    // SEARCHABLE: stat(), is_file(), is_link() and file_get_contents() of every
+    // child fail with EACCES, which PHP reports as the same plain false as a
+    // genuinely missing file. is_executable() calls access(X_OK) for this
+    // process's real uid/gid (equal to effective uid/gid in php-fpm and CLI)
+    // and enforces the execute bit on both NTS and ZTS (where TSRM's realpath
+    // expansion drops trailing "/." before stat()/access()).
+    //
+    // Mirror of FileUtil::isSearchableDirectory() in php/utility/fileutil.php;
+    // erasedata keeps its own copy because test suites stub FileUtil without
+    // loading fileutil.php and copy fixed mirror file lists.
+    function erasedataDirectoryLookupsAnswer($directory)
+    {
+        if (!is_string($directory) || $directory === '' || strpos($directory, "\0") !== false) {
+            return(false);
+        }
+        clearstatcache(true, $directory);
+        if (!is_dir($directory)) {
+            return(false);
+        }
+        if (function_exists('is_executable')) {
+            return(@is_executable($directory));
+        }
+        // When is_executable() is disabled, keep the legacy "/." probe on NTS;
+        // on ZTS TSRM drops "/." before access(), so fail closed.
+        return(!PHP_ZTS && @file_exists(rtrim($directory, '/') . '/.'));
+    }
+
+    // The same question about one exact path: the directory that would hold it
+    // has to permit the lookup before "$path is not there" may be believed.
+    function erasedataPathLookupAnswers($path)
+    {
+        if (!is_string($path) || $path === '' || strpos($path, "\0") !== false) {
+            return(false);
+        }
+        $directory = dirname($path);
+        return($directory !== $path && erasedataDirectoryLookupsAnswer($directory));
+    }
 }
 
 // "$directory/<name>" for each entry whose name starts with $prefix and ends

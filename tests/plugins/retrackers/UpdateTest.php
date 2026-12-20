@@ -29,14 +29,29 @@ function retrackersTestReadCapability($capability)
     return($status === 0 && $error === '' ? $bytes : false);
 }
 
+function retrackersTestStatCapability($capability)
+{
+    if (!is_string($capability) || $capability === '') {
+        return(false);
+    }
+    clearstatcache(true, $capability);
+    $path = $capability;
+    if (preg_match('#^/proc/([1-9][0-9]*)/fd/(0|[1-9][0-9]*)$#D', $capability, $match) === 1
+        && $match[1] === (string) getmypid()) {
+        $path = '/proc/self/fd/' . $match[2];
+        clearstatcache(true, $path);
+    }
+    $stat = RetrackersTestProcStatProbe::statCapability($path);
+    return(is_array($stat) ? $stat : false);
+}
+
 function retrackersTestCapabilityIdentityClosed(array $proof)
 {
     if (!isset($proof['capability'], $proof['dev'], $proof['ino'])
         || !is_string($proof['capability'])) {
         return(false);
     }
-    clearstatcache(true, $proof['capability']);
-    $stat = @stat($proof['capability']);
+    $stat = retrackersTestStatCapability($proof['capability']);
     return(!is_array($stat) || (string) $stat['dev'] !== (string) $proof['dev']
         || (string) $stat['ino'] !== (string) $proof['ino']);
 }
@@ -69,6 +84,15 @@ define('RETRACKERS_PREFLIGHT_TIMEOUT', 0.05);
 define('RETRACKERS_PREFLIGHT_POLL', 0.001);
 require_once(__DIR__ . '/../../../plugins/retrackers/update.php');
 $retrackersUpdateImportsAfter = get_included_files();
+
+class RetrackersTestProcStatProbe extends RetrackersAnonymousStage
+{
+    public static function statCapability($path)
+    {
+        $probe = new self();
+        return($probe->statProcEntry($path));
+    }
+}
 
 class RetrackersUpdateTest extends TestCase
 {
@@ -6639,7 +6663,7 @@ PHP;
             'both unlinked capabilities remain byte-readable',
         );
         foreach ([$candidateProof, $originalProof] as $proof) {
-            $stat = @stat($proof['capability']);
+            $stat = retrackersTestStatCapability($proof['capability']);
             $this->assertTrue(
                 is_array($stat) && ($stat['mode'] & 0170000) === 0100000
                 && ($stat['mode'] & 0777) === 0600 && $stat['nlink'] === 0
@@ -6821,6 +6845,66 @@ PHP;
             && $probeMismatch['output'] === '' && $probeMismatch['error'] === '',
             'a daemon-side capability hash mismatch exits without emitting a nonce',
         );
+        $wrongIno = $stage->candidate();
+        $wrongIno['ino'] = (string) ((int) $wrongIno['ino'] + 1);
+        $probeWrongIno = $this->runFrozenPreflightProbe($wrongIno, $wrongIno['sha256'], $probeNonce);
+        $this->assertTrue(
+            is_array($probeWrongIno) && $probeWrongIno['status'] === 23
+            && $probeWrongIno['output'] === '' && $probeWrongIno['error'] === '',
+            'an unlinked capability inode mismatch exits at stat validation',
+        );
+        // A still-linked (nlink=1) open file must be refused by the probe's
+        // stat verification on both NTS and ZTS.
+        $linkedPath = $result['root'] . '/linked-preflight';
+        $linkedHandle = fopen($linkedPath, 'x+b');
+        $this->assertTrue(is_resource($linkedHandle), 'linked fixture file opens');
+        if (is_resource($linkedHandle)) {
+            fwrite($linkedHandle, 'linked-bytes');
+            fflush($linkedHandle);
+            chmod($linkedPath, 0600);
+            $linkedStat = fstat($linkedHandle);
+            $linkedCap = null;
+            foreach (scandir('/proc/self/fd') as $fdEntry) {
+                if (!ctype_digit($fdEntry)) {
+                    continue;
+                }
+                $fdPath = '/proc/' . getmypid() . '/fd/' . $fdEntry;
+                $fdStat = retrackersTestStatCapability($fdPath);
+                if (is_array($fdStat) && $fdStat['dev'] === $linkedStat['dev']
+                    && $fdStat['ino'] === $linkedStat['ino']) {
+                    $linkedCap = $fdPath;
+                    break;
+                }
+            }
+            $this->assertTrue(is_string($linkedCap), 'linked fixture descriptor is visible in /proc');
+            if (is_string($linkedCap)) {
+                $linkedProof = [
+                    'capability' => $linkedCap,
+                    'dev' => (string) $linkedStat['dev'],
+                    'ino' => (string) $linkedStat['ino'],
+                    'size' => (string) $linkedStat['size'],
+                ];
+                $linkedHash = hash('sha256', 'linked-bytes');
+                $probeLinked = $this->runFrozenPreflightProbe($linkedProof, $linkedHash, $probeNonce);
+                $this->assertTrue(
+                    is_array($probeLinked) && $probeLinked['status'] === 23
+                    && $probeLinked['output'] === '' && $probeLinked['error'] === '',
+                    'a linked descriptor with nlink=1 is refused at stat validation',
+                );
+                // Unlinked with mode 0644 exercises the ZTS stat -L fallback's
+                // mode rejection as well as NTS stat().
+                chmod($linkedPath, 0644);
+                unlink($linkedPath);
+                $probeMode = $this->runFrozenPreflightProbe($linkedProof, $linkedHash, $probeNonce);
+                $this->assertTrue(
+                    is_array($probeMode) && $probeMode['status'] === 23
+                    && $probeMode['output'] === '' && $probeMode['error'] === '',
+                    'an unlinked descriptor with mode 0644 is refused at stat validation',
+                );
+            }
+            fclose($linkedHandle);
+            @unlink($linkedPath);
+        }
         foreach ([$stage->candidate(), $stage->original()] as $proof) {
             $this->assertTrue(
                 strpos($payload, '<string>' . $proof['capability'] . '</string>') !== false

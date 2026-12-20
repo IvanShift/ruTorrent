@@ -2367,46 +2367,9 @@ if (!function_exists('erasedataValidateDrainState')) {
     }
 }
 
-if (!function_exists('erasedataDirectoryLookupsAnswer')) {
-    // Can a lookup of a child of $directory actually ANSWER in this process, or
-    // would "not there" only ever mean "I was not allowed to look"?
-    //
-    // A directory at mode 0400 is readable but not SEARCHABLE. scandir() lists
-    // it while stat(), is_file(), is_link() and file_get_contents() of every
-    // child fail with EACCES -- and PHP reports each of those failures as the
-    // same plain false a genuinely missing file gives. An absence gate that does
-    // not ask this question is therefore fail-OPEN, not fail-closed, however
-    // carefully it is worded: it reads an armed queue holding a live obligation
-    // as pristine. Absence may only be concluded from a lookup that could have
-    // succeeded, and the search bit is what decides that.
-    //
-    // is_executable() is access(X_OK): it answers for THIS process's REAL
-    // uid/gid rather than for the mode alone -- and real and effective are equal
-    // in both processes this plugin runs in, php-fpm and the CLI child, so that
-    // is the identity that matters here. It is itself a stat of $directory, so an
-    // unsearchable ancestor makes it false too -- which is the conservative
-    // answer this wants. It is not a permission check on anything else: nothing
-    // here repairs, grants or reports a mode.
-    function erasedataDirectoryLookupsAnswer($directory)
-    {
-        if (!is_string($directory) || $directory === '' || strpos($directory, "\0") !== false) {
-            return(false);
-        }
-        clearstatcache(true, $directory);
-        return(is_dir($directory) && is_executable($directory));
-    }
-
-    // The same question about one exact path: the directory that would hold it
-    // has to permit the lookup before "$path is not there" may be believed.
-    function erasedataPathLookupAnswers($path)
-    {
-        if (!is_string($path) || $path === '' || strpos($path, "\0") !== false) {
-            return(false);
-        }
-        $directory = dirname($path);
-        return($directory !== $path && erasedataDirectoryLookupsAnswer($directory));
-    }
-}
+// erasedataDirectoryLookupsAnswer() and erasedataPathLookupAnswers() live in
+// filesystem.php (required above) so canonicalMissingPath() and the absence
+// gates share one owner.
 
 if (!function_exists('erasedataReadDrainState')) {
     // The durable drain state, or false.

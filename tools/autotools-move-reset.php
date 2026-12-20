@@ -25,8 +25,9 @@ if (!$apply) {
 }
 $_SERVER['REMOTE_USER'] = $user;
 chdir(dirname(__DIR__) . '/plugins/autotools');
-require_once './util_rt.php';
-require_once './move_queue.php';
+require_once dirname(__DIR__) . '/plugins/autotools/util_rt.php';
+require_once dirname(__DIR__) . '/plugins/autotools/move_queue.php';
+require_once dirname(__DIR__) . '/plugins/erasedata/outcome.php';
 try {
     $hashes = $hash !== null ? [$hash] : [];
     if ($hash === null) {
@@ -53,25 +54,25 @@ try {
             }
             $q = ['rTorrent', 'quoteCommandArg'];
             $condition = 'equal=' . $q('system.autotools.move_owner=' . $item) . ',' . $q('cat=' . hash('sha256', $user));
-            try {
-                $answer = AutoToolsMoveQueue::call('branch', ['', $condition,
-                    'system.autotools.move_reset=' . $item, 'cat=CHANGED']);
-            } catch (RuntimeException $e) {
-                $answer = '';
-            }
-            if ($answer !== 'reset') {
-                $after = AutoToolsMoveQueue::state($item);
-                if (!in_array($after['phase'], ['queued', 'leased'], true)
-                    || AutoToolsMoveQueue::owner($item, $after) !== hash('sha256', $user)
-                    || ($after['phase'] === 'queued' && $after['retry'] !== '')
-                    || (isset($state['qid']) && $after['qid'] !== $state['qid'])) {
-                    throw new RuntimeException();
-                }
-            }
+            AutoToolsMoveQueue::change(
+                'branch',
+                ['', $condition, 'system.autotools.move_reset=' . $item, 'cat=CHANGED'],
+                ['reset'],
+                static function () use ($item, $user, $state) {
+                    $after = AutoToolsMoveQueue::state($item);
+                    if (!in_array($after['phase'], ['queued', 'leased'], true)
+                        || AutoToolsMoveQueue::owner($item, $after) !== hash('sha256', $user)
+                        || ($after['phase'] === 'queued' && $after['retry'] !== '')
+                        || (isset($state['qid']) && $after['qid'] !== $state['qid'])) {
+                        throw new RuntimeException();
+                    }
+                },
+            );
             echo $item . " reset; native dispatcher will retry automatically\n";
         }
     }
 } catch (Throwable $e) {
-    fwrite(STDERR, "AutoTools reset refused: state unconfirmed; no mutation replayed\n");
+    fwrite(STDERR, 'AutoTools reset refused: ' . MoveRpcFault::describe('state unconfirmed', MoveRpcFault::detail($e))
+        . "; no mutation replayed\n");
     exit(2);
 }

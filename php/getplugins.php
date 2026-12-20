@@ -169,7 +169,7 @@ if ($handle = opendir('../plugins')) {
 
     // Check/init: $tempDirectory.
     $tmp = FileUtil::getTempDirectory();
-    if (!is_dir($tmp) || !@file_exists($tmp . '.') || !is_readable($tmp) || !is_writable($tmp)) {
+    if (!FileUtil::isSearchableDirectory($tmp) || !is_readable($tmp) || !is_writable($tmp)) {
         $jResult .= "noty(theUILang.badTempPath+' (" . $tempDirectory . ")','error');";
     } else {
         // Sticky, and only sticky, is what keeps a shared temp directory safe:
@@ -225,10 +225,10 @@ if ($handle = opendir('../plugins')) {
                         findRemoteEXE('stat', "noty(theUILang.statNotFound,'error');", $remoteRequests);
                     }
                 }
-                if (!@file_exists($up . '/.') || !is_readable($up) || !is_writable($up)) {
+                if (!FileUtil::isSearchableDirectory($up) || !is_readable($up) || !is_writable($up)) {
                     $jResult .= "noty(theUILang.badUploadsPath+' (" . $up . ")','error');";
                 }
-                if (!@file_exists($st . '/.') || !is_readable($st) || !is_writable($st)) {
+                if (!FileUtil::isSearchableDirectory($st) || !is_readable($st) || !is_writable($st)) {
                     $jResult .= "noty(theUILang.badSettingsPath+' (" . $st . ")','error');";
                 }
                 if (User::isLocalMode() && !$theSettings->idNotFound) {

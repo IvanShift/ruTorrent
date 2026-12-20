@@ -117,9 +117,14 @@ if ($refusal === 'invalid-arguments' || $refusal === 'destination-invalid') {
             true,
             $failure,
             $warning,
+            $notice,
         );
         if (!$res) {
-            $errors[] = ['desc' => "theUILang.datadirSetDirFail", 'prm' => $failure];
+            $error = ['desc' => "theUILang.datadirSetDirFail", 'prm' => $failure];
+            if (isset($notice['detail'])) {
+                $error['detail'] = $notice['detail'];
+            }
+            $errors[] = $error;
         } elseif ($warning !== '') {
             $warnings[] = ['desc' => "theUILang.datadirStoppedAfterCheck", 'prm' => $warning];
         }

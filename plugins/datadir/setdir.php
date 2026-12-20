@@ -70,10 +70,13 @@ if (count($argv) < 6) {
             false,
             $failure,
             $warning,
+            $notice,
         );
         Debug($applied ? "applied" . ($warning === '' ? '' : ": " . $warning) : "refused: " . $failure);
-        if (!$applied) {
-            rtDataDirWorkerRefusal($hash, $failure);
+        // A held move was already reported under the lock. Recovery can
+        // retire its journal as soon as the lock is released.
+        if (!$applied && empty($notice['held'])) {
+            rtDataDirWorkerRefusal($hash, $failure, $notice['detail'] ?? null);
         }
     }
 }

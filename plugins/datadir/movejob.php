@@ -145,7 +145,7 @@ class DataDirMoveJob
             // A missing hash faults the addressed claim read. Only a separate
             // attested absence may retire an untouched new job on that answer.
             if ($this->data['phase'] === 'new' && $intent === null) {
-                $this->retireAbsent();
+                $this->retireAbsent($error);
             }
             throw $error;
         }
@@ -171,17 +171,16 @@ class DataDirMoveJob
             } catch (RuntimeException $error) {
                 // A lost reply may already own the original run state. Read
                 // this exact job again before deciding that nothing was taken.
-                $readback = call_user_func(
-                    $this->rpc,
-                    'd.stop_close_claim_state',
-                    $this->data['hash'],
-                    [$job],
-                );
+                $readFault = null;
+                $readback = ($this->rpc)('d.stop_close_claim_state', $this->data['hash'], [$job], $readFault);
                 if ($readback === 'absent') {
-                    $this->retire(null);
-                    throw new DataDirMoveRefused('daemon-claim-refused');
+                    $this->retire(null, $error);
+                    throw new DataDirMoveRefused('daemon-claim-refused', 0, $error);
                 }
-                $this->retireAbsent();
+                if ($error->getPrevious() === null && $readFault !== null) {
+                    $error = new RuntimeException($error->getMessage(), 0, $readFault);
+                }
+                $this->retireAbsent($error);
                 throw $error;
             }
         } elseif ($state['kind'] === 'active') {
@@ -352,9 +351,10 @@ class DataDirMoveJob
 
     private function call($method, $args = [])
     {
-        $value = call_user_func($this->rpc, $method, $this->data['hash'], $args);
+        $fault = null;
+        $value = ($this->rpc)($method, $this->data['hash'], $args, $fault);
         if ($value === false || $value === null) {
-            throw new RuntimeException('daemon-' . str_replace('.', '-', $method) . '-unconfirmed');
+            throw new RuntimeException('daemon-' . str_replace('.', '-', $method) . '-unconfirmed', 0, $fault);
         }
         return $value;
     }
@@ -416,26 +416,26 @@ class DataDirMoveJob
         return false;
     }
 
-    private function retire($intent)
+    private function retire($intent, $failure = null)
     {
         if ($intent !== null && !$intent->retire()) {
             throw new RuntimeException('move-receipt-retire-failed');
         }
         if (!@unlink($this->path)) {
-            throw new RuntimeException('job-retire-failed');
+            throw new RuntimeException('job-retire-failed', 0, $failure);
         }
         return true;
     }
 
     // An untouched new job whose torrent is attestedly gone has nothing to
     // recover: retire it and refuse. Any other presence answer keeps it.
-    private function retireAbsent()
+    private function retireAbsent($error)
     {
         if (call_user_func($this->presence, $this->data['hash']) !== 'absent') {
             return;
         }
-        $this->retire(null);
-        throw new DataDirMoveRefused('torrent-absent');
+        $this->retire(null, $error);
+        throw new DataDirMoveRefused('torrent-absent', 0, $error);
     }
 
     // Retirement completes the safe cancellation, then reports its refusal.

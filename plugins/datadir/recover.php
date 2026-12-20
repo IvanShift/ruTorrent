@@ -79,12 +79,13 @@ if (isset($argv[1]) && $argv[1] === '--retry') {
         fwrite(STDOUT, "datadir: exact job recovered hash=" . $hash . "\n");
         $ok = true;
     } catch (DataDirMoveRefused $e) {
-        rtDataDirWorkerRefusal($hash, $e->getMessage());
-        fwrite(STDOUT, "datadir: exact job cancelled reason=" . $e->getMessage() . "\n");
+        $description = rtDataDirRecoveryRefused($hash, $e);
+        fwrite(STDOUT, "datadir: exact job cancelled reason=" . $description . "\n");
         $ok = true;
     } catch (Exception $e) {
-        rtDataDirHeld($hash, $e->getMessage(), $path);
-        fwrite(STDERR, "datadir: job retained reason=" . $e->getMessage()
+        $detail = MoveRpcFault::detail($e);
+        rtDataDirHeld($hash, $e->getMessage(), $path, $detail);
+        fwrite(STDERR, "datadir: job retained reason=" . MoveRpcFault::describe($e->getMessage(), $detail)
             . " document=" . rawurlencode($path) . " key=" . $hash
             . "; see plugins/datadir/RECOVERY.md\n");
         $ok = false;

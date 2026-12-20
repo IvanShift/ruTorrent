@@ -1,6 +1,7 @@
 <?php
 
 require_once(__DIR__ . '/../../php/TestCase.php');
+require_once(__DIR__ . '/../../php/PhpProcess.php');
 require_once(__DIR__ . '/RealParserDriver.php');
 
 /**
@@ -236,8 +237,9 @@ class LoadedFilesTest extends TestCase
         }
     }
 
-    // stat() follows a chain of up to 40 symlinks, PHP's realpath() gives up
-    // after 32: such a path to a file with two links is kept, not guessed.
+    // Linux stat() follows up to 40 symlinks while TSRM realpath() gives up
+    // after 32 (and ZTS stat() goes through TSRM too): such a path to a file
+    // with two links is kept, not guessed.
     public function testAPathRealpathCannotResolveIsKept()
     {
         $own = $this->file('chain/movie.bin', 'movie bytes');
@@ -247,13 +249,51 @@ class LoadedFilesTest extends TestCase
             $this->assertTrue(symlink($previous, $this->base . '/chain/l' . $i), 'link ' . $i);
             $previous = $this->base . '/chain/l' . $i;
         }
-        // symlink() left the links in this process's realpath cache; the
-        // collector, another process, starts without them.
-        clearstatcache(true);
+        // symlink() left the links in this process's realpath cache; verify the
+        // premise in a fresh child with realpath_cache_size=0 so the parent's
+        // symlink() loop, cache TTL and open_basedir cannot perturb it. A mount
+        // or umount anywhere on the host (the matrix's own containers) can make
+        // one Linux stat() of this chain fail with ELOOP, so the premise takes
+        // any of five tries; a chain past the 40-link limit fails all five.
+        $probeCode = '$p = $argv[1]; error_clear_last(); $l = @lstat($p);'
+            . ' $s = false; $e1 = null;'
+            . ' for ($t = 0; $t < 5 && !is_array($s); $t++) {'
+            . ' clearstatcache(); error_clear_last(); $s = @stat($p); $e1 = error_get_last(); }'
+            . ' error_clear_last(); $r = @realpath($p); $e2 = error_get_last();'
+            . ' echo json_encode(["path" => $p, "zts" => PHP_ZTS,'
+            . ' "lstat" => is_array($l), "stat" => is_array($s), "stat_tries" => $t, "realpath" => $r,'
+            . ' "cache" => realpath_cache_size(), "ttl" => (string) ini_get("realpath_cache_ttl"),'
+            . ' "open_basedir" => (string) ini_get("open_basedir"),'
+            . ' "stat_err" => is_array($e1) ? $e1["message"] : null,'
+            . ' "real_err" => is_array($e2) ? $e2["message"] : null]);';
+        $probeRun = PhpProcess::run(array_merge(
+            PhpProcess::sameIni(),
+            ['-d', 'realpath_cache_size=0', '-r', $probeCode, '--', $previous],
+        ));
+        $probe = json_decode($probeRun['out'], true);
         $this->assertTrue(
-            is_array(@stat($previous)) && @realpath($previous) === false,
-            'stat() reaches the file, realpath() does not',
+            $probeRun['code'] === 0 && is_array($probe),
+            'cold-child premise probe ran: code=' . $probeRun['code'] . ' out=' . $probeRun['out'] . ' err=' . $probeRun['err'],
         );
+        if (is_array($probe)) {
+            $diag = json_encode($probe);
+            if (PHP_ZTS) {
+                $this->assertTrue(
+                    $probe['lstat'] === true && $probe['stat'] === false && $probe['realpath'] === false,
+                    'ZTS TSRM stops stat() and realpath() at 32 links while lstat() sees the symlink: ' . $diag,
+                );
+            } elseif (PHP_OS_FAMILY !== 'Linux' && ($probe['stat'] !== true || $probe['realpath'] !== false)) {
+                $this->assertTrue(
+                    true,
+                    'skipped premise on non-Linux runtime without 32<35<=40 gap: ' . $diag,
+                );
+            } else {
+                $this->assertTrue(
+                    $probe['stat'] === true && $probe['realpath'] === false,
+                    'stat() reaches the file, realpath() does not: ' . $diag,
+                );
+            }
+        }
         $answer = $this->claim(
             [self::B => ['directory' => $this->base . '/chain', 'files' => ['l34' => 11]]],
             [$own],
@@ -263,6 +303,189 @@ class LoadedFilesTest extends TestCase
             $answer['claimed'],
             'kept rather than guessed: claimed=' . json_encode($answer['claimed']) . ' why=' . json_encode($answer['why']),
         );
+    }
+
+    public function testSymlinkChainBoundaryDanglingAndUnsearchableTarget()
+    {
+        $own = $this->file('sym/movie.bin', 'movie bytes');
+        // Relative 40-link chain reaches the file at Linux's exact 40-link limit.
+        $target = 'movie.bin';
+        for ($i = 0; $i < 40; $i++) {
+            $link = $this->base . '/sym/r' . $i;
+            $this->assertTrue(symlink($target, $link), 'relative link ' . $i);
+            $target = 'r' . $i;
+        }
+        $this->assertSame(
+            [$own => [self::B => true]],
+            $this->claim([self::B => ['directory' => $this->base . '/sym', 'files' => ['r34' => 11]]], [$own])['claimed'],
+            'relative 35-link chain still claims the target',
+        );
+        $this->assertSame(
+            [$own => [self::B => true]],
+            $this->claim([self::B => ['directory' => $this->base . '/sym', 'files' => ['r39' => 11]]], [$own])['claimed'],
+            'relative 40-link chain reaches Linux 40-link limit and claims the target',
+        );
+
+        // A 41-link chain exceeds Linux's 40-link ELOOP limit and leads nowhere.
+        $this->assertTrue(symlink('r39', $this->base . '/sym/r40'), 'eloop link 40');
+        $this->assertSame(
+            [],
+            $this->claim([self::B => ['directory' => $this->base . '/sym', 'files' => ['r40' => 11]]], [$own])['claimed'],
+            '41-link chain exceeds Linux ELOOP limit and is not a claim',
+        );
+
+        // A target of the form sub/../f where sub is a symlink: ZTS lstat()
+        // collapses ".." lexically without resolving sub, so ZTS must treat it
+        // as uncertain (fail-closed) whether or not a decoy exists at /a/f,
+        // while NTS keeps resolving through the kernel to the true target.
+        $realTarget = $this->file('dotdot/b/target.bin', 'targetbytes');
+        mkdir($this->base . '/dotdot/b/c', 0700, true);
+        mkdir($this->base . '/dotdot/a', 0700, true);
+        $decoy = $this->file('dotdot/a/target.bin', 'decoy_bytes');
+        $this->assertTrue(symlink($this->base . '/dotdot/b/c', $this->base . '/dotdot/a/sub'), 'sub symlink');
+        $this->assertTrue(symlink('sub/../target.bin', $this->base . '/dotdot/a/l0'), 'dotdot target link');
+        for ($i = 1; $i < 36; $i++) {
+            $this->assertTrue(symlink('l' . ($i - 1), $this->base . '/dotdot/a/l' . $i), 'dotdot chain ' . $i);
+        }
+        $expectedDotDot = PHP_ZTS ? false : true;
+        $this->assertSame(
+            [$realTarget => [self::B => $expectedDotDot]],
+            $this->claim([self::B => ['directory' => $this->base . '/dotdot/a', 'files' => ['l35' => 11]]], [$realTarget])['claimed'],
+            'sub/../target.bin chain with decoy still protects the real target',
+        );
+        unlink($decoy);
+        $this->assertSame(
+            [$realTarget => [self::B => $expectedDotDot]],
+            $this->claim([self::B => ['directory' => $this->base . '/dotdot/a', 'files' => ['l35' => 11]]], [$realTarget])['claimed'],
+            'sub/../target.bin chain without decoy still protects the real target',
+        );
+        // Absolute target with ".." is also uncertain on ZTS.
+        $this->assertTrue(symlink($this->base . '/dotdot/a/sub/../target.bin', $this->base . '/dotdot/a/abs0'), 'abs dotdot link');
+        for ($i = 1; $i < 36; $i++) {
+            $this->assertTrue(symlink('abs' . ($i - 1), $this->base . '/dotdot/a/abs' . $i), 'abs dotdot chain ' . $i);
+        }
+        $this->assertSame(
+            [$realTarget => [self::B => $expectedDotDot]],
+            $this->claim([self::B => ['directory' => $this->base . '/dotdot/a', 'files' => ['abs35' => 11]]], [$realTarget])['claimed'],
+            'absolute path with sub/../target.bin still protects the real target',
+        );
+
+        // Leading "../" from a symlinked parent directory requires realpath($parent)
+        // before joining "../target.bin" so ZTS lstat() does not collapse alias/..
+        // onto the decoy in the symlink's lexical parent.
+        $this->file('dotdot/a/parent-target.bin', 'decoy_bytes');
+        $parentReal = $this->file('dotdot/b/parent-target.bin', 'parentbytes');
+        $this->assertTrue(symlink($this->base . '/dotdot/b/c', $this->base . '/dotdot/a/alias'), 'parent alias');
+        $this->assertTrue(symlink('../parent-target.bin', $this->base . '/dotdot/b/c/p0'), 'leading dotdot link');
+        for ($i = 1; $i < 36; $i++) {
+            $this->assertTrue(symlink('p' . ($i - 1), $this->base . '/dotdot/b/c/p' . $i), 'parent chain ' . $i);
+        }
+        $this->assertSame(
+            [$parentReal => [self::B => true]],
+            $this->claim([self::B => ['directory' => $this->base . '/dotdot/a/alias', 'files' => ['p35' => 11]]], [$parentReal])['claimed'],
+            'leading ../ from symlinked parent resolves via realpath($parent) to the true target',
+        );
+        // When the symlinked parent itself exceeds TSRM's 32-link realpath()
+        // limit, ZTS cannot resolve the parent safely before joining "../", so
+        // it must fail closed (uncertain) rather than collapse onto the decoy.
+        $this->assertTrue(symlink($this->base . '/dotdot/b/c', $this->base . '/dotdot/a/d0'), 'deep parent dir 0');
+        for ($i = 1; $i < 33; $i++) {
+            $this->assertTrue(symlink('d' . ($i - 1), $this->base . '/dotdot/a/d' . $i), 'deep parent dir ' . $i);
+        }
+        $this->assertSame(
+            [$parentReal => [self::B => $expectedDotDot]],
+            $this->claim([self::B => ['directory' => $this->base . '/dotdot/a/d32', 'files' => ['p0' => 11]]], [$parentReal])['claimed'],
+            'leading ../ from unresolvable parent chain fails closed on ZTS instead of hitting decoy',
+        );
+
+        // Leading "../" followed by another ".." after a symlink component
+        // (../sub/../nest-target.bin) must still fail closed on ZTS rather than
+        // collapse sub/.. onto the decoy in dotdot/b/.
+        $nestReal = $this->file('dotdot/e/nest-target.bin', 'nest_target');
+        mkdir($this->base . '/dotdot/e/f', 0700, true);
+        $this->file('dotdot/b/nest-target.bin', 'nest_decoy!');
+        $this->assertTrue(symlink($this->base . '/dotdot/e/f', $this->base . '/dotdot/b/sub'), 'nested sub symlink');
+        $this->assertTrue(symlink('../sub/../nest-target.bin', $this->base . '/dotdot/b/c/n0'), 'nested dotdot link');
+        for ($i = 1; $i < 36; $i++) {
+            $this->assertTrue(symlink('n' . ($i - 1), $this->base . '/dotdot/b/c/n' . $i), 'nested dotdot chain ' . $i);
+        }
+        $this->assertSame(
+            [$nestReal => [self::B => $expectedDotDot]],
+            $this->claim([self::B => ['directory' => $this->base . '/dotdot/b/c', 'files' => ['n35' => 11]]], [$nestReal])['claimed'],
+            '../sub/../nest-target.bin protects real target instead of hitting decoy on ZTS',
+        );
+
+        // Leading "../" followed by plain subdirectory components with no later
+        // ".." (../sib/d/g.bin) is safe to collapse from the canonical parent
+        // on ZTS as well as NTS.
+        $sibReal = $this->file('dotdot/b/sib/d/g.bin', 'sib_target!');
+        $this->assertTrue(symlink('../sib/d/g.bin', $this->base . '/dotdot/b/c/s0'), 'leading climb multi-segment link');
+        for ($i = 1; $i < 36; $i++) {
+            $this->assertTrue(symlink('s' . ($i - 1), $this->base . '/dotdot/b/c/s' . $i), 'leading climb chain ' . $i);
+        }
+        $this->assertSame(
+            [$sibReal => [self::B => true]],
+            $this->claim([self::B => ['directory' => $this->base . '/dotdot/b/c', 'files' => ['s35' => 11]]], [$sibReal])['claimed'],
+            'leading ../ followed by plain subpath resolves to true target on ZTS and NTS',
+        );
+
+        // On NTS, a >40-link ELOOP chain whose first hop uses a relative or
+        // absolute ".." component still resolves through the kernel to ELOOP
+        // (proven nowhere -> []), pinning both PHP_ZTS gates in erasedataFollowSymlink().
+        // Create the entry links before the 40-link tail so PHP's symlink()
+        // target expansion does not hit TSRM's 32-link limit while wiring them.
+        $this->assertTrue(symlink('sub/../releloop39', $this->base . '/dotdot/a/releloop40'), 'rel eloop dotdot entry');
+        $this->assertTrue(
+            symlink($this->base . '/dotdot/a/sub/../abseloop39', $this->base . '/dotdot/a/abseloop40'),
+            'abs eloop dotdot entry',
+        );
+        $this->assertTrue(symlink('target.bin', $this->base . '/dotdot/b/releloop0'), 'rel eloop 0');
+        $this->assertTrue(symlink('target.bin', $this->base . '/dotdot/b/abseloop0'), 'abs eloop 0');
+        for ($i = 1; $i < 40; $i++) {
+            $this->assertTrue(symlink('releloop' . ($i - 1), $this->base . '/dotdot/b/releloop' . $i), 'rel eloop ' . $i);
+            $this->assertTrue(symlink('abseloop' . ($i - 1), $this->base . '/dotdot/b/abseloop' . $i), 'abs eloop ' . $i);
+        }
+        $expectedEloopDotDot = PHP_ZTS ? [$realTarget => [self::B => false]] : [];
+        $this->assertSame(
+            $expectedEloopDotDot,
+            $this->claim([self::B => ['directory' => $this->base . '/dotdot/a', 'files' => ['releloop40' => 11]]], [$realTarget])['claimed'],
+            'relative ".." on >40-link ELOOP chain stays proven nowhere on NTS and fail-closed on ZTS',
+        );
+        $this->assertSame(
+            $expectedEloopDotDot,
+            $this->claim([self::B => ['directory' => $this->base . '/dotdot/a', 'files' => ['abseloop40' => 11]]], [$realTarget])['claimed'],
+            'absolute ".." on >40-link ELOOP chain stays proven nowhere on NTS and fail-closed on ZTS',
+        );
+
+        // A dangling symlink into a searchable directory leads nowhere.
+        $this->assertTrue(symlink($this->base . '/sym/absent.bin', $this->base . '/sym/dangling'), 'dangling link');
+        $this->assertSame(
+            [],
+            $this->claim([self::B => ['directory' => $this->base . '/sym', 'files' => ['dangling' => 11]]], [$own])['claimed'],
+            'dangling symlink into a searchable directory is not a claim',
+        );
+
+        // A symlink whose target lies behind an unsearchable directory cannot
+        // be proven to lead nowhere; same-size own files are kept conservatively.
+        $vault = $this->base . '/sym-vault';
+        mkdir($vault, 0700);
+        file_put_contents($vault . '/hidden.bin', 'hiddenbytes');
+        $this->assertTrue(symlink($vault . '/hidden.bin', $this->base . '/sym/to-vault'), 'vault link');
+        $this->assertTrue(chmod($vault, 0000), 'vault can be made unsearchable');
+        try {
+            clearstatcache(true);
+            if (is_array(@stat($this->base . '/sym/to-vault'))) {
+                $this->assertTrue(true, 'skipped: this process still searches a 0000 directory (running as root)');
+                return;
+            }
+            $this->assertSame(
+                [$own => [self::B => false]],
+                $this->claim([self::B => ['directory' => $this->base . '/sym', 'files' => ['to-vault' => 11]]], [$own])['claimed'],
+                'symlink into an unsearchable directory keeps same-size own files',
+            );
+        } finally {
+            chmod($vault, 0700);
+        }
     }
 
     public function testPathAtPhp86LimitRemainsPossible()

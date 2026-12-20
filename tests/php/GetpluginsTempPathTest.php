@@ -1,6 +1,8 @@
 <?php
 
 require_once(__DIR__ . '/TestCase.php');
+require_once(__DIR__ . '/PhpProcess.php');
+require_once(__DIR__ . '/TestTree.php');
 require_once(__DIR__ . '/GetpluginsHarness.php');
 
 /**
@@ -186,6 +188,208 @@ class GetpluginsTempPathTest extends TestCase
             !GetpluginsHarness::reported($output, 'worldWritableTempPath'),
             'and is not also reported as world-writable',
         );
+    }
+
+    public function testUnsearchableTempUploadsAndSettingsDirectoriesAreReported()
+    {
+        $harness = $this->harness('unsearchable');
+        $temp = $harness->directory('temp', 0600);
+        $uploads = $harness->directory('profile/torrents', 0600);
+        $settings = $harness->directory('profile/settings', 0600);
+        clearstatcache(true);
+        if (@is_executable($temp) || @is_executable($uploads) || @is_executable($settings)) {
+            $this->assertTrue(true, 'skipped: this process still searches a 0600 directory (running as root)');
+            return;
+        }
+        // Run getplugins.php from a private runtime copy so RU_PROFILE_MASK=0600
+        // cannot chmod test.sh or plugin scripts inside the shared suite tree.
+        $app = $harness->path('app');
+        TestTree::copyRuntime(dirname(__DIR__, 2), $app);
+        mkdir($app . '/plugins', 0700);
+        $daemon = new FakeRtorrentDaemon(
+            new GetpluginsRtorrentResponder(1000, '1000 1001', '/home/rtorrent', null, null),
+            $harness->path('calls.log'),
+            false,
+            [__DIR__ . '/GetpluginsRtorrentResponder.php'],
+        );
+        try {
+            $script = $harness->path('run-unsearchable.php');
+            file_put_contents(
+                $script,
+                "<?php\n"
+                . '$_SERVER = array_merge($_SERVER, ' . var_export([
+                    'REQUEST_METHOD' => 'GET', 'REQUEST_SCHEME' => 'http',
+                    'HTTP_HOST' => 'localhost', 'HTTP_ORIGIN' => 'http://localhost',
+                    'HTTP_X_REQUESTED_WITH' => 'XMLHttpRequest',
+                    'HTTP_SEC_FETCH_SITE' => 'same-origin'], true) . ");\n"
+                . 'chdir(' . var_export($app . '/php', true) . ");\n"
+                . 'require("getplugins.php");' . "\n",
+            );
+            $run = PhpProcess::run(
+                array_merge(PhpProcess::sameIni(), ['-d', 'display_errors=0', $script]),
+                ['env' => [
+                    'RU_PROFILE_PATH' => $harness->path('profile'),
+                    'RU_LOG_FILE' => $harness->path('errors.log'),
+                    'RU_SCGI_HOST' => '127.0.0.1',
+                    'RU_SCGI_PORT' => (string) $daemon->port(),
+                    'RU_TEMP_DIRECTORY' => $temp,
+                    'RU_PROFILE_MASK' => '0600',
+                ]],
+            );
+            $this->assertSame(0, $run['code'], 'getplugins.php exited cleanly: ' . $run['err']);
+            $output = $run['out'];
+            $this->assertTrue(
+                GetpluginsHarness::ran($output),
+                'getplugins.php ran to the point of describing the install',
+            );
+            $this->assertTrue(
+                GetpluginsHarness::reported($output, 'badTempPath'),
+                'a 0600 temp directory is reported as badTempPath',
+            );
+            $this->assertTrue(
+                GetpluginsHarness::reported($output, 'badUploadsPath'),
+                'a 0600 uploads directory is reported as badUploadsPath',
+            );
+            $this->assertTrue(
+                GetpluginsHarness::reported($output, 'badSettingsPath'),
+                'a 0600 settings directory is reported as badSettingsPath',
+            );
+        } finally {
+            $daemon->stop();
+        }
+    }
+
+    public function testInitpluginsStopsOnUnsearchableTempDirectory()
+    {
+        $harness = $this->harness('init-unsearchable');
+        $temp = $harness->directory('temp', 0600);
+        clearstatcache(true);
+        if (@is_executable($temp)) {
+            $this->assertTrue(true, 'skipped: this process still searches a 0600 directory (running as root)');
+            return;
+        }
+        $app = $harness->path('app');
+        TestTree::copyRuntime(dirname(__DIR__, 2), $app);
+        mkdir($app . '/plugins', 0700);
+        $daemon = new FakeRtorrentDaemon(
+            new GetpluginsRtorrentResponder(1000, '1000 1001', '/home/rtorrent', null, null),
+            $harness->path('init-calls.log'),
+            false,
+            [__DIR__ . '/GetpluginsRtorrentResponder.php'],
+        );
+        try {
+            $run = PhpProcess::run(
+                array_merge(PhpProcess::sameIni(), [
+                    '-d', 'display_errors=0',
+                    $app . '/php/initplugins.php',
+                ]),
+                ['env' => [
+                    'RU_PROFILE_PATH' => $harness->path('profile'),
+                    'RU_LOG_FILE' => $harness->path('init-errors.log'),
+                    'RU_SCGI_HOST' => '127.0.0.1',
+                    'RU_SCGI_PORT' => (string) $daemon->port(),
+                    'RU_TEMP_DIRECTORY' => $temp,
+                ]],
+            );
+            $this->assertSame(0, $run['code'], 'initplugins.php exited cleanly: ' . $run['err']);
+            $calls = is_file($harness->path('init-calls.log'))
+                ? trim((string) file_get_contents($harness->path('init-calls.log')))
+                : '';
+            $this->assertSame(
+                '',
+                $calls,
+                'initplugins.php stops before contacting rTorrent when the temp directory is 0600',
+            );
+        } finally {
+            $daemon->stop();
+        }
+    }
+
+    public function testInitpluginsFallbackWhenIsExecutableIsDisabled()
+    {
+        $harness = $this->harness('init-no-isexec');
+        $good = $harness->directory('good-temp', 0700);
+        $locked = $harness->directory('locked-temp', 0600);
+        clearstatcache(true);
+        $isRoot = @is_executable($locked);
+        $app = $harness->path('app');
+        TestTree::copyRuntime(dirname(__DIR__, 2), $app);
+        mkdir($app . '/plugins', 0700);
+        $daemon = new FakeRtorrentDaemon(
+            new GetpluginsRtorrentResponder(1000, '1000 1001', '/home/rtorrent', null, null),
+            $harness->path('init-good-calls.log'),
+            false,
+            [__DIR__ . '/GetpluginsRtorrentResponder.php'],
+        );
+        try {
+            $run = PhpProcess::run(
+                array_merge(PhpProcess::sameIni(), [
+                    '-d', 'display_errors=0',
+                    '-d', 'disable_functions=is_executable',
+                    $app . '/php/initplugins.php',
+                ]),
+                ['env' => [
+                    'RU_PROFILE_PATH' => $harness->path('profile'),
+                    'RU_LOG_FILE' => $harness->path('init-good-errors.log'),
+                    'RU_SCGI_HOST' => '127.0.0.1',
+                    'RU_SCGI_PORT' => (string) $daemon->port(),
+                    'RU_TEMP_DIRECTORY' => $good,
+                ]],
+            );
+            $this->assertSame(0, $run['code'], 'initplugins.php with disabled is_executable exited cleanly: ' . $run['err']);
+            $calls = is_file($harness->path('init-good-calls.log'))
+                ? trim((string) file_get_contents($harness->path('init-good-calls.log')))
+                : '';
+            if (PHP_ZTS) {
+                $this->assertSame(
+                    '',
+                    $calls,
+                    'on ZTS without is_executable initplugins.php fails closed before contacting rTorrent',
+                );
+            } else {
+                $this->assertTrue(
+                    $calls !== '',
+                    'on NTS without is_executable initplugins.php keeps /. fallback and reaches rTorrent',
+                );
+            }
+        } finally {
+            $daemon->stop();
+        }
+        if (!$isRoot && !PHP_ZTS) {
+            $daemon2 = new FakeRtorrentDaemon(
+                new GetpluginsRtorrentResponder(1000, '1000 1001', '/home/rtorrent', null, null),
+                $harness->path('init-locked-calls.log'),
+                false,
+                [__DIR__ . '/GetpluginsRtorrentResponder.php'],
+            );
+            try {
+                $run2 = PhpProcess::run(
+                    array_merge(PhpProcess::sameIni(), [
+                        '-d', 'display_errors=0',
+                        '-d', 'disable_functions=is_executable',
+                        $app . '/php/initplugins.php',
+                    ]),
+                    ['env' => [
+                        'RU_PROFILE_PATH' => $harness->path('profile'),
+                        'RU_LOG_FILE' => $harness->path('init-locked-errors.log'),
+                        'RU_SCGI_HOST' => '127.0.0.1',
+                        'RU_SCGI_PORT' => (string) $daemon2->port(),
+                        'RU_TEMP_DIRECTORY' => $locked,
+                    ]],
+                );
+                $this->assertSame(0, $run2['code'], 'initplugins.php on 0600 temp without is_executable exited cleanly: ' . $run2['err']);
+                $calls2 = is_file($harness->path('init-locked-calls.log'))
+                    ? trim((string) file_get_contents($harness->path('init-locked-calls.log')))
+                    : '';
+                $this->assertSame(
+                    '',
+                    $calls2,
+                    'on NTS without is_executable the /. fallback still stops initplugins.php on a 0600 temp dir',
+                );
+            } finally {
+                $daemon2->stop();
+            }
+        }
     }
 
     private function release()

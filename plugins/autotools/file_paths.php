@@ -18,7 +18,7 @@ final class AutoToolsFilePaths
         ));
         $request->important = false;
         if (!$request->success() || $request->fault) {
-            throw new RuntimeException('file-list-unconfirmed');
+            throw new RuntimeException('file-list-unconfirmed', 0, MoveRpcFault::fromRequest($request));
         }
         return self::fromTable($request->stringTable(1), $info);
     }

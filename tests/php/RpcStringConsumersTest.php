@@ -64,7 +64,8 @@ class RpcStringConsumersTest extends TestCase
         // file names, byte-preserving shell quoting into tasks, display projection in replies.
         'plugins/dump/action.php' => 8,
         'plugins/edit/action.php' => 19,
-        'plugins/erasedata/outcome.php' => 9,
+        // Retain a matching notice by comparing raw directory bytes, state and the decoded custom value.
+        'plugins/erasedata/outcome.php' => 14,
         // Physical paths now retain per-command XML types/table rows instead of flat values.
         'plugins/erasedata/removewithdata.php' => 28,
         // The loaded downloads' files (Novik #3514), read by erasedataAnswer():

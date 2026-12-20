@@ -16,7 +16,7 @@ if (!preg_match('/^[a-z0-9_-]*$/D', $user)) {
 define('RUTORRENT_SETTINGS_READ_ONLY', true);
 $_SERVER['REMOTE_USER'] = $user;
 chdir(dirname(__DIR__) . '/plugins/autotools');
-require_once './move_job_lib.php';
+require_once dirname(__DIR__) . '/plugins/autotools/move_job_lib.php';
 try {
     $session = rtrim(rTorrentSettings::get()->session, '/');
     $root = $session . '/' . AutoToolsMoveJob::JOURNAL_DIR;
@@ -58,7 +58,7 @@ try {
         $request->important = false;
         if (!$request->success() || $request->fault || $request->responseTypes !== ['struct']
             || count($request->responseValues) !== 1 || !is_array($request->responseValues[0])) {
-            throw new RuntimeException('custom-map-unconfirmed: hash=' . $hash);
+            throw new RuntimeException('custom-map-unconfirmed: hash=' . $hash, 0, MoveRpcFault::fromRequest($request));
         }
         foreach ($request->responseValues[0] as $key => $value) {
             if (is_string($key) && strpos($key, 'x-autotools-') === 0
@@ -98,6 +98,7 @@ try {
     echo $report . "\n";
     exit($clear ? 0 : 1);
 } catch (Throwable $e) {
-    fwrite(STDERR, 'AutoTools Move inventory unconfirmed: ' . $e->getMessage() . "; no state changed\n");
+    fwrite(STDERR, 'AutoTools Move inventory unconfirmed: ' . MoveRpcFault::describe($e->getMessage(), MoveRpcFault::detail($e))
+        . "; no state changed\n");
     exit(2);
 }

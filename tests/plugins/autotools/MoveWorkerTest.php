@@ -2,7 +2,6 @@
 
 require_once __DIR__ . '/../rutracker_check/TestLib.php';
 require_once __DIR__ . '/../../php/FakeRtorrentDaemon.php';
-require_once __DIR__ . '/../../php/ExpectedDiagnostics.php';
 require_once __DIR__ . '/../../php/PhpProcess.php';
 require_once __DIR__ . '/MoveDaemonReplies.php';
 
@@ -38,7 +37,7 @@ function moveWorkerFixture($multi = false, $run = [1,1,1], $suffix = '')
         'lease' => 'absent', 'queued' => true, 'mode' => 'S', 'open' => $run[1], 'active' => $run[2]];
 }
 
-function moveWorkerRun($state, $actor = 'worker', array $expectedDiagnostics = [])
+function moveWorkerRun($state, $actor = 'worker')
 {
     $root = $state['root'];
     $repo = testFindRepoRoot();
@@ -53,16 +52,24 @@ function moveWorkerRun($state, $actor = 'worker', array $expectedDiagnostics = [
     // A local name is there at once, and SettlingRenameFiles reveals one by
     // lookup count, never by time, so a short pause changes no answer and
     // spares each missing or hidden lookup its 50 ms.
-    $source = '<?php define("ERASEDATA_RENAME_SETTLE_PAUSE_US", 1000); '
+    $setup = '<?php define("ERASEDATA_RENAME_SETTLE_PAUSE_US", 1000); '
         . '$_SERVER["REMOTE_USER"]="tester"; $_ENV["RU_PROFILE_PATH"]=' . var_export($root . '/profile', true)
         . '; $_ENV["RU_LOG_FILE"]=' . var_export($root . '/errors.log', true) . '; chdir('
         . var_export($repo . '/plugins/autotools', true) . '); require_once "../../conf/config.php"; require_once "../../php/settings.php";'
         . '$r=new ReflectionClass("rTorrentSettings"); $s=$r->newInstanceWithoutConstructor();'
         . '$s->iVersion=0x1019; $s->aliases=array(); $s->linkExist=true; $s->directory=' . var_export($root . '/dl', true)
         . '; $s->session=' . var_export($root . '/session', true) . '; $p=$r->getProperty("theSettings"); if(PHP_VERSION_ID < 80100) $p->setAccessible(true); $p->setValue(null,$s);'
-        . (isset($state['topDirectory']) ? '$topDirectory=' . var_export($state['topDirectory'], true) . ';' : '')
-        . '$scgi_host="127.0.0.1"; $scgi_port=' . $daemon->port() . '; $rpcTimeOut=1; $rpcLogCalls=false;'
-        . 'require_once "./move_job_lib.php"; $at=new rAutoTools(); $at->enable_move=1; $at->fileop_type="Move"; $at->skip_move_for_files="";'
+        . (isset($state['topDirectory']) ? '$topDirectory=' . var_export($state['topDirectory'], true) . ';' : '');
+    if (isset($state['aliasVersion'])) {
+        $versions = $state['aliasVersion'] === 'legacy' ? ['0.9.4'] : ['0.9.4','0.10.2','0.16.0','0.16.16','0.16.18'];
+        $setup .= '$s->iVersion=' . ($state['aliasVersion'] === 'legacy' ? '0x908' : '0x1019') . ';(function(){';
+        foreach ($versions as $version) {
+            $setup .= 'require ' . var_export($repo . '/php/methods-' . $version . '.php', true) . ';';
+        }
+        $setup .= '})->call($s);';
+    }
+    $setup .= '$scgi_host="127.0.0.1"; $scgi_port=' . $daemon->port() . '; $rpcTimeOut=1; $rpcLogCalls=false;';
+    $source = $setup . 'require_once "./move_job_lib.php"; $at=new rAutoTools(); $at->enable_move=1; $at->fileop_type="Move"; $at->skip_move_for_files="";'
         . '$at->path_to_finished=' . var_export(isset($state['finished']) ? $state['finished'] : $root . '/fin', true) . ';'
         . (isset($state['autoFilter']) ? '$at->automove_filter=' . var_export($state['autoFilter'], true) . ';' : '')
         . (isset($state['skipFilter']) ? '$at->skip_move_for_files=' . var_export($state['skipFilter'], true) . ';' : '')
@@ -77,17 +84,7 @@ function moveWorkerRun($state, $actor = 'worker', array $expectedDiagnostics = [
             . var_export(!empty($state['settle'][2]), true) . ',' . var_export($root . '/settle-lookups.json', true) . '));' : '')
         . '$argv=array("move_worker.php",' . var_export($state['hash'], true) . ',' . var_export($state['qid'], true)
         . ',"tester",' . var_export(str_repeat('d', 32), true) . '); require "./move_worker.php";';
-    if (isset($state['aliasVersion'])) {
-        $versions = $state['aliasVersion'] === 'legacy' ? ['0.9.4'] : ['0.9.4','0.10.2','0.16.0','0.16.16','0.16.18'];
-        $aliases = '$s->iVersion=' . ($state['aliasVersion'] === 'legacy' ? '0x908' : '0x1019') . ';(function(){';
-        foreach ($versions as $version) {
-            $aliases .= 'require ' . var_export($repo . '/php/methods-' . $version . '.php', true) . ';';
-        }
-        $aliases .= '})->call($s);';
-        $source = str_replace('$scgi_host=', $aliases . '$scgi_host=', $source);
-    }
     if ($actor === 'notify') {
-        $setup = substr($source, 0, strpos($source, 'require_once "./move_job_lib.php"'));
         file_put_contents($root . '/notify-prepend.php', $setup);
         $php = $root . "/php ' notifier";
         file_put_contents($php, "#!/bin/sh\nexec " . escapeshellarg(PHP_BINARY) . " -d auto_prepend_file="
@@ -134,9 +131,17 @@ function moveWorkerRun($state, $actor = 'worker', array $expectedDiagnostics = [
     } elseif ($actor === 'terminal-count') {
         $source = substr($source, 0, strpos($source, '$argv=array("move_worker.php"'));
         $source .= 'echo json_encode(AutoToolsMoveQueue::terminalCount("tester"));';
-    } elseif ($actor === 'reset-report') {
+    } elseif ($actor === 'terminal-count-no-outcome') {
+        $source = $setup . 'require "./util_rt.php"; require "./move_queue.php";'
+            . '$count=AutoToolsMoveQueue::terminalCount("tester"); echo json_encode([class_exists("MoveRpcFault", false), $count]);';
+    } elseif ($actor === 'reset-report' || $actor === 'reset-apply') {
         $source = substr($source, 0, strpos($source, '$argv=array("move_worker.php"'));
-        $source .= '$argv=array("autotools-move-reset.php","--user","tester");require "../../tools/autotools-move-reset.php";';
+        $args = ['autotools-move-reset.php', '--user', 'tester'];
+        if ($actor === 'reset-apply') {
+            $args[] = $state['hash'];
+            $args[] = '--apply';
+        }
+        $source .= '$argv=' . var_export($args, true) . ';require "../../tools/autotools-move-reset.php";';
     } elseif ($actor === 'capability') {
         $source = substr($source, 0, strpos($source, '$argv=array("move_worker.php"'));
         $source .= 'echo rAutoTools::moveMode();';
@@ -168,9 +173,7 @@ function moveWorkerRun($state, $actor = 'worker', array $expectedDiagnostics = [
     }
     file_put_contents($driver, $source);
     try {
-        $run = ExpectedDiagnostics::expect($expectedDiagnostics, function () use ($driverArgs) {
-            return PhpProcess::run($driverArgs);
-        });
+        $run = PhpProcess::run($driverArgs);
         if ($actor === 'notify') {
             $deadline = microtime(true) + 5;
             do {

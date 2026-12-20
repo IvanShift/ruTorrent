@@ -156,15 +156,21 @@ class AutoToolsMoveJob
             $message = 'autotools: move refused: ' . $reason . $detail . '; the data stays in place;'
                 . ' resolve the cause, then move it with Set directory';
         }
-        if (!FileOperationOutcome::record('autotools', $hash, $reason, $message)) {
-            self::log($hash, 'hold: refusal not shown on the torrent');
-        }
+        self::recordRefusal($hash, $reason, $message);
+    }
+
+    public static function showExhausted($hash, $reason, $context = '')
+    {
+        self::showRefusal($hash, $reason, $context . '; retries exhausted; reset with tools/autotools-move-reset.php '
+            . $hash . ' --apply');
     }
 
     public static function run($hash, $qid, $user, $incarnation)
     {
         $lock = null;
         $job = null;
+        $planningFault = null;
+        $planningRpcFault = false;
         try {
             $state = AutoToolsMoveQueue::state($hash);
             if (!AutoToolsMoveQueue::owns($state, $qid, $user)) {
@@ -188,7 +194,14 @@ class AutoToolsMoveJob
                 try {
                     $job = self::prepare($hash, $qid);
                 } catch (Throwable $e) {
-                    AutoToolsMoveQueue::planningFailure($hash, $qid, $e->getMessage());
+                    // A local refusal may already be visible when defer or cancel
+                    // fails. Keep the planning cause in the replacement notice.
+                    [$description, $planningRpcFault] = self::describeFault($e);
+                    $planningFault = $description;
+                    $retry = AutoToolsMoveQueue::planningFailure($hash, $qid, $description, $planningRpcFault);
+                    if ($planningRpcFault) {
+                        self::reportMoveFault($hash, $qid, $user, $e->getMessage(), $description, $retry);
+                    }
                     return 0;
                 }
                 self::writeJob($root, $job);
@@ -201,8 +214,16 @@ class AutoToolsMoveJob
             }
             return 0;
         } catch (Throwable $e) {
-            self::log($hash, 'held: ' . $e->getMessage() . '; journal='
-                . self::JOURNAL_DIR . '/' . $hash . '.move.json; ownership retained');
+            [$description, $rpcFault] = self::describeFault($e);
+            if ($planningFault !== null) {
+                $description .= '; planning=' . $planningFault;
+            }
+            // Only a daemon refusal at either step warrants a new notice.
+            if ($rpcFault || $planningRpcFault) {
+                self::reportMoveFault($hash, $qid, $user, $e->getMessage(), $description);
+            }
+            self::log($hash, 'held: ' . $description . '; journal='
+                . self::JOURNAL_DIR . '/' . $hash . '.move.json');
             return 1;
         } finally {
             if ($lock !== null) {
@@ -236,7 +257,8 @@ class AutoToolsMoveJob
                     self::retireJob($root, $hash);
                 }
             } catch (Throwable $e) {
-                self::log($hash, 'completed recovery held: ' . $e->getMessage()
+                [$description] = self::describeFault($e);
+                self::log($hash, 'completed recovery held: ' . $description
                     . '; journal=' . $path . '; unrelated recovery continues');
             } finally {
                 unset($job);
@@ -247,6 +269,38 @@ class AutoToolsMoveJob
             }
         }
     }
+
+    private static function describeFault(Throwable $error)
+    {
+        $detail = MoveRpcFault::detail($error);
+        return [MoveRpcFault::describe($error->getMessage(), $detail), $detail !== null];
+    }
+
+    // A refusal can mean that the queue changed while we were working.
+    private static function reportMoveFault($hash, $qid, $user, $reason, $description, $retry = null)
+    {
+        try {
+            $state = AutoToolsMoveQueue::state($hash);
+        } catch (RuntimeException $e) {
+            return;
+        }
+        if (AutoToolsMoveQueue::owns($state, $qid, $user)) {
+            $policy = in_array($retry, AutoToolsMoveQueueRecord::WAIT, true) ? 'automatic-wait' : 'automatic-until-limit';
+            self::recordRefusal($hash, $reason, 'autotools: ' . $description
+                . '; consequence=move-held; retry=' . $policy);
+        } elseif ($state['phase'] === 'terminal' && $state['reason'] === $retry
+            && $state['qid'] === $qid && $state['user'] === hash('sha256', $user)) {
+            self::showExhausted($hash, $retry, ': ' . $description);
+        }
+    }
+
+    private static function recordRefusal($hash, $reason, $message)
+    {
+        if (!FileOperationOutcome::record('autotools', $hash, $reason, $message)) {
+            self::log($hash, 'hold: refusal not shown on the torrent');
+        }
+    }
+
     private static function logHash($hash)
     {
         return is_string($hash) && preg_match('/^[0-9A-Fa-f]{40}$/D', $hash)
@@ -258,12 +312,14 @@ class AutoToolsMoveJob
         FileUtil::toLog('autotools: move ' . self::logHash($hash) . ' ' . $reason);
     }
 
-    private static function rpc($method, $params)
+    private static function rpc($method, $params, $failure = null)
     {
         $req = new rXMLRPCRequest(new rXMLRPCCommand($method, $params));
         $req->important = false;
         if (!$req->success() || $req->fault || !is_array($req->val) || count($req->val) !== 1) {
-            throw new RuntimeException('rpc-' . $method . '-unconfirmed');
+            // If a readback also fails, keep the original daemon refusal.
+            $cause = MoveRpcFault::detail($failure) !== null ? $failure : MoveRpcFault::fromRequest($req);
+            throw new RuntimeException('rpc-' . $method . '-unconfirmed', 0, $cause);
         }
         return (string) $req->val[0];
     }
@@ -292,9 +348,9 @@ class AutoToolsMoveJob
         return $entry === false ? null : (string) $entry['dev'] . ':' . (string) $entry['ino'];
     }
 
-    private static function claimState($job)
+    private static function claimState($job, $failure = null)
     {
-        $raw = self::rpc('d.stop_close_claim_state', [$job['hash'], $job['qid']]);
+        $raw = self::rpc('d.stop_close_claim_state', [$job['hash'], $job['qid']], $failure);
         if ($raw === 'absent') {
             return ['phase' => 'absent', 'token' => null];
         }
@@ -307,10 +363,10 @@ class AutoToolsMoveJob
             $mode = $parts[2];
             $token = $parts[3];
         } else {
-            throw new RuntimeException('daemon-claim-malformed');
+            throw new RuntimeException('daemon-claim-malformed', 0, $failure);
         }
         if (isset($job['token']) && $job['token'] !== '' && $job['token'] !== $token) {
-            throw new RuntimeException('daemon-claim-different');
+            throw new RuntimeException('daemon-claim-different', 0, $failure);
         }
         return ['phase' => $phase, 'mode' => $mode, 'token' => $token, 'receipt' => explode('|', $raw)];
     }
@@ -322,21 +378,25 @@ class AutoToolsMoveJob
             return;
         }
         if ($state['phase'] === 'terminal') {
-            try {
-                self::rpc('d.replay_stop_close_claim', [$job['hash'], $job['qid']]);
-            } catch (RuntimeException $e) { /* Read the durable receipt after an unknown reply. */
-            }
-            $state = self::claimState($job);
-        }
-        if ($state['phase'] !== 'done') {
+            self::confirmClaimTransition($job, 'd.replay_stop_close_claim', 'done');
+        } elseif ($state['phase'] !== 'done') {
             throw new RuntimeException('daemon-claim-ack-unconfirmed');
         }
+        self::confirmClaimTransition($job, 'd.ack_stop_close_claim', 'absent');
+    }
+
+    private static function confirmClaimTransition($job, $method, $expected)
+    {
+        // A mutation can commit before losing its reply. Keep the fault
+        // only if the durable receipt fails to confirm the transition.
+        $failure = null;
         try {
-            self::rpc('d.ack_stop_close_claim', [$job['hash'], $job['qid']]);
-        } catch (RuntimeException $e) { /* A committed acknowledgement may lose its reply. */
+            self::rpc($method, [$job['hash'], $job['qid']]);
+        } catch (RuntimeException $e) {
+            $failure = $e;
         }
-        if (self::claimState($job)['phase'] !== 'absent') {
-            throw new RuntimeException('daemon-claim-ack-unconfirmed');
+        if (self::claimState($job, $failure)['phase'] !== $expected) {
+            throw new RuntimeException('daemon-claim-ack-unconfirmed', 0, $failure);
         }
     }
 
@@ -348,7 +408,7 @@ class AutoToolsMoveJob
             $result = self::rpc($method, [$job['hash'], $token]);
         } catch (RuntimeException $e) {
             // Lost mutation replies are resolved by the durable receipt, never replayed here.
-            $state = self::claimState($job);
+            $state = self::claimState($job, $e);
             if ($state['phase'] !== 'terminal' && $state['phase'] !== 'done') {
                 throw $e;
             }
@@ -400,7 +460,7 @@ class AutoToolsMoveJob
         try {
             self::rpc($method, [$job['hash'], $token, $job['daemon_dir']]);
         } catch (RuntimeException $e) {
-            if (self::rpc('d.get_directory', $job['hash']) !== $job['daemon_dir']) {
+            if (self::rpc('d.get_directory', $job['hash'], $e) !== $job['daemon_dir']) {
                 throw $e;
             }
         }

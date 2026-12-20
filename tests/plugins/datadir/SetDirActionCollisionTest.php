@@ -1,5 +1,6 @@
 <?php
 
+require_once __DIR__ . '/ClaimParserFixture.php';
 require_once(__DIR__ . '/../../php/TestCase.php');
 require_once(__DIR__ . '/../../php/FakeRtorrentDaemon.php');
 require_once(__DIR__ . '/../../../plugins/rutracker_check/runstate.php');
@@ -262,6 +263,75 @@ class SetDirActionCollisionTest extends TestCase
         );
     }
 
+    public function testClaimFaultExplainsTheRefusalWithoutChangingTheDialogCode()
+    {
+        $reserved = 'stop claim: reserved by another job';
+        $busy = 'stop claim: checker ownership is active';
+        $gone = 'stop claim: terminal replay found a different path';
+        $receipt = 'token:1|1|1|1|local-1';
+        $claim = [['absent'], [1, 'local-1', $this->base . '/src'], ['absent']];
+        foreach ([
+            ['daemon-claim-unconfirmed', $reserved, [FakeRtorrentDaemon::fault($reserved, -500)]],
+            ['torrent-absent', $reserved, [
+                ['absent'], [1, 'local-1', $this->base . '/src'], FakeRtorrentDaemon::fault($reserved),
+                FakeRtorrentDaemon::fault('Could not find info-hash.'),
+            ]],
+            ['daemon-claim-refused', $busy, array_merge($claim, [FakeRtorrentDaemon::fault($busy, -503), ['absent']])],
+            ['daemon-d-stop_close_claim-unconfirmed', $busy, array_merge($claim, [
+                null, FakeRtorrentDaemon::fault($busy), [self::HASH],
+            ])],
+            ['daemon-d-stop_close_claim-unconfirmed', $reserved, array_merge($claim, [
+                FakeRtorrentDaemon::fault($reserved), FakeRtorrentDaemon::fault($busy), [self::HASH],
+            ])],
+            ['torrent-absent', $reserved, array_merge($claim, [
+                FakeRtorrentDaemon::fault($reserved), null, FakeRtorrentDaemon::fault('Could not find info-hash.'),
+            ])],
+            ['daemon-d-replay_stop_close_claim-unconfirmed', $gone, array_merge($claim, [
+                [$receipt], [$this->base . '/src'], [1], [1], ['terminal|S|' . $receipt],
+                FakeRtorrentDaemon::fault($gone, -500),
+            ])],
+        ] as [$reason, $detail, $steps]) {
+            $r = $this->setTheDataDirectory([], 1, null, 0, false, false, [0, 1], [], $steps);
+            $this->assertSame(
+                [['desc' => 'theUILang.datadirSetDirFail', 'prm' => $reason, 'detail' => $detail]],
+                $r['errors'],
+                'the dialog keeps its reason and gains the daemon diagnosis',
+            );
+            $this->assertTrue(
+                strpos($r['log'], 'reason=' . $reason . ': ' . $detail) !== false,
+                'the same refusal reaches the application log',
+            );
+            $this->assertTrue(!in_array('d.ack_stop_close_claim', $r['calls'], true), 'no failed claim is acknowledged');
+            if (in_array($reason, ['daemon-claim-refused', 'torrent-absent'], true)) {
+                $this->assertTrue(!in_array('d.message.set', $r['calls'], true), 'retired claims do not leave hold notices');
+            }
+            if ($detail === $gone) {
+                $written = preg_grep('/x-datadir-outcome/', $r['bodies']);
+                $this->assertSame(1, count($written), 'the held job has a single durable notice');
+                $this->assertTrue(strpos((string) reset($written), $detail) !== false, 'the download also explains the hold');
+            }
+        }
+    }
+
+    public function testClaimFaultDoesNotEchoUnclassifiedDaemonData()
+    {
+        foreach ([
+            [FakeRtorrentDaemon::fault("stop claim: reserved by another job\nprivate-data", -500), 'rpc-fault'],
+            [FakeRtorrentDaemon::fault('stop claim: malformed stop claim file: /private-data', -500),
+                'stop claim: malformed stop claim file'],
+            [FakeRtorrentDaemon::fault('private-data'), 'rpc-fault'],
+            [null, null],
+        ] as [$reply, $detail]) {
+            $r = $this->setTheDataDirectory([], 1, null, 0, false, false, [0, 1], [], [$reply]);
+            $expected = ['desc' => 'theUILang.datadirSetDirFail', 'prm' => 'daemon-claim-unconfirmed'];
+            if ($detail !== null) {
+                $expected['detail'] = $detail;
+            }
+            $this->assertSame([$expected], $r['errors'], 'no daemon text is invented for a lost reply');
+            $this->assertTrue(strpos($r['log'], 'private-data') === false, 'the log omits private context');
+        }
+    }
+
     private function removeTree($path)
     {
         if (is_link($path)) {
@@ -299,7 +369,8 @@ class SetDirActionCollisionTest extends TestCase
         $rawEquals = false,
         $malformed = false,
         $afterStart = [0, 1],
-        $checkerCustoms = []
+        $checkerCustoms = [],
+        $claimSteps = null
     ) {
         $this->removeTree($this->base);
         if ($this->daemon !== null) {
@@ -326,12 +397,7 @@ class SetDirActionCollisionTest extends TestCase
         }
 
         // Native claim support is required before the UI may dispatch a worker.
-        $methods = ['system.listMethods', 'd.stop_close_claim_state',
-            'd.stop_close_claim', 'd.directory.set_if_stop_close_claim',
-            'd.directory.base.set_if_stop_close_claim', 'd.start_if_stop_close_claim',
-            'd.open_if_stop_close_claim', 'd.release_stop_close_claim',
-            'd.replay_stop_close_claim', 'd.ack_stop_close_claim'];
-        $replies = [$methods];
+        $replies = [DATADIR_CLAIM_METHODS];
         if ($moveFiles) {
             $replies[] = [$isOpen, 'local-1', $this->base . '/src'];
             if ($isOpen) {
@@ -353,18 +419,19 @@ class SetDirActionCollisionTest extends TestCase
             foreach (RuTrackerAtomicOwnership::ownershipKeys() as $key) {
                 $ownership[] = isset($checkerCustoms[$key]) ? $checkerCustoms[$key] : '';
             }
-            $replies = array_merge($replies, [$ownership,
+            $replies = array_merge($replies, [$ownership], $claimSteps ?? [
                 ['absent'], [$isOpen, 'local-1', $this->base . '/src'],
                 ['absent'], [$receipt], [$this->base . '/src'],
-                [1], [1], ['done|S|' . $receipt], [1], $afterStart,
-                // A stop is kept as the download's outcome: its directory, the
-                // custom key with d.message, and a session save.
-                [$this->base . '/dst'], [0, 0], [0]]);
+                [1], [1], ['done|S|' . $receipt], [1], $afterStart], [
+                    // A stop is kept as the download's outcome: its directory, the
+                    // custom key with d.message, and a session save.
+                    [$this->base . '/dst'], [0, 0], [0]]);
         }
         $this->daemon = new FakeRtorrentDaemon($replies, $this->base . '/calls.log');
 
         $driver = $this->base . '/drive-action.php';
         file_put_contents($driver, "<?php\n"
+            . '$_ENV["RU_LOG_FILE"] = ' . var_export($this->base . '/errors.log', true) . ";\n"
             . '$_SERVER[\'REMOTE_USER\'] = "tester"; $_ENV[\'RU_PROFILE_PATH\'] = '
                 . var_export($this->base . '/profile', true) . ";\n"
             . 'require_once(' . var_export($this->repoRoot() . '/conf/config.php', true) . ");\n"
@@ -398,6 +465,7 @@ class SetDirActionCollisionTest extends TestCase
 
         return [
             'printed' => $printed,
+            'log' => (string) @file_get_contents($this->base . '/errors.log'),
             'answer' => $answer,
             'errors' => $answer['errors'],
             'calls' => $this->daemon->calls(),

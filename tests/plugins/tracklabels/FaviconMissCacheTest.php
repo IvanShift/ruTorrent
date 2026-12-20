@@ -626,12 +626,14 @@ PHP,
 
     public function testRedirectAndPngFallbackShareTheOriginalDeadline()
     {
+        $budget = 2;
+        $firstDelay = 0.8;
         foreach ([false, true] as $redirect) {
             $host = $redirect ? '93.184.216.72' : '93.184.216.71';
             $children = [];
             $held = [];
             try {
-                $children['fetch'] = $this->startFetch($host, ['timeout' => 1]);
+                $children['fetch'] = $this->startFetch($host, ['timeout' => $budget]);
                 $deadline = microtime(true) + 5;
                 while (count($held) === 0 && microtime(true) < $deadline) {
                     $this->acceptHeld($held, 0.05);
@@ -640,12 +642,14 @@ PHP,
                 if (count($held) !== 1) {
                     continue;
                 }
-                usleep(650000);
+                // Start at the first request so PHP startup cannot count as a second budget.
+                $started = microtime(true);
+                usleep((int) ($firstDelay * 1000000));
                 $answer = $redirect
                     ? "HTTP/1.1 302 Found\r\nLocation: //{$host}/landing\r\nContent-Length: 0\r\n\r\n"
                     : self::NOT_FOUND;
                 $this->answerHeld($held, $answer);
-                $deadline = microtime(true) + 0.6;
+                $deadline = $started + $budget;
                 while (count($held) < 2 && microtime(true) < $deadline) {
                     $this->acceptHeld($held, 0.02);
                 }
@@ -660,18 +664,19 @@ PHP,
                     'an HTTP network-path redirect retains its scheme, and fallback names the PNG',
                 );
                 fwrite($held[1]['peer'], "HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\n");
-                $deadline = microtime(true) + 0.65;
+                $deadline = $started + 2 * $budget;
                 while ($this->finished($children['fetch']) === null && microtime(true) < $deadline) {
                     @fwrite($held[1]['peer'], 'x');
                     usleep(50000);
                 }
                 $result = $this->finished($children['fetch']);
-                $this->assertTrue(is_array($result), 'redirects and fallback cannot restart the one-second budget');
+                $this->assertTrue(is_array($result), 'the fetch ends while the response is still trickling');
                 if (!is_array($result)) {
                     continue;
                 }
                 $this->assertSame('404', $result['status'], 'the expired chain remains a quiet miss');
-                $this->assertTrue($result['elapsed'] < 1.5, 'both paths share one deadline: ' . $result['elapsed']);
+                $elapsed = microtime(true) - $started;
+                $this->assertTrue($elapsed < $budget + $firstDelay / 2, 'both paths share one deadline: ' . $elapsed);
                 $this->assertSame(
                     '1',
                     (string) @file_get_contents($this->trackersDir() . '/' . $host . '.retry'),

@@ -246,7 +246,7 @@ $suite->test('a prior document refuses before claiming and stays visibly recover
     DataDirTestState::reset();
     $path = DataDirTestState::$root . '/jobs/' . $hash . '.json';
     file_put_contents($path, '{}');
-    rXMLRPCRequest::queue('d.get_directory', true, false, ['/original']);
+    rXMLRPCRequest::queue(['d.get_directory', 'd.get_state', 'd.get_custom'], true, false, ['/original', 0, '']);
     rXMLRPCRequest::queue(['d.set_custom', 'd.message.set'], true, false, [0, 0]);
     rXMLRPCRequest::queue('d.save_full_session', true, false, [0]);
     strictAssertSame('prior-job-pending', rtDataDirPendingRefusal($hash), 'web admission refuses the existing document');
@@ -273,7 +273,8 @@ $suite->test('a detached worker cannot hide its refusal behind an existing docum
     rXMLRPCRequest::queue('d.get_directory', true, false, ['/original']);
     rXMLRPCRequest::queue(['d.set_custom', 'd.message.set'], true, false, [0, 0]);
     rXMLRPCRequest::queue('d.save_full_session', true, false, [0]);
-    rtDataDirWorkerRefusal($hash, 'job-paths-ambiguous-unmoved-unproven');
+    $detail = 'stop claim: terminal replay found a different path';
+    rtDataDirWorkerRefusal($hash, 'daemon-d-replay_stop_close_claim-unconfirmed', $detail);
     strictAssertSame(
         1,
         count(rXMLRPCRequest::requestsFor('d.set_custom|d.message.set')),
@@ -281,9 +282,50 @@ $suite->test('a detached worker cannot hide its refusal behind an existing docum
     );
     strictAssertSame('{}', file_get_contents($path), 'visibility grants no journal mutation');
     strictAssertTrue(
-        strpos(DataDirTestState::$logs[0], 'job-paths-ambiguous-unmoved-unproven') !== false,
-        'the original hold reason remains visible',
+        strpos(DataDirTestState::$logs[0], 'daemon-d-replay_stop_close_claim-unconfirmed: ' . $detail) !== false,
+        'the original hold reason and daemon fault remain visible',
     );
+});
+
+$suite->test('another request cannot replace the held diagnosis with prior-job-pending', function () use ($hash) {
+    DataDirTestState::reset();
+    $path = DataDirTestState::$root . '/jobs/' . $hash . '.json';
+    file_put_contents($path, '{}');
+    $read = ['d.get_directory', 'd.get_state', 'd.get_custom'];
+    $write = ['d.set_custom', 'd.message.set'];
+    rXMLRPCRequest::queue('d.get_directory', true, false, ['/original']);
+    rXMLRPCRequest::queue($write, true, false, [0, 0]);
+    rXMLRPCRequest::queue('d.save_full_session', true, false, [0]);
+    rtDataDirHeld($hash, 'daemon-claim-unconfirmed', $path, 'stop claim: already reserved');
+    $first = rXMLRPCRequest::requestsFor(implode('|', $write));
+    $value = $first[0]['commands'][0]->params[2];
+    $message = $first[0]['commands'][1]->params[1];
+    $other = rawurlencode(str_replace(rawurlencode($path), rawurlencode($path . '.old'), rawurldecode($value)));
+    foreach ([
+        'same document' => [true, ['/original', 0, $value], false],
+        'read failed' => [false, [], false],
+        'fault with values' => [true, ['/original', 0, ''], false],
+        'unreadable directory' => [true, [0, 0, ''], false],
+        'short read' => [true, ['/original'], false],
+        'unknown state' => [true, ['/original', 2, $value], false],
+        'invalid custom type' => [true, ['/original', 0, 0], false],
+        'missing key' => [true, ['/original', 0, ''], true],
+        'another document' => [true, ['/original', 0, $other], true],
+        'changed directory' => [true, ['/new', 0, $value], true],
+        'started again' => [true, ['/original', 1, $value], true],
+        'incomplete notice' => [true, ['/original', 0, rawurlencode(json_encode(['message' => $message]))], true],
+    ] as $case => [$ok, $values, $replace]) {
+        DataDirTestState::$logs = [];
+        rXMLRPCRequest::reset();
+        rXMLRPCRequest::queue($read, $ok, $case === 'fault with values', $values);
+        rXMLRPCRequest::queue($write, true, false, [0, 0]);
+        rXMLRPCRequest::queue('d.save_full_session', true, false, [0]);
+        rtDataDirWorkerRefusal($hash, 'prior-job-pending');
+        $reads = rXMLRPCRequest::requestsFor(implode('|', $read));
+        strictAssertSame([$hash, 'x-datadir-outcome'], $reads[0]['commands'][2]->params ?? null, $case . ': read the saved notice');
+        strictAssertSame((int) $replace, count(rXMLRPCRequest::requestsFor(implode('|', $write))), $case . ': notice replacement');
+        strictAssertTrue(strpos(DataDirTestState::$logs[0], 'prior-job-pending') !== false, $case . ': admission logged');
+    }
 });
 
 $suite->test('a closed torrent preflight refuses an unsupported new destination ancestor without opening it', function () use ($hash) {

@@ -106,10 +106,18 @@ foreach (['lost', 'fault', 'flat', 'empty', 'partial', 'extra', 'integer', 'nest
         $reason = in_array($shape, ['lost', 'fault'], true) ? 'file-list-unconfirmed'
             : ($shape === 'unsafe' ? 'manifest-path-invalid' : 'file-list-malformed');
         try {
-            list($exit, , $calls) = moveWorkerRun($state, 'prepare', [
-                '/^Fatal error: Uncaught RuntimeException: ' . $reason . ' in /',
-            ]);
-            strictAssertSame(true, $exit !== 0, 'unconfirmed manifest is refused');
+            [$exit, $after, $calls, $output, $bodies] = moveWorkerRun($state);
+            strictAssertSame(0, $exit, 'worker handles the refused manifest: ' . $output);
+            strictAssertSame($shape !== 'unsafe', $after['queued'], 'only a proven unsafe path cancels the job');
+            $description = $reason . ($shape === 'fault' ? ': rpc-fault' : '');
+            $log = file_get_contents($state['root'] . '/errors.log');
+            strictAssertTrue(strpos($log, 'planning held: ' . $description) !== false, 'the log explains the refusal');
+            $notice = implode('', preg_grep('/d\.message\.set/', $bodies));
+            strictAssertTrue(strpos($notice, $description) !== false, 'the download shows the refusal');
+            strictAssertSame(false, strpos($log . rawurldecode($notice), 'file list unavailable'), 'no raw daemon text');
+            if ($shape === 'lost') {
+                strictAssertSame(false, strpos($log . $notice, 'rpc-fault'), 'no false daemon refusal');
+            }
             strictAssertSame(true, in_array('f.multicall', $calls, true), 'the actual file-list reply was inspected');
             strictAssertSame(false, file_exists($state['root'] . '/helper-calls'), 'refusal precedes filesystem probe or move');
             strictAssertSame('payload', file_get_contents($state['source'] . '/' . $state['filePaths'][0]), 'source retained');

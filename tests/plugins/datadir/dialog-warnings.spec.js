@@ -52,6 +52,14 @@ test("an answer without warnings keeps the error display and the silent success"
   expect(theDialogManager.hide).not.toHaveBeenCalled();
 });
 
+test("a claim refusal shows the daemon detail alongside the original reason", () => {
+  const detail = "stop claim: terminal replay found a different path";
+  const prm = "daemon-d-replay_stop_close_claim-unconfirmed";
+  theWebUI.receiveDataDir({ errors: [{ desc: "theUILang.datadirSetDirFail", prm, detail }] });
+  expect(noty.mock.calls).toStrictEqual([[`DataDir plugin: Operation failed (${prm}): ${detail}`, "error"]]);
+  expect(theDialogManager.hide).not.toHaveBeenCalled();
+});
+
 test("the directory dialog preserves trailing whitespace bytes", () => {
   document.body.innerHTML += '<input id="edit_datadir"><input id="move_not_add_path"><input id="move_datafiles">';
   theWebUI.getTable = () => ({ selCount: 1, getFirstSelected: () => "A".repeat(40) });

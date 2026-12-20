@@ -67,9 +67,31 @@ final class AutoToolsMoveQueue
         $request->important = false;
         if (!$request->success() || $request->fault || count($request->val) !== 1
             || !is_scalar($request->val[0])) {
-            throw new RuntimeException('transport-unavailable');
+            throw self::failure('transport-unavailable', $request);
         }
         return (string) $request->val[0];
+    }
+
+    // Never repeat a mutation after an ambiguous reply. A confirmed
+    // postcondition wins, otherwise keep the first parsed refusal.
+    public static function change($method, $params, $accepted, callable $confirm)
+    {
+        $failure = null;
+        try {
+            if (in_array(self::call($method, $params), $accepted, true)) {
+                return;
+            }
+        } catch (RuntimeException $e) {
+            $failure = $e;
+        }
+        try {
+            $confirm();
+        } catch (RuntimeException $read) {
+            if (MoveRpcFault::detail($failure) !== null) {
+                throw new RuntimeException($read->getMessage(), 0, $failure);
+            }
+            throw $read;
+        }
     }
 
     public static function state($hash)
@@ -98,7 +120,7 @@ final class AutoToolsMoveQueue
         ));
         $request->important = false;
         if (!$request->success() || $request->fault) {
-            throw new RuntimeException('download-list-unconfirmed');
+            throw self::failure('download-list-unconfirmed', $request);
         }
         $rows = $request->stringTable(1 + count($columns));
         if ($rows === null) {
@@ -173,15 +195,15 @@ final class AutoToolsMoveQueue
         return ['expected' => $state['retry'], 'next' => $next, 'reason' => $reason];
     }
 
-    public static function defer($hash, $qid, $reason)
+    public static function defer($hash, $qid, $reason, $notify = true)
     {
         $plan = self::retryPlan($hash, $qid, $reason);
         if ($plan !== null) {
-            self::deferPlan($hash, $qid, $plan);
+            self::deferPlan($hash, $qid, $plan, $notify);
         }
     }
 
-    public static function deferPlan($hash, $qid, $plan)
+    public static function deferPlan($hash, $qid, $plan, $notify = true)
     {
         $next = $plan['next'];
         $reason = $plan['reason'];
@@ -196,26 +218,22 @@ final class AutoToolsMoveQueue
         if ($current['phase'] !== 'queued' || $current['qid'] !== $qid || $current['retry'] !== $plan['expected']) {
             throw new RuntimeException('queue-defer-generation-changed');
         }
-        try {
-            $answer = self::call('d.autotools.move_defer', [$hash, $qid, $plan['expected'], $next]);
-        } catch (RuntimeException $e) {
-            $answer = '';
-        }
-        if ($answer !== 'deferred') {
-            $current = self::state($hash);
-            if (($count !== 6 && ($current['phase'] !== 'queued' || $current['qid'] !== $qid || $current['retry'] !== $next))
-                || ($count === 6 && ($current['phase'] !== 'terminal' || $current['qid'] !== $qid || $current['reason'] !== $reason))) {
-                throw new RuntimeException('queue-defer-unconfirmed');
-            }
-        }
+        self::change(
+            'd.autotools.move_defer',
+            [$hash, $qid, $plan['expected'], $next],
+            ['deferred'],
+            static function () use ($hash, $qid, $count, $next, $reason) {
+                $current = self::state($hash);
+                if (($count !== 6 && ($current['phase'] !== 'queued' || $current['qid'] !== $qid || $current['retry'] !== $next))
+                    || ($count === 6 && ($current['phase'] !== 'terminal' || $current['qid'] !== $qid || $current['reason'] !== $reason))) {
+                    throw new RuntimeException('queue-defer-unconfirmed');
+                }
+            },
+        );
         FileUtil::toLog('autotools: move ' . $hash . ' ' . ($count === 6 ? 'terminal: ' : 'waiting: ')
             . $reason . ($wait ? '' : '; attempt ' . $count . ' of 6'));
-        if ($count === 6) {
-            AutoToolsMoveJob::showRefusal(
-                $hash,
-                $reason,
-                '; retries exhausted; reset with tools/autotools-move-reset.php ' . $hash . ' --apply',
-            );
+        if ($count === 6 && $notify) {
+            AutoToolsMoveJob::showExhausted($hash, $reason);
         }
     }
 
@@ -224,7 +242,7 @@ final class AutoToolsMoveQueue
         self::remove($hash, $qid, null);
     }
 
-    public static function planningFailure($hash, $qid, $detail)
+    public static function planningFailure($hash, $qid, $detail, $rpcFault)
     {
         $reason = preg_split('/[:\s]/', $detail, 2)[0];
         $context = substr($detail, strlen($reason));
@@ -249,10 +267,21 @@ final class AutoToolsMoveQueue
         } elseif (strpos($reason, 'journal-') === 0 || strpos($reason, 'storage-') === 0) {
             $reason = 'storage-failed';
         } else {
-            AutoToolsMoveJob::showRefusal($hash, $reason, $context);
+            // Only reportMoveFault can publish a daemon refusal after checking ownership.
+            if (!$rpcFault) {
+                AutoToolsMoveJob::showRefusal($hash, $reason, $context);
+            }
             $reason = 'preflight-refused';
         }
-        self::defer($hash, $qid, $reason);
+        self::defer($hash, $qid, $reason, !$rpcFault);
+        return $reason;
+    }
+
+    private static function failure($code, $request)
+    {
+        // init.php also counts terminal jobs when the optional outcome file is absent.
+        $fault = class_exists(MoveRpcFault::class, false) ? MoveRpcFault::fromRequest($request) : null;
+        return new RuntimeException($code, 0, $fault);
     }
 
     private static function remove($hash, $qid, $reason)
@@ -262,14 +291,10 @@ final class AutoToolsMoveQueue
         if ($reason !== null) {
             $params[] = $reason;
         }
-        try {
-            $answer = self::call($method, $params);
-        } catch (RuntimeException $e) {
-            $answer = '';
-        }
-        if (!in_array($answer, ['finished', 'none', 'cancelled'], true)
-            && self::state($hash)['phase'] !== 'none') {
-            throw new RuntimeException('queue-retire-unconfirmed');
-        }
+        self::change($method, $params, ['finished', 'none', 'cancelled'], static function () use ($hash) {
+            if (self::state($hash)['phase'] !== 'none') {
+                throw new RuntimeException('queue-retire-unconfirmed');
+            }
+        });
     }
 }

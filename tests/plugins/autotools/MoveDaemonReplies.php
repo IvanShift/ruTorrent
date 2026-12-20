@@ -22,6 +22,10 @@ class AutoToolsMoveDaemonReplies
         }
         $s = & $this->state;
         $method = $methods[0];
+        if (isset($s['replies'][0]) && $s['replies'][0][0] === $method) {
+            [, $reply] = array_shift($s['replies']);
+            return is_string($reply) ? FakeRtorrentDaemon::fault($reply, -500) : $reply;
+        }
         $receipt = $s['token'] . '|' . $s['run'][0] . '|' . $s['run'][1] . '|' . $s['run'][2] . '|' . $s['hash'];
         $queue = 'queued:' . hash('sha256', 'tester') . ':' . $s['qid'] . ':' . $s['hash'] . ':' . $s['retry'];
         $answer = ['0'];

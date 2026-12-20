@@ -77,7 +77,7 @@ require_once(__DIR__ . '/ratelimits.php');
 
 // Check/init: $tempDirectory.
 $tmp = FileUtil::getTempDirectory();
-if (!is_dir($tmp) || !@file_exists($tmp . '.') || !is_readable($tmp) || !is_writable($tmp)) {
+if (!FileUtil::isSearchableDirectory($tmp) || !is_readable($tmp) || !is_writable($tmp)) {
     exit();
 }
 

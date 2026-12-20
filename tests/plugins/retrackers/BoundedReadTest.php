@@ -64,17 +64,19 @@ class BoundedReadTest extends TestCase
             'a wrong answer is never retried',
         );
         $reads = 0;
+        $longBudget = 1.2;
         $started = microtime(true);
         RetrackersBoundedRead::retry(function (&$failure) use (&$reads) {
             $reads++;
             $failure = $reads < 4 ? 'long' : 'short';
             return(false);
-        }, $failure, function ($reason) {
-            return($reason === 'short' ? 0.0 : 0.5);
+        }, $failure, function ($reason) use ($longBudget) {
+            return($reason === 'short' ? 0.0 : $longBudget);
         }, ['short', 'long']);
+        $elapsed = microtime(true) - $started;
         $this->assertTrue(
-            $reads === 4 && microtime(true) - $started < 0.5,
-            'a per-reason budget is measured from the first read and follows the current reason',
+            $reads === 4 && $elapsed < $longBudget / 2,
+            sprintf('the short budget stops retries on read four (%d reads in %.3f s)', $reads, $elapsed),
         );
     }
 

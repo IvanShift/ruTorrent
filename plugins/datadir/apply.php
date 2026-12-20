@@ -39,10 +39,12 @@ function rtDataDirApply(
     $fastResume,
     $dbg = false,
     &$failure = null,
-    &$warning = null
+    &$warning = null,
+    &$notice = null
 ) {
     $failure = null;
     $warning = '';
+    $notice = [];
     if (!rtMkDir($destPath, 0755)) {
         $failure = 'destination-create-failed';
     } elseif (!rTorrentSettings::get()->correctDirectory($destPath, true)) {
@@ -52,7 +54,7 @@ function rtDataDirApply(
         FileUtil::toLog('datadir: change refused hash=' . strtoupper($hash) . ' reason=' . $failure);
         return false;
     }
-    return rtSetDataDir($hash, $destPath, $addPath, $moveFiles, $fastResume, $dbg, $failure, $warning);
+    return rtSetDataDir($hash, $destPath, $addPath, $moveFiles, $fastResume, $dbg, $failure, $warning, $notice);
 }
 
 // Lock, replay this profile's interrupted jobs, apply, unlock. The web
@@ -69,10 +71,12 @@ function rtDataDirApplyLocked(
     $dbg,
     $web,
     &$failure = null,
-    &$warning = null
+    &$warning = null,
+    &$notice = null
 ) {
     $failure = null;
     $warning = '';
+    $notice = [];
     try {
         $lock = rtDataDirLock($web);
         if ($lock === false) {
@@ -96,6 +100,7 @@ function rtDataDirApplyLocked(
             $dbg,
             $failure,
             $warning,
+            $notice,
         );
     } finally {
         rtDataDirUnlock($lock);

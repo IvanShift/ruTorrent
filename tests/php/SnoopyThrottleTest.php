@@ -41,10 +41,9 @@ if (isset($argv[1]) && $argv[1] === '--child') {
 require_once(__DIR__ . '/../../php/Snoopy.class.inc');
 $httpBlockPrivateNetworks = false;
 
-// Courtesy allowance for caller-duration upper bounds below. Pacing itself
-// uses the recorded reservation, hand-off and transport completion on Snoopy's
-// wall clock (see below).
-const THROTTLE_SLACK = 0.05;
+// Keep the writer or transfer open long enough for the children to enter
+// fetch() in the first half and contend for the state in the second.
+const THROTTLE_OVERLAP_HOLD = 0.8;
 
 function throttleClock()
 {
@@ -443,6 +442,25 @@ function throttleAssertAfter(array $previous, array $fetch, $interval, $message)
     );
 }
 
+function throttleAssertOriginalTurn(array $first, array $next, array $state, $interval)
+{
+    throttleAssertAfter($first, $next, $interval, 'The next request waits for its turn');
+    $delay = $next['launches'][0]['wall'] - throttleTurn($state);
+    testAssertTrue(
+        $delay < $interval / 2,
+        sprintf('The hand-off keeps the original turn (%.3f s late)', $delay),
+    );
+}
+
+function throttleAssertOverlap(array $fetch, $end, $message)
+{
+    $lead = $end - $fetch['wallCalled'];
+    testAssertTrue(
+        $lead > THROTTLE_OVERLAP_HOLD / 2,
+        sprintf('%s (called %.3f s before release, precondition)', $message, $lead),
+    );
+}
+
 // Sequential fetches, one wire request each, including in-process fallback.
 function throttleAssertTurns(array $fetches, array $wire, $interval)
 {
@@ -775,9 +793,8 @@ $tests = [
         // A third writer holds the state file in the middle of its write, after
         // ftruncate() and before fwrite(), while both processes ask for their
         // first turn: they must wait for its lock and queue after its turn. The
-        // hold is how long a reader that skipped the lock has to show itself;
-        // each process reserves within milliseconds of the go. The children
-        // start first: they must not inherit the lock.
+        // hold gives a reader that skipped the lock time to show itself. The
+        // children start first: they must not inherit the lock.
         $statePath = throttleStatePath('shared');
         if (!is_dir(dirname($statePath))) {
             mkdir(dirname($statePath), 0700, true);
@@ -791,7 +808,7 @@ $tests = [
             );
             throttleAwaitFiles([$throttleRoot . '/shared-a.ready', $throttleRoot . '/shared-b.ready'], 'Both processes start');
             touch($go);
-            usleep(300000);
+            usleep((int) (THROTTLE_OVERLAP_HOLD * 1000000));
             $writerTurn = microtime(true);
             fwrite($writer, json_encode(['next' => $writerTurn + $interval, 'ended' => 0.0, 'until' => 0.0, 'strikes' => 0]));
             fflush($writer);
@@ -806,14 +823,11 @@ $tests = [
         }
         foreach ($results as $tag => $fetches) {
             testAssertSame(3, count($fetches), "Process $tag made three fetches");
+            throttleAssertOverlap($fetches[0], $writerTurn, "Process $tag asked while the writer held the lock");
             foreach ($fetches as $fetch) {
                 testAssertSame(true, $fetch['ok'], "Process $tag's requests are answered");
             }
         }
-        testAssertTrue(
-            abs($results['a'][0]['called'] - $results['b'][0]['called']) < $interval / 2,
-            'Both processes asked for their first turn at the same time (precondition)',
-        );
         $wire = throttleWire();
         $senders = array_map(function ($request) {
             return $request['cookie'];
@@ -901,9 +915,9 @@ $tests = [
     },
     'requests already waiting for their turn are refused when a 429 pauses the group meanwhile' => function () {
         global $throttleRoot, $throttleCurl;
-        $interval = 0.5;
-        $hold = 0.25;
-        $pause = 3.0;
+        $hold = THROTTLE_OVERLAP_HOLD;
+        $interval = 2 * $hold;
+        $pause = 3 * $interval;
         $config = ['group' => 'waiter', 'hosts' => ['waiter.test'], 'interval' => $interval, 'pause' => $pause, 'maxPause' => 10];
         Snoopy::throttleHosts('waiter', $config['hosts'], $interval, $pause, 10);
         $statePath = throttleStatePath('waiter');
@@ -943,7 +957,7 @@ $tests = [
         }
         testAssertSame('429', $first['status'], 'Process A draws a 429');
         foreach ($results as $name => $fetches) {
-            testAssertTrue($fetches[0]['wallCalled'] < $first['launches'][0]['finished'] - 0.1, "Process $name reserved its turn before the 429 arrived (precondition)");
+            throttleAssertOverlap($fetches[0], $first['launches'][0]['finished'], "Process $name asked before the 429 arrived");
             throttleAssertRefused($fetches[0], Snoopy::REQUEST_THROTTLED, "Process $name, still waiting when the pause began");
             testAssertTrue(
                 $fetches[0]['returned'] - $fetches[0]['called'] >= $interval - $hold,
@@ -996,8 +1010,10 @@ $tests = [
     },
     'a 429 that arrives during the pause another 429 started adds no strike and only lengthens it' => function () {
         global $throttleRoot;
-        $pause = 1.0;
-        $hold = 0.3;
+        // Allow one hold for B to publish its 429 and at least as long
+        // again for A to finish before even B's shorter pause expires.
+        $hold = THROTTLE_OVERLAP_HOLD;
+        $pause = 2 * $hold;
         // B's 429 starts the pause while A's request is on the wire; A's own
         // 429 lands during that pause, with the longer or the shorter candidate.
         $cases = ['longer' => ['a' => ['Retry-After: 5'], 'b' => []],
@@ -1050,7 +1066,7 @@ $tests = [
         }
     },
     'a 429 right after a pause doubles it in one process too, and any other answer resets the count' => function () {
-        $pause = 0.2;
+        $pause = 0.8;
         $host = 'https://doubling.test';
         Snoopy::throttleHosts('doubling', ['doubling.test'], 0.02, $pause, 10);
         throttlePlan([ScriptedCurlFixture::reply('GET', "$host/1", 429, ''), ScriptedCurlFixture::reply('GET', "$host/3", 429, ''),
@@ -1070,7 +1086,9 @@ $tests = [
             $second['wallReturned'] + 2 * $pause,
             'The second pause is twice as long',
         );
-        throttleSleepUntil($second['wallReturned'] + 1.25 * $pause);
+        // Halfway between the single and doubled pauses, measured from
+        // the published deadline so a late return cannot move the target.
+        throttleSleepUntil($paused[1]['until'] - $pause / 2);
         throttleAssertRefused(throttleFetch("$host/4"), Snoopy::REQUEST_THROTTLED, 'A request after the first pause length');
         throttleSleepUntil($paused[1]['until'] + 0.02);
         testAssertSame('200', throttleFetch("$host/5")['status'], 'The request after the doubled pause is answered');
@@ -1447,16 +1465,16 @@ $tests = [
     },
     'a turn handed back keeps the interval after the last request that ended' => function () {
         global $throttleRoot;
-        $interval = 0.5;
-        $hold = 0.3;
+        $hold = THROTTLE_OVERLAP_HOLD;
+        $interval = 2 * $hold;
         Snoopy::throttleHosts('endrule', ['endrule.test'], $interval, 1, 1);
         $signal = $throttleRoot . '/endrule.signal';
         throttlePlan([ScriptedCurlFixture::reply('GET', 'https://endrule.test/a', 200, ''),
             ScriptedCurlFixture::failure('GET', 'https://endrule.test/b', 6),
             ScriptedCurlFixture::reply('GET', 'https://endrule.test/c', 200, '')]);
         // B reserves the turn after A's while A's transfer lasts. That turn
-        // comes after A ended and is lost (curl exit 6), so B hands it back,
-        // and B's next request follows at once.
+        // comes after A ended and is lost (curl exit 6), so B hands it back.
+        // The interval after A ended still binds B's next request.
         $child = throttleStartChild('endrule', ['group' => 'endrule', 'hosts' => ['endrule.test'], 'interval' => $interval,
             'pause' => 1, 'maxPause' => 1, 'urls' => ['https://endrule.test/b', 'https://endrule.test/c'],
             'ready' => $throttleRoot . '/endrule.ready', 'go' => $signal]);
@@ -1476,10 +1494,9 @@ $tests = [
             $results = throttleFinishChild($child);
         }
         testAssertSame(true, $first['ok'], 'A is answered');
-        testAssertTrue($results[0]['wallCalled'] < $first['launches'][0]['finished'] - 0.1, 'B reserved its turn while A was on the wire (precondition)');
+        throttleAssertOverlap($results[0], $first['launches'][0]['finished'], 'B asked while A was on the wire');
         testAssertSame(6, $results[0]['status'], "B's first request is lost before it reaches the host");
         testAssertSame(true, $results[1]['ok'], "B's next request is answered");
-        $wire = throttleWire();
         testAssertTrue($results[0]['launches'][0]['wall'] > $first['launches'][0]['finished'], "B's lost turn came after A ended (precondition)");
         throttleAssertAfter($first, $results[1], $interval, "B's next request starts an interval after A ended");
         throttleAssertWire(['https://endrule.test/a', 'https://endrule.test/b', 'https://endrule.test/c'], 'Each request went out once');
@@ -1504,10 +1521,7 @@ $tests = [
         testAssertSame($turn, throttleState('deadline'), 'A refused request takes no turn');
         $patient = throttleFetch("$host/patient", 3.0);
         testAssertSame(true, $patient['ok'], 'A deadline that covers the wait is answered');
-        $wire = throttleWire();
-        $waited = $wire[1]['time'] - $first['returned'];
-        throttleAssertAfter($first, $patient, $interval, 'It waits for its turn');
-        testAssertTrue($waited < 2 * $interval - THROTTLE_SLACK, sprintf('and not for a turn the refused request never used (%.3f s)', $waited));
+        throttleAssertOriginalTurn($first, $patient, $turn, $interval);
         throttleAssertWire(["$host/first", "$host/patient"], 'The refused request never reached the wire');
     },
     'a deadline that would leave its last millisecond after the wait is refused at once' => function () {
@@ -1528,13 +1542,7 @@ $tests = [
         );
         testAssertSame($turn, throttleState('margin'), 'It takes no turn');
         $next = throttleFetch('https://margin.test/next');
-        $wire = throttleWire();
-        $waited = $wire[1]['time'] - $first['returned'];
-        throttleAssertAfter($first, $next, $interval, 'The next request waits for the original turn');
-        testAssertTrue(
-            $waited < 2 * $interval - THROTTLE_SLACK,
-            sprintf('The next request keeps the original turn (%.3f s after the first returned)', $waited),
-        );
+        throttleAssertOriginalTurn($first, $next, $turn, $interval);
         throttleAssertWire(['https://margin.test/first', 'https://margin.test/next'], 'The refused request never reached the wire');
     },
     'a deadline that runs out while the request waits hands its turn back' => function () {

@@ -1,5 +1,6 @@
 <?php
 
+require_once __DIR__ . '/ClaimParserFixture.php';
 require_once(__DIR__ . '/../../php/TestCase.php');
 require_once(__DIR__ . '/../../php/FakeRtorrentDaemon.php');
 
@@ -353,12 +354,8 @@ class DataDirRealParserMoveTest extends TestCase
     private function replies($directory, $name, $basePath, $multi, $files, $states)
     {
         $receipt = self::TOKEN . '|1|1|1|' . self::LOCAL_ID;
-        $claim = ['d.stop_close_claim_state', 'd.stop_close_claim',
-            'd.directory.set_if_stop_close_claim', 'd.directory.base.set_if_stop_close_claim',
-            'd.start_if_stop_close_claim', 'd.open_if_stop_close_claim', 'd.release_stop_close_claim',
-            'd.replay_stop_close_claim', 'd.ack_stop_close_claim'];
         return new FakeRtorrentMethodReplies([
-            'system.listMethods' => array_merge(['system.listMethods'], $claim),
+            'system.listMethods' => DATADIR_CLAIM_METHODS,
             'd.get_custom1' => [''],
             'd.get_custom' => [''],
             'd.stop_close_claim_state' => new FakeRtorrentPerCall(array_map(function ($state) use ($receipt) {

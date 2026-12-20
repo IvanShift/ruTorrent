@@ -1366,6 +1366,11 @@ class SCGITransportTest extends TestCase
                 return;
             }
         }
+        // Restarting the transfer budget on each signal would wait out the whole storm.
+        // Allow 0.4 s beyond the first two signal intervals for the sender to start.
+        $signals = 30;
+        $gapUs = 50000;
+        $budget = 0.5;
         foreach (['write', 'read'] as $phase) {
             $peer = SCGITransportFixture::startNotReading(3);
             try {
@@ -1373,14 +1378,14 @@ class SCGITransportTest extends TestCase
                     . 'pcntl_async_signals(true);$caught=0;'
                     . 'pcntl_signal(SIGUSR1,function()use(&$caught){$caught++;},false);'
                     . '$receiver=getmypid();$sender=pcntl_fork();if($sender<0)throw new Exception("could not fork signal sender");'
-                    . 'if($sender===0){for($i=0;$i<10;$i++){usleep(50000);posix_kill($receiver,SIGUSR1);}exit(0);}'
+                    . 'if($sender===0){for($i=0;$i<(int)$argv[4];$i++){usleep((int)$argv[5]);posix_kill($receiver,SIGUSR1);}exit(0);}'
                     . '$started=microtime(true);$failure=null;try{'
-                    . '$result=rSCGITransport::send($argv[1],(int)$argv[2],($argv[3]==="write"?str_repeat("x",8*1048576):"<x/>"),true,array("connectTimeout" => 1, "transferTimeout" => 0.2, "responseMode" => rSCGITransport::RESPONSE_BODY),$failure);'
+                    . '$result=rSCGITransport::send($argv[1],(int)$argv[2],($argv[3]==="write"?str_repeat("x",8*1048576):"<x/>"),true,array("connectTimeout" => 1, "transferTimeout" => (float)$argv[6], "responseMode" => rSCGITransport::RESPONSE_BODY),$failure);'
                     . '$elapsed=microtime(true)-$started;'
                     . '}finally{posix_kill($sender,SIGTERM);while(pcntl_waitpid($sender,$status)<0&&pcntl_get_last_error()===PCNTL_EINTR){}}'
                     . 'echo json_encode(array("refused"=>$result===null,"failure"=>$failure,"elapsed"=>$elapsed,"signals"=>$caught));';
                 $run = PhpProcess::run(
-                    ['-r', $code, $peer->host(), (string) $peer->port(), $phase],
+                    ['-r', $code, $peer->host(), (string) $peer->port(), $phase, (string) $signals, (string) $gapUs, (string) $budget],
                     ['cwd' => $this->sourceRoot],
                 );
                 $value = json_decode($run['out'], true);
@@ -1390,8 +1395,8 @@ class SCGITransportTest extends TestCase
                     $phase . ': a real signal storm keeps the stalled transfer timeout classification',
                 );
                 $this->assertTrue(
-                    is_array($value) && $value['elapsed'] < 0.5,
-                    $phase . ': interrupted transfers finish within a generous outer bound of the original deadline',
+                    is_array($value) && $value['elapsed'] < ($budget + $signals * $gapUs / 1000000) / 2,
+                    $phase . ': signals do not restart the transfer timeout: ' . ($value['elapsed'] ?? '?') . ' s',
                 );
             } finally {
                 $peer->close();
@@ -1624,8 +1629,10 @@ class SCGITransportTest extends TestCase
 
     public function testReadTimeoutShrinksAfterEarlierResponseProgress()
     {
+        $headerDelay = 1.2;
+        $budget = 1.8;
         $peer = SCGITransportFixture::startChunks([
-            [0.65, "Content-Length: 1\r\n\r\n"], [2, 'x']]);
+            [$headerDelay, "Content-Length: 1\r\n\r\n"], [2 * $budget, 'x']]);
         try {
             $failure = null;
             $started = microtime(true);
@@ -1634,16 +1641,17 @@ class SCGITransportTest extends TestCase
                 $peer->port(),
                 '<x/>',
                 true,
-                self::BODY,
+                ['transferTimeout' => $budget] + self::BODY,
                 $failure,
             );
             $this->assertTrue(
                 $result === null && $failure === 'read-timeout',
                 'a delayed body is refused after earlier header progress',
             );
+            $elapsed = microtime(true) - $started;
             $this->assertTrue(
-                microtime(true) - $started < 1.45,
-                'every read uses the remaining budget instead of the original socket timeout',
+                $elapsed < $budget + $headerDelay / 2,
+                'the body read only gets the remaining transfer budget: ' . $elapsed . ' s',
             );
         } finally {
             $peer->close();

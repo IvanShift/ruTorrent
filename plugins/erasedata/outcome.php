@@ -2,6 +2,127 @@
 
 require_once(__DIR__ . '/../../php/utility/utf.php');
 
+// A move may have to read the claim again before it knows whether to
+// report a fault. Keep the diagnosis as the cause, separate from the
+// caller's reason code. Never copy a daemon path or arbitrary fault text.
+final class MoveRpcFault extends RuntimeException
+{
+    // Fixed RPC reasons from rtorrent eb5d13f9: src/stop_intent.h,
+    // src/core/session_path.h, src/core/file_jobs.h, src/command_download.cc
+    // and src/file_jobs_commands.h. Bare strerror() has no stable key.
+    private const REASONS = [
+        'autotools: move begin needs Q and incarnation',
+        'autotools: move queue changed',
+        'autotools: move record-unreadable',
+        'autotools: move storage-failed',
+        'autotools: move defer needs Q, expected and next retry',
+        'autotools: move defer blocked by lease',
+        'autotools: move retry CAS changed',
+        'autotools: move retry must count once or wait',
+        'autotools: move retry due invalid',
+        'autotools: move retirement blocked by lease',
+        'autotools: move cancel needs Q and reason',
+        'autotools: move cancel reason invalid',
+        'autotools: move reset requires terminal record',
+        'stop claim: expected a 32-character lowercase hex job id',
+        'stop claim: session directory required',
+        'stop claim: cannot open session path root /',
+        'stop claim: cannot inspect session path ancestor',
+        'stop claim: unsafe session path ancestor ownership or mode',
+        'stop claim: cannot open session path component',
+        'stop claim: cannot inspect session path component',
+        'stop claim: unsafe session path component ownership or mode',
+        'stop claim: cannot inspect session directory',
+        'stop claim: unsafe session directory ownership or mode',
+        'stop claim: cannot reopen session directory',
+        'stop claim: cannot sync intent directory entry',
+        'stop claim: cannot create intent directory',
+        'stop claim: cannot open stop intent directory',
+        'stop claim: cannot inspect stop intent directory',
+        'stop claim: unsafe stop intent directory ownership or mode',
+        'stop claim: cannot open stop intent journal',
+        'stop claim: cannot inspect stop intent journal',
+        'stop claim: unsafe stop intent journal ownership or mode',
+        'stop claim: partial stop intent journal',
+        'stop claim: unreadable stop intent journal',
+        'stop claim: malformed stop intent journal',
+        'stop claim: stop intent counter exhausted',
+        'stop claim: cannot generate stop counter nonce',
+        'stop claim: cannot durably stage stop intent',
+        'stop claim: cannot durably publish stop intent',
+        'stop claim: cannot generate stop claim nonce',
+        'stop claim: reserved by another job',
+        'stop claim: checker ownership is active',
+        'stop claim: RR original claim is active',
+        'stop claim: already reserved',
+        'stop claim: invalid job or local identity',
+        'stop claim: Stop+Close did not quiesce download',
+        'stop claim: expected token and directory',
+        'stop claim: download is no longer quiescent',
+        'stop claim: checker ownership appeared during file operation',
+        'stop claim: checker ownership appeared before terminal replay',
+        'stop claim: original download was not started',
+        'stop claim: original download was not stopped and open',
+        'stop claim: terminal replay found a different path',
+        'stop claim: DONE open replay found a different path or state',
+        'stop claim: DONE open replay did not restore open state',
+        'stop claim: terminal start did not restore run state',
+        'stop claim: terminal open did not restore open state',
+        'stop claim: invalid terminal transition',
+        'stop claim: terminal save is not complete',
+        'stop claim: stop claim generation is inconsistent',
+        'stop claim: cannot durably write stop claim receipt',
+        'stop claim: cannot durably publish stop claim receipt',
+        'stop claim: cannot durably publish terminal claim',
+        'stop claim: cannot durably release stop claim',
+        'stop claim: cannot open stop claim file',
+        'stop claim: cannot inspect stop claim file',
+        'stop claim: unsafe stop claim file ownership or mode',
+        'stop claim: invalid stop claim file',
+        'stop claim: unreadable stop claim file',
+        'stop claim: malformed stop claim file',
+        'stop claim: malformed stop claim receipt',
+        'stop claim: malformed terminal claim',
+        'stop claim: unsafe stop claim links',
+        'stop claim: unsafe legacy stop claim links',
+        'stop claim: invalid session path or hash',
+        'stop claim: invalid stop claim receipt',
+        'stop claim: invalid terminal claim phase',
+        'stop claim: malformed terminal path length',
+        'stop claim: malformed terminal path',
+        'stop claim: cannot exclusively publish stop claim receipt',
+        'stop claim: cannot recover interrupted stop claim publication',
+        'stop claim: download is reserved for a file operation',
+    ];
+
+    public static function fromRequest($request)
+    {
+        // rawFaultString is set only on a parsed XML-RPC fault.
+        if (!isset($request->rawFaultString)) {
+            return null;
+        }
+        if (HashFault::isMissing(null, $request->rawFaultString)) {
+            return new self($request->rawFaultString);
+        }
+        $parts = explode(': ', $request->rawFaultString, 3);
+        $reason = $parts[0] . ': ' . ($parts[1] ?? '');
+        return new self(in_array($reason, self::REASONS, true) ? $reason : 'rpc-fault');
+    }
+
+    public static function detail($error)
+    {
+        while ($error !== null && !($error instanceof self)) {
+            $error = $error->getPrevious();
+        }
+        return $error === null ? null : $error->getMessage();
+    }
+
+    public static function describe($reason, $detail)
+    {
+        return $detail === null ? $reason : $reason . ': ' . $detail;
+    }
+}
+
 // The durable outcome of a datadir or AutoTools operation on a download
 // (ACC-OWNB-01). rTorrent sets d.message to an empty string on the next
 // successful tracker answer -- measured 0.44 s after a datadir warning -- so
@@ -28,19 +149,34 @@ final class FileOperationOutcome
     // Notices beyond this many are counted, not listed.
     public const NOTICE_LIMIT = 20;
 
-    // Keeps $message for the download and shows it as d.message; true when the
-    // daemon confirmed both. $whileStopped limits the notice to the time the
-    // download stays stopped.
-    public static function record($plugin, $hash, $reason, $message, $whileStopped = false)
+    // True when the daemon confirms both the custom value and d.message,
+    // or when an applicable notice matching $keepContext is kept unchanged.
+    // A failed read never grants replacement. $whileStopped limits the
+    // notice to the time the download stays stopped.
+    public static function record($plugin, $hash, $reason, $message, $whileStopped = false, $keepContext = null)
     {
         if (!isset(self::KEYS[$plugin]) || !is_string($hash) || preg_match('/^[0-9A-F]{40}$/D', $hash) !== 1
             || !is_string($reason) || !is_string($message)) {
             return(false);
         }
-        $read = new rXMLRPCRequest(new rXMLRPCCommand(getCmd('d.get_directory'), $hash));
+        $commands = [new rXMLRPCCommand(getCmd('d.get_directory'), $hash)];
+        if ($keepContext !== null) {
+            $commands[] = new rXMLRPCCommand(getCmd('d.get_state'), $hash);
+            $commands[] = new rXMLRPCCommand(getCmd('d.get_custom'), [$hash, self::KEYS[$plugin]]);
+        }
+        $read = new rXMLRPCRequest($commands);
         $read->important = false;
-        if (!$read->success() || !is_array($read->val) || count($read->val) !== 1 || !is_string($read->val[0])) {
+        if (!$read->success() || !is_array($read->val) || count($read->val) !== count($commands) || !is_string($read->val[0])) {
             return(false);
+        }
+        if ($keepContext !== null) {
+            if (!in_array((string) $read->val[1], ['0', '1'], true) || !is_string($read->val[2])) {
+                return false;
+            }
+            $previous = self::applicable($read->val[0], $read->val[1], $read->val[2]);
+            if ($previous !== null && strpos($previous['message'], $keepContext) !== false) {
+                return true;
+            }
         }
         try {
             if (!@function_exists('base64_encode')) {
@@ -105,25 +241,8 @@ final class FileOperationOutcome
         $rows = [];
         for ($index = 0; $index < count($request->val); $index += 5) {
             list($hash, $name, $directory, $state, $value) = array_slice($request->val, $index, 5);
-            if (!is_string($value) || $value === '') {
-                continue;
-            }
-            $outcome = json_decode(rawurldecode($value), true);
-            if (is_array($outcome) && array_key_exists('version', $outcome)) {
-                if ($outcome['version'] !== 2 || !isset($outcome['directory_encoding'], $outcome['directory'])
-                    || $outcome['directory_encoding'] !== 'base64' || !is_string($outcome['directory'])) {
-                    continue;
-                }
-                $raw = self::directoryBytes($outcome['directory']);
-                if ($raw === false) {
-                    continue;
-                }
-                $outcome['directory'] = $raw;
-                unset($outcome['version'], $outcome['directory_encoding']);
-            }
-            if (!is_array($outcome) || !isset($outcome['message'], $outcome['directory'])
-                || !is_string($outcome['message']) || !is_string($outcome['directory']) || $outcome['directory'] !== $directory
-                || (!empty($outcome['while_stopped']) && (string) $state !== '0')) {
+            $outcome = self::applicable($directory, $state, $value);
+            if ($outcome === null) {
                 continue;
             }
             $rows[] = [(string) $hash, (string) $name, $outcome];
@@ -151,6 +270,32 @@ final class FileOperationOutcome
                 . ' more downloads keep an outcome (custom key ' . self::KEYS[$plugin] . ')') . ",'error');\n";
         }
         return($script);
+    }
+
+    private static function applicable($directory, $state, $value)
+    {
+        if (!is_string($value) || $value === '') {
+            return null;
+        }
+        $outcome = json_decode(rawurldecode($value), true);
+        if (is_array($outcome) && array_key_exists('version', $outcome)) {
+            if ($outcome['version'] !== 2 || !isset($outcome['directory_encoding'], $outcome['directory'])
+                || $outcome['directory_encoding'] !== 'base64' || !is_string($outcome['directory'])) {
+                return null;
+            }
+            $raw = self::directoryBytes($outcome['directory']);
+            if ($raw === false) {
+                return null;
+            }
+            $outcome['directory'] = $raw;
+            unset($outcome['version'], $outcome['directory_encoding']);
+        }
+        if (!is_array($outcome) || !isset($outcome['message'], $outcome['directory'])
+            || !is_string($outcome['message']) || !is_string($outcome['directory']) || $outcome['directory'] !== $directory
+            || (!empty($outcome['while_stopped']) && (string) $state !== '0')) {
+            return null;
+        }
+        return $outcome;
     }
 
     private static function directoryBytes($encoded)

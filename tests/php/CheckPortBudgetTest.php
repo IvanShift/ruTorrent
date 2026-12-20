@@ -439,7 +439,8 @@ class CachedEcho { public static function send($body, $type) { echo $body; } }
 class JSON { public static function safeEncode($value) { return json_encode($value); } }
 function slow_provider($ip, $port, $timeout, $deadline = null) {
     fwrite(STDERR, "provider=slow\n");
-    if (function_exists('check_port_now') && abs($deadline - $GLOBALS['expectedDeadline']) > 0.15) { return 1; }
+    // Allow for startup before the action sets its deadline, but catch a lost whole second.
+    if (function_exists('check_port_now') && abs($deadline - $GLOBALS['expectedDeadline']) >= 0.5) { return 1; }
     if (getenv('FAST') !== '1') { usleep(1100000); }
     return getenv('CHECK_PORT_BUDGET_CASE') === 'failover' ? 0 : 2;
 }

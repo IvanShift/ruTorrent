@@ -202,7 +202,12 @@ os.execvp('cc', ['cc', *args[index+1:]])
         self.assertIn("php -c tests/php-test.ini -r", command)
 
     def test_plain_legs_run_the_suite_on_the_requested_cli_image(self):
-        for leg, image in (("7.4", "php:7.4-cli"), ("8.1", "php:8.1-cli"), ("8.6", "php:8.6-nts")):
+        for leg, image in (
+            ("7.4", "php:7.4-cli"),
+            ("8.1", "php:8.1-cli"),
+            ("8.6", "php:8.6-nts"),
+            ("8.6-zts", "php:8.6-cli"),
+        ):
             with self.subTest(leg=leg):
                 args, command, files = self.launch_leg(leg)
                 self.assertIn(image, args)

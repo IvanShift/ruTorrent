@@ -158,8 +158,8 @@ HOME="$short_home" PATH="$scratch/bin-green:$PATH" MATRIX_PHP_JOBS=64 MATRIX_TES
     cat "$short_home/jobs-full.log" >&2
     echo 'the stand-in full run was not green' >&2; exit 1
 }
-# Each runtime, including the extra 8.1 JIT run, needs its own timings file.
-suite_legs=(local 8.1 8.1-jit 8.6 7.4)
+# Each runtime, including the extra 8.1 JIT and 8.6 ZTS runs, needs its own timings file.
+suite_legs=(local 8.1 8.1-jit 8.6 8.6-zts 7.4)
 expected_legs="${suite_legs[*]} prod-kinozal"
 expected_jobs="$(
     for leg in "${suite_legs[@]}"; do
@@ -629,26 +629,28 @@ matrix_pid=''
 sleep 0.2
 [ ! -e "$long_home/container" ] || { echo 'late-created container survived' >&2; exit 1; }
 grep -q '^removed$' "$long_home/docker.log" || { echo 'named container was not removed' >&2; exit 1; }
-# Change only the PHP 8.6 image ID so another image cannot mask a missing input.
-cat > "$scratch/bin/docker" <<'DOCKER_ID'
+# Change only each PHP 8.6 image ID so another image cannot mask a missing input.
+for target_image in php:8.6-nts php:8.6-cli; do
+    cat > "$scratch/bin/docker" <<DOCKER_ID
 #!/bin/sh
-if [ "$1" = image ] && [ "$2" = inspect ]; then
-    case "$5" in
-        php:8.6-nts) cat "$MATRIX_TEST_IMAGE_ID" ;;
+if [ "\$1" = image ] && [ "\$2" = inspect ]; then
+    case "\$5" in
+        $target_image) cat "\$MATRIX_TEST_IMAGE_ID" ;;
         *) echo sha256:unchanged ;;
     esac
     exit 0
 fi
 exit 1
 DOCKER_ID
-chmod +x "$scratch/bin/docker"
-printf 'sha256:before\n' > "$short_home/image-id"
-image_before="$(HOME="$short_home" PATH="$scratch/bin:$PATH" MATRIX_TEST_IMAGE_ID="$short_home/image-id" "$scratch/tools/matrix.sh" digest)"
-printf 'sha256:after\n' > "$short_home/image-id"
-image_after="$(HOME="$short_home" PATH="$scratch/bin:$PATH" MATRIX_TEST_IMAGE_ID="$short_home/image-id" "$scratch/tools/matrix.sh" digest)"
-[ "$image_before" != "$image_after" ] || {
-    echo 'PHP 8.6 image replacement did not invalidate digest' >&2; exit 1
-}
+    chmod +x "$scratch/bin/docker"
+    printf 'sha256:before\n' > "$short_home/image-id"
+    image_before="$(HOME="$short_home" PATH="$scratch/bin:$PATH" MATRIX_TEST_IMAGE_ID="$short_home/image-id" "$scratch/tools/matrix.sh" digest)"
+    printf 'sha256:after\n' > "$short_home/image-id"
+    image_after="$(HOME="$short_home" PATH="$scratch/bin:$PATH" MATRIX_TEST_IMAGE_ID="$short_home/image-id" "$scratch/tools/matrix.sh" digest)"
+    [ "$image_before" != "$image_after" ] || {
+        echo "$target_image image replacement did not invalidate digest" >&2; exit 1
+    }
+done
 # The full marker must change when local PHP bytes or reported runtime inputs change.
 # Keep the fake Docker image ID fixed so each comparison isolates host PHP.
 mkdir -p "$short_home/php-bin"
@@ -731,7 +733,7 @@ fi
 exit 0
 DOCKER_ONLY
 chmod +x "$scratch/bin/php" "$scratch/bin/docker"
-if ! HOME="$short_home" PATH="$scratch/bin:$PATH" MATRIX_TEST_PHP_LOG="$short_home/host-php.log" "$scratch/tools/matrix.sh" 7.4 8.6 > "$short_home/no-host-php.log" 2>&1; then
+if ! HOME="$short_home" PATH="$scratch/bin:$PATH" MATRIX_TEST_PHP_LOG="$short_home/host-php.log" "$scratch/tools/matrix.sh" 7.4 8.6 8.6-zts > "$short_home/no-host-php.log" 2>&1; then
     cat "$short_home/no-host-php.log" >&2
     echo 'Docker-only leg incorrectly requires host PHP' >&2; exit 1
 fi

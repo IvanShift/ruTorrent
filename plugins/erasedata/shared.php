@@ -18,6 +18,8 @@
 //
 // The caller must have already loaded php/xmlrpc.php.
 
+require_once(dirname(__FILE__) . '/filesystem.php');
+
 // At most this many paths in one request: a path takes at most six times its
 // length once escaped, and a path a file can have is at most 4096 bytes long.
 if (!defined('ERASEDATA_PATHS_PER_REQUEST')) {
@@ -134,12 +136,23 @@ if (!function_exists('erasedataLoadedDownloads')) {
             // stat() for a symlink to one of ours, lstat() for one of ours
             // that is a symlink.
             $keys = [];
-            foreach ([@stat($path), @lstat($path)] as $st) {
+            $stat = @stat($path);
+            $lstat = @lstat($path);
+            foreach ([$stat, $lstat] as $st) {
                 if ($st !== false) {
                     $keys[$st['dev'] . ':' . $st['ino']] = true;
                 }
             }
-            if (!count($keys) && !erasedataLeadsNowhere($path)) {
+            $uncertain = false;
+            if ($stat === false && $lstat !== false && ($lstat['mode'] & 0170000) === 0120000) {
+                $followed = erasedataFollowSymlink($path);
+                if (is_array($followed)) {
+                    $keys[$followed['dev'] . ':' . $followed['ino']] = true;
+                } elseif ($followed === false) {
+                    $uncertain = true;
+                }
+            }
+            if ($uncertain || (!count($keys) && !erasedataLeadsNowhere($path))) {
                 foreach ($bySize[$file[2]] ?? [] as $own) {
                     if (!isset($claimed[$own][$hash])) {
                         $claimed[$own][$hash] = false;
@@ -155,6 +168,62 @@ if (!function_exists('erasedataLoadedDownloads')) {
             }
         }
         return(true);
+    }
+
+    // Follows a symlink whose stat() failed — on ZTS because TSRM caps symlink
+    // chains at 32 hops while Linux follows 40, on any runtime when a target
+    // lies behind an unsearchable directory, or when Linux stat() of a chain
+    // fails with a transient ELOOP while the mount table changes (seen from 21
+    // links): lstat() takes one link at a time. Returns the target's lstat array
+    // within Linux's 40-hop limit, null when proven to lead nowhere (dangling
+    // target in a searchable directory or >40 hops ELOOP), or false when
+    // uncertain (unsearchable target parent, unreadable link, or a ZTS target
+    // with ".." that lstat() could collapse across a symlink).
+    function erasedataFollowSymlink($path)
+    {
+        if (!function_exists('readlink')) {
+            return(false);
+        }
+        $current = $path;
+        $dotDotPattern = '~(^|/)\.\.(/|$)~';
+        for ($hops = 0; $hops < 40; $hops++) {
+            $target = @readlink($current);
+            if (!is_string($target) || $target === '') {
+                return(false);
+            }
+            $hasDotDot = preg_match($dotDotPattern, $target) === 1;
+            if ($target[0] === '/') {
+                if (PHP_ZTS && $hasDotDot) {
+                    return(false);
+                }
+                $next = $target;
+            } else {
+                $parent = dirname($current);
+                $realParent = @realpath($parent);
+                if (PHP_ZTS && $hasDotDot) {
+                    // On ZTS, lstat() collapses ".." lexically without resolving
+                    // symlinks before it. Allow ".." only as leading "../"
+                    // climbs from a realpath()-resolved (symlink-free) parent,
+                    // with no ".." after them.
+                    $tail = preg_replace('~^(?:\.\./)+~', '', $target);
+                    if (!is_string($realParent)
+                        || preg_match($dotDotPattern, $tail) === 1) {
+                        return(false);
+                    }
+                }
+                $base = is_string($realParent) ? $realParent : $parent;
+                $next = ($base === '/' ? '' : $base) . '/' . $target;
+            }
+            $st = @lstat($next);
+            if ($st === false) {
+                return(erasedataLeadsNowhere($next) ? null : false);
+            }
+            if (($st['mode'] & 0170000) !== 0120000) {
+                return($st);
+            }
+            $current = $next;
+        }
+        return(null);
     }
 
     // Whether $path, which neither stat() nor lstat() takes, can be told to
@@ -175,7 +244,7 @@ if (!function_exists('erasedataLoadedDownloads')) {
                 return(false);
             }
         }
-        return(!is_dir($dir) || is_executable($dir));
+        return(!is_dir($dir) || erasedataDirectoryLookupsAnswer($dir));
     }
 
     // Whether $path, which reaches the inode of $own, reaches it through

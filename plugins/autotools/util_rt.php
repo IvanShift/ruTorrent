@@ -436,6 +436,20 @@ class AutoToolsFileTransaction
         return self::$files;
     }
 
+    protected static function linkBinary()
+    {
+        if (!function_exists('is_executable')) {
+            return false;
+        }
+        return @is_executable('/usr/bin/link') ? '/usr/bin/link'
+            : (@is_executable('/bin/link') ? '/bin/link' : false);
+    }
+
+    protected static function openLinkProcess($binary, $from, $to, $descriptors, &$pipes)
+    {
+        return @proc_open([$binary, $from, $to], $descriptors, $pipes);
+    }
+
     private static function identity($path, $follow = false)
     {
         clearstatcache(true, $path);
@@ -457,6 +471,72 @@ class AutoToolsFileTransaction
     {
         $entry = static::filesystem()->renamedEntryIdentity($path);
         return $entry === false ? null : [$entry['dev'], $entry['ino'], $entry['mode'] & 0170000];
+    }
+
+    // Hard-link $from at $to without dereferencing a symlink $from. On ZTS,
+    // PHP's virtual_link() resolves $from via tsrm_realpath(), linking the
+    // target (or failing ENOENT on a dangling link) instead of the symlink.
+    private static function linkEntry($from, $to)
+    {
+        if (!PHP_ZTS) {
+            return @link($from, $to);
+        }
+        clearstatcache(true, $from);
+        $stat = @lstat($from);
+        if ($stat === false) {
+            return false;
+        }
+        if (($stat['mode'] & 0170000) !== 0120000) {
+            return @link($from, $to);
+        }
+        return self::linkSymlinkNoFollow($from, $to);
+    }
+
+    private static function resolveSymlinkLinkBinary()
+    {
+        if (!function_exists('proc_open')) {
+            self::$failureReason = 'proc_open unavailable for ZTS symlink link';
+            return false;
+        }
+        $binary = static::linkBinary();
+        if (!is_string($binary) || $binary === '') {
+            self::$failureReason = 'link(1) unavailable for ZTS symlink link';
+            return false;
+        }
+        return $binary;
+    }
+
+    private static function linkSymlinkNoFollow($from, $to)
+    {
+        if (!is_string($from) || $from === '' || $from[0] !== '/' || strpos($from, "\0") !== false
+            || !is_string($to) || $to === '' || $to[0] !== '/' || strpos($to, "\0") !== false) {
+            return false;
+        }
+        $binary = self::resolveSymlinkLinkBinary();
+        if ($binary === false) {
+            return false;
+        }
+        $descriptors = [
+            0 => ['pipe', 'r'],
+            1 => ['pipe', 'w'],
+            2 => ['pipe', 'w'],
+        ];
+        $process = false;
+        try {
+            $process = static::openLinkProcess($binary, $from, $to, $descriptors, $pipes);
+        } catch (Throwable $error) {
+            $process = false;
+        }
+        if (!is_resource($process)) {
+            self::$failureReason = 'link(1) could not be started for ZTS symlink link';
+            return false;
+        }
+        fclose($pipes[0]);
+        stream_get_contents($pipes[1]);
+        fclose($pipes[1]);
+        stream_get_contents($pipes[2]);
+        fclose($pipes[2]);
+        return proc_close($process) === 0;
     }
 
     // The file-job journal's rule. Every component of the spelled path exists
@@ -652,16 +732,19 @@ class AutoToolsFileTransaction
             switch ($record['op']) {
                 case 'Copy': $ok = @copy($source, $stage . '/new');
                     break;
-                case 'HardLink': $ok = @link($source, $stage . '/new');
+                case 'HardLink': $ok = self::linkEntry($source, $stage . '/new');
                     break;
-                default: $ok = @symlink($source, $stage . '/new');
+                default: $ok = (!PHP_ZTS || self::resolveSymlinkLinkBinary() !== false)
+                    && @symlink($source, $stage . '/new');
                     break;
             }
             if (!$ok) {
                 if ($sourceHandle) {
                     fclose($sourceHandle);
                 }
-                self::$failureReason = 'cannot stage ' . $record['op'] . ' source';
+                if (self::$failureReason === null) {
+                    self::$failureReason = 'cannot stage ' . $record['op'] . ' source';
+                }
                 return false;
             }
             $record['new'][$index] = self::identity($stage . '/new');
@@ -704,7 +787,7 @@ class AutoToolsFileTransaction
                 continue;
             }
             if (!self::same(self::identity($oldSource), $expected)
-                || !@link($oldSource, $witness)) {
+                || !self::linkEntry($oldSource, $witness)) {
                 return false;
             }
             $record['old'][$index] = self::identity($witness);
@@ -762,7 +845,7 @@ class AutoToolsFileTransaction
             }
             if (!self::payloadDirectory(dirname($dest))
                 || !self::same(self::identity($stage . '/new'), $record['new'][$index])
-                || !@link($stage . '/new', $dest)) {
+                || !self::linkEntry($stage . '/new', $dest)) {
                 return false;
             }
             static::checkpoint('after-publish-' . $index);
@@ -795,7 +878,7 @@ class AutoToolsFileTransaction
             $moved = self::identity($removed);
             if ($moved !== null && !self::same($moved, $old)) {
                 if ($current === null) {
-                    @link($removed, $dest);
+                    self::linkEntry($removed, $dest);
                 }
                 $complete = false;
                 continue;
@@ -805,7 +888,7 @@ class AutoToolsFileTransaction
                 continue;
             }
             if ($moved !== null) {
-                if ($current === null && !@link($witness, $dest)) {
+                if ($current === null && !self::linkEntry($witness, $dest)) {
                     $complete = false;
                     continue;
                 }
