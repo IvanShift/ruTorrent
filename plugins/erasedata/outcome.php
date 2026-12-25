@@ -1,5 +1,6 @@
 <?php
 
+require_once(__DIR__ . '/../../php/commandargs.php');
 require_once(__DIR__ . '/../../php/utility/utf.php');
 
 // A move may have to read the claim again before it knows whether to
@@ -7,6 +8,8 @@ require_once(__DIR__ . '/../../php/utility/utf.php');
 // caller's reason code. Never copy a daemon path or arbitrary fault text.
 final class MoveRpcFault extends RuntimeException
 {
+    public const DIRECTORY_PROTECTED = 'directory-protected';
+
     // Fixed RPC reasons from rtorrent eb5d13f9: src/stop_intent.h,
     // src/core/session_path.h, src/core/file_jobs.h, src/command_download.cc
     // and src/file_jobs_commands.h. Bare strerror() has no stable key.
@@ -104,6 +107,11 @@ final class MoveRpcFault extends RuntimeException
         if (HashFault::isMissing(null, $request->rawFaultString)) {
             return new self($request->rawFaultString);
         }
+        // Only the two complete refusals from Download::validate_directory
+        // authorize undoing a move. The protected path stays in the daemon.
+        if (preg_match("/^Download directory is (?:protected|a child of a protected directory): '.+'\\.$/sD", $request->rawFaultString) === 1) {
+            return new self(self::DIRECTORY_PROTECTED);
+        }
         $parts = explode(': ', $request->rawFaultString, 3);
         $reason = $parts[0] . ': ' . ($parts[1] ?? '');
         return new self(in_array($reason, self::REASONS, true) ? $reason : 'rpc-fault');
@@ -146,6 +154,16 @@ final class FileOperationOutcome
 {
     public const KEYS = ['autotools' => 'x-autotools-outcome', 'datadir' => 'x-datadir-outcome'];
     public const LABELS = ['autotools' => 'AutoTools', 'datadir' => 'DataDir'];
+    public const CLAIM_INACTIVE = 'directory-protected-rollback-claim-inactive';
+    public const PATHS_AMBIGUOUS = 'directory-protected-rollback-paths-ambiguous';
+    public const MOVE_MISMATCH = 'directory-protected-rollback-move-mismatch';
+    public const DIRECTORY_CHANGED = 'directory-protected-rollback-directory-changed';
+    public const DATADIR_MESSAGES = [
+        self::CLAIM_INACTIVE => 'theUILang.datadirRollbackClaimInactive',
+        self::PATHS_AMBIGUOUS => 'theUILang.datadirRollbackPathsAmbiguous',
+        self::MOVE_MISMATCH => 'theUILang.datadirRollbackMoveMismatch',
+        self::DIRECTORY_CHANGED => 'theUILang.datadirRollbackDirectoryChanged',
+    ];
     // Notices beyond this many are counted, not listed.
     public const NOTICE_LIMIT = 20;
 
@@ -216,6 +234,9 @@ final class FileOperationOutcome
         if (!isset(self::KEYS[$plugin]) || !is_string($hash) || preg_match('/^[0-9A-F]{40}$/D', $hash) !== 1) {
             return(false);
         }
+        if ($plugin === 'datadir') {
+            return self::clearDataDir($hash);
+        }
         $request = new rXMLRPCRequest(new rXMLRPCCommand(
             getCmd('d.set_custom'),
             [$hash, self::KEYS[$plugin], ''],
@@ -261,9 +282,13 @@ final class FileOperationOutcome
         }
         $script = '';
         foreach (array_slice($rows, 0, self::NOTICE_LIMIT) as $row) {
-            $script .= 'noty(' . json_encode(self::LABELS[$plugin] . ': ' . UTF::display($row[1]) . ' (' . $row[0] . '): '
-                . UTF::display($row[2]['message']), JSON_UNESCAPED_SLASHES | JSON_HEX_TAG)
-                . ",'error');\n";
+            $message = json_encode(self::LABELS[$plugin] . ': ' . UTF::display($row[1]) . ' (' . $row[0] . '): '
+                . UTF::display($row[2]['message']), JSON_UNESCAPED_SLASHES | JSON_HEX_TAG);
+            $reason = $row[2]['reason'] ?? null;
+            // showError waits for the plugin language. Only a fixed key may be evaluated.
+            $key = $plugin === 'datadir' && is_string($reason) ? (self::DATADIR_MESSAGES[$reason] ?? null) : null;
+            $script .= $key === null ? "noty(" . $message . ",'error');\n"
+                : "plugin.showError('" . $key . "'," . $message . ");\n";
         }
         if (count($rows) > self::NOTICE_LIMIT) {
             $script .= 'noty(' . json_encode(self::LABELS[$plugin] . ': ' . (count($rows) - self::NOTICE_LIMIT)
@@ -272,7 +297,50 @@ final class FileOperationOutcome
         return($script);
     }
 
+    private static function clearDataDir($hash)
+    {
+        $key = self::KEYS['datadir'];
+        $read = new rXMLRPCRequest(new rXMLRPCCommand(getCmd('d.get_custom'), [$hash, $key]));
+        $read->important = false;
+        if (!$read->success() || count($read->val) !== 1 || !RtorrentCommandArguments::isLiteral($read->val[0])) {
+            return false;
+        }
+        $value = $read->val[0];
+        if ($value === '') {
+            return true;
+        }
+
+        // The old directory and state no longer apply after a move. Compare both
+        // fields in one daemon callback: a tracker can replace just d.message,
+        // another worker can replace the entire outcome.
+        $message = self::decode($value)['message'] ?? '';
+        $commands = [];
+        if (strpos($message, 'datadir: ') === 0 && RtorrentCommandArguments::isLiteral($message)) {
+            $same = RtorrentCommandArguments::equals(getCmd('d.get_message='), $message);
+            $commands[] = '$branch=' . RtorrentCommandArguments::quote($same) . ','
+                . RtorrentCommandArguments::quote('d.message.set=""') . ',cat=';
+        }
+        $commands[] = '$' . getCmd('d.set_custom=') . $key . ',';
+        $commands[] = '$branch=' . getCmd('d.save_full_session=') . ',cat=cleared,cat=cleared';
+        $clear = new rXMLRPCRequest(new rXMLRPCCommand('branch', [
+            $hash, RtorrentCommandArguments::equals(getCmd('d.get_custom=') . $key, $value),
+            'cat=' . implode(',', array_map([RtorrentCommandArguments::class, 'quote'], $commands)), 'cat=changed',
+        ]));
+        $clear->important = false;
+        return $clear->success() && $clear->val === ['cleared'];
+    }
+
     private static function applicable($directory, $state, $value)
+    {
+        $outcome = self::decode($value);
+        if ($outcome === null || $outcome['directory'] !== $directory
+            || (!empty($outcome['while_stopped']) && (string) $state !== '0')) {
+            return null;
+        }
+        return $outcome;
+    }
+
+    private static function decode($value)
     {
         if (!is_string($value) || $value === '') {
             return null;
@@ -291,8 +359,7 @@ final class FileOperationOutcome
             unset($outcome['version'], $outcome['directory_encoding']);
         }
         if (!is_array($outcome) || !isset($outcome['message'], $outcome['directory'])
-            || !is_string($outcome['message']) || !is_string($outcome['directory']) || $outcome['directory'] !== $directory
-            || (!empty($outcome['while_stopped']) && (string) $state !== '0')) {
+            || !is_string($outcome['message']) || !is_string($outcome['directory'])) {
             return null;
         }
         return $outcome;

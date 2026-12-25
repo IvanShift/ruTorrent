@@ -67,6 +67,7 @@ if ($lock === false) {
 if (isset($argv[1]) && $argv[1] === '--retry') {
     $hash = strtoupper($argv[2]);
     $path = rtDataDirJournal() . '/' . $hash . '.json';
+    $job = null;
     try {
         $job = DataDirMoveJob::load(
             $path,
@@ -84,7 +85,7 @@ if (isset($argv[1]) && $argv[1] === '--retry') {
         $ok = true;
     } catch (Exception $e) {
         $detail = MoveRpcFault::detail($e);
-        rtDataDirHeld($hash, $e->getMessage(), $path, $detail);
+        rtDataDirHeld($hash, $e->getMessage(), $path, $detail, $job);
         fwrite(STDERR, "datadir: job retained reason=" . MoveRpcFault::describe($e->getMessage(), $detail)
             . " document=" . rawurlencode($path) . " key=" . $hash
             . "; see plugins/datadir/RECOVERY.md\n");

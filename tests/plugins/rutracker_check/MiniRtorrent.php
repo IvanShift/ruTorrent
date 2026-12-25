@@ -607,6 +607,8 @@ class MiniRtorrent
             case 'd.local_id': case 'd.get_local_id': return $download['local_id'];
             case 'd.tied_to_file': case 'd.get_tied_to_file': return $download['tied_to_file'];
             case 'd.message': case 'd.get_message': return $download['message'];
+            case 'd.message.set': $download['message'] = (string) $value;
+                return null;
             case 'd.views': return $download['views'];
             case 'd.chunks_hashed': case 'd.get_chunks_hashed': return (int) $download['chunks_hashed'];
             case 'd.completed_bytes': case 'd.get_completed_bytes': return (int) $download['completed_bytes'];

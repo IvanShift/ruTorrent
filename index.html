@@ -31,11 +31,14 @@
 		<script>
 			// fetch rejects credentials inherited from the page URL. Keep this
 			// helper available before the first request and for later scripts.
-			function fetchURL(url) {
+			function fetchURL(url, query) {
 				try {
 					const address = new URL(url, document.baseURI);
 					address.username = "";
 					address.password = "";
+					// Preserve existing query bytes, including raw path and label keys.
+					if (query)
+						address.search += (address.search && !address.search.endsWith("&") ? "&" : "") + query;
 					return(address.href);
 				} catch(e) {
 					return(url);

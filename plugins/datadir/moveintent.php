@@ -55,6 +55,7 @@ final class DataDirDocument
 class DataDirMoveIntent
 {
     public const MAX_FILES = 100000;
+    private const IDENTITY = '/^[0-9]+:[0-9]+$/D';
 
     private $receipt;
     private $data;
@@ -112,87 +113,33 @@ class DataDirMoveIntent
             throw new RuntimeException('move-unavailable');
         }
         $sourceRoot = @realpath($sourceRoot);
-        $destinationRoot = @realpath($destinationRoot);
-        if ($sourceRoot === false || $destinationRoot === false
-            || !is_dir($sourceRoot) || !is_dir($destinationRoot)
+        if ($sourceRoot === false || !is_dir($sourceRoot)
+            || !ErasedataManifestCodec::isValidAbsolutePath($destinationRoot)
             || $sourceRoot === $destinationRoot) {
             throw new RuntimeException('invalid-roots');
         }
-        if (!self::payloadDirectory($sourceRoot) || !self::payloadDirectory($destinationRoot)) {
+        if (!self::payloadDirectory($sourceRoot)) {
             throw new RuntimeException('untrusted-directory');
         }
 
-        $entries = [];
-        $seen = [];
-        $mounts = self::mounts();
-        $trusted = [];
-        foreach ($files as $relative) {
-            $source = self::path($sourceRoot, $relative);
-            $destination = self::path($destinationRoot, $relative);
-            if (isset($seen[$relative])) {
-                throw new RuntimeException('duplicate-file-path');
-            }
-            $seen[$relative] = true;
-            $sourceParent = @realpath(dirname($source));
-            if ($sourceParent === false) {
-                throw new RuntimeException('source-parent-unavailable');
-            }
-            if (!self::inside($sourceParent, $sourceRoot)) {
-                throw new RuntimeException('source-outside-root');
-            }
-            if (!isset($trusted[$sourceParent]) && !self::payloadDirectory($sourceParent)) {
-                throw new RuntimeException('untrusted-directory');
-            }
-            $trusted[$sourceParent] = true;
-            $sourceIdentity = self::identity($source);
-            if ($sourceIdentity === false || $sourceIdentity === 'nonregular') {
-                throw new RuntimeException('missing-or-nonregular-source');
-            }
-            if (!self::trustedFile($source)) {
-                throw new RuntimeException('untrusted-file');
-            }
-            // At most 0755, since the umask only removes bits: never
-            // group/other-writable, which the payload rule below refuses
-            // above the configured top.
-            if (!is_dir(dirname($destination)) && !@mkdir(dirname($destination), 0755, true)) {
-                throw new RuntimeException('destination-parent-unavailable');
-            }
-            $destinationParent = @realpath(dirname($destination));
-            if ($destinationParent === false || !self::inside($destinationParent, $destinationRoot)) {
-                throw new RuntimeException('destination-outside-root');
-            }
-            if (!isset($trusted[$destinationParent]) && !self::payloadDirectory($destinationParent)) {
-                throw new RuntimeException('untrusted-directory');
-            }
-            $trusted[$destinationParent] = true;
-            if (self::identity($destination) !== false) {
-                throw new RuntimeException('occupied-destination');
-            }
-            $sourceStat = @stat($sourceParent);
-            $destinationStat = @stat($destinationParent);
-            if ($sourceStat === false || $destinationStat === false) {
-                throw new RuntimeException('unreadable-parent');
-            }
-            if ($sourceStat['dev'] !== $destinationStat['dev']
-                || self::mountId($sourceParent . '/' . basename($source), $mounts)
-                    !== self::mountId($destinationParent, $mounts)) {
-                throw new RuntimeException('cross-filesystem');
-            }
-            $entries[] = ['path' => $relative, 'identity' => ''];
-        }
         $witness = $destinationRoot . '/.rutorrent-datadir-' . $jobId;
-        if (self::statPath($witness) !== false) {
-            throw new RuntimeException('occupied-witness');
-        }
-        $data = ['version' => 2, 'phase' => 'preparing', 'job' => $jobId,
+        $intent = new self($receipt, ['version' => 2, 'phase' => 'preparing', 'job' => $jobId,
             'hash' => strtoupper($hash), 'source' => $sourceRoot,
-            'destination' => $destinationRoot, 'witness' => $witness, 'files' => $entries];
-        DataDirDocument::publish($receipt, $data, true, 'receipt');
-        $intent = new self($receipt, $data, $move);
+            'destination' => $destinationRoot, 'witness' => $witness, 'files' => []], $move);
+        try {
+            $intent->prepareFiles($files);
+            if (self::statPath($witness) !== false) {
+                throw new RuntimeException('occupied-witness');
+            }
+            DataDirDocument::publish($receipt, $intent->data, true, 'receipt');
+        } catch (Throwable $error) {
+            $intent->cleanParents();
+            throw $error;
+        }
         if (!@mkdir($witness, 0700)) {
             throw new RuntimeException('witness-create-failed');
         }
-        foreach ($entries as $index => $entry) {
+        foreach ($intent->data['files'] as $index => $entry) {
             $source = self::path($sourceRoot, $entry['path']);
             $link = $intent->witnessPath($index);
             if (!@link($source, $link)) {
@@ -202,9 +149,8 @@ class DataDirMoveIntent
             if ($identity === false || $identity === 'nonregular' || self::identity($source) !== $identity) {
                 throw new RuntimeException('witness-source-changed');
             }
-            $data['files'][$index]['identity'] = $identity;
+            $intent->data['files'][$index]['identity'] = $identity;
         }
-        $intent->data = $data;
         $intent->updatePhase('ready');
         return $intent;
     }
@@ -219,32 +165,45 @@ class DataDirMoveIntent
             throw new RuntimeException('receipt-unreadable');
         }
         $data = JSON::decodeBytes($json);
-        if (!is_array($data) || array_keys($data) !== ['version', 'phase', 'job', 'hash',
-            'source', 'destination', 'witness', 'files']
+        $keys = ['version', 'phase', 'job', 'hash', 'source', 'destination', 'witness', 'files'];
+        if (is_array($data) && array_key_exists('roots', $data)) {
+            $keys[] = 'roots';
+        }
+        if (!is_array($data) || array_keys($data) !== $keys
             || $data['version'] !== 2 || !in_array($data['phase'], ['preparing', 'ready', 'aborting', 'finishing', 'terminal', 'ack-pending'], true)
             || !is_string($data['job']) || preg_match('/^[0-9a-f]{32}$/D', $data['job']) !== 1
             || !is_string($data['hash']) || preg_match('/^[0-9A-F]{40}$/D', $data['hash']) !== 1
-            || !is_string($data['source']) || !is_string($data['destination'])
+            || !is_string($data['source']) || !ErasedataManifestCodec::isValidAbsolutePath($data['destination'])
             || !is_string($data['witness']) || !is_array($data['files'])
             || count($data['files']) > self::MAX_FILES) {
             throw new RuntimeException('receipt-corrupt');
         }
+        if (array_key_exists('roots', $data)) {
+            self::validateParents($data['roots'], $data['destination']);
+        }
         $sourceRoot = @realpath($data['source']);
         if (($sourceRoot !== $data['source']
                 && !($data['phase'] === 'ack-pending' && self::statPath($data['source']) === false))
-            || @realpath($data['destination']) !== $data['destination']
+            // A crash after removing a marked root can precede receipt retirement.
+            || (@realpath($data['destination']) !== $data['destination']
+                && !(isset($data['roots'][0]) && in_array($data['phase'], ['preparing', 'aborting'], true)
+                    && self::statPath($data['destination']) === false))
             || $data['witness'] !== $data['destination'] . '/.rutorrent-datadir-' . $data['job']) {
             throw new RuntimeException('receipt-roots-changed');
         }
         $seen = [];
         foreach ($data['files'] as $entry) {
-            if (!is_array($entry) || array_keys($entry) !== ['path', 'identity']
+            if (!is_array($entry)
+                || !in_array(array_keys($entry), [['path', 'identity'], ['path', 'identity', 'parents']], true)
                 || !is_string($entry['identity'])
                 || ($data['phase'] !== 'preparing'
-                    && preg_match('/^[0-9]+:[0-9]+$/D', $entry['identity']) !== 1)) {
+                    && preg_match(self::IDENTITY, $entry['identity']) !== 1)) {
                 throw new RuntimeException('receipt-corrupt');
             }
             self::path($data['source'], $entry['path']);
+            if (array_key_exists('parents', $entry)) {
+                self::validateParents($entry['parents'], $entry['path']);
+            }
             if (isset($seen[$entry['path']])) {
                 throw new RuntimeException('receipt-corrupt');
             }
@@ -258,33 +217,41 @@ class DataDirMoveIntent
         return $this->data['phase'];
     }
 
-    public function advance($maxFiles = PHP_INT_MAX)
+    // Only the job that journalled the reversal can select the other
+    // direction. Callers never supply the roots to the transfer loop.
+    public function advance($maxFiles = PHP_INT_MAX, ?array $rollbackJob = null)
     {
         if (!is_int($maxFiles) || $maxFiles < 0) {
             throw new RuntimeException('invalid-step-limit');
         }
-        if ($this->data['phase'] !== 'ready' && $this->data['phase'] !== 'finishing') {
+        $sourceRoot = $this->data['source'];
+        $destinationRoot = $this->data['destination'];
+        if ($rollbackJob !== null) {
+            if (!$this->matchesRollback($rollbackJob)) {
+                return 'receipt-mismatch';
+            }
+            [$sourceRoot, $destinationRoot] = [$destinationRoot, $sourceRoot];
+        } elseif ($this->data['phase'] !== 'ready' && $this->data['phase'] !== 'finishing') {
             return 'wrong-phase';
         }
-        if (!self::payloadDirectory($this->data['source'])
-            || !self::payloadDirectory($this->data['destination'])) {
+        if (!self::payloadDirectory($sourceRoot) || !self::payloadDirectory($destinationRoot)) {
             return 'untrusted-directory';
         }
         $trusted = [];
         $moved = 0;
         foreach ($this->data['files'] as $index => $entry) {
-            $source = self::path($this->data['source'], $entry['path']);
-            $destination = self::path($this->data['destination'], $entry['path']);
+            $source = self::path($sourceRoot, $entry['path']);
+            $destination = self::path($destinationRoot, $entry['path']);
             $sourceParent = @realpath(dirname($source));
             $destinationParent = @realpath(dirname($destination));
-            if ($sourceParent === false || !self::inside($sourceParent, $this->data['source'])) {
+            if ($sourceParent === false || !self::inside($sourceParent, $sourceRoot)) {
                 return 'source-outside-root';
             }
             if (!isset($trusted[$sourceParent]) && !self::payloadDirectory($sourceParent)) {
                 return 'untrusted-directory';
             }
             $trusted[$sourceParent] = true;
-            if ($destinationParent === false || !self::inside($destinationParent, $this->data['destination'])) {
+            if ($destinationParent === false || !self::inside($destinationParent, $destinationRoot)) {
                 return 'destination-outside-root';
             }
             if (!isset($trusted[$destinationParent]) && !self::payloadDirectory($destinationParent)) {
@@ -345,6 +312,9 @@ class DataDirMoveIntent
             }
             return $ok ? 'move-incomplete' : 'move-refused';
         }
+        if ($rollbackJob !== null && !$this->proveUnmoved()) {
+            return 'unconfirmed';
+        }
         return 'complete';
     }
 
@@ -378,19 +348,7 @@ class DataDirMoveIntent
         if ($this->data['phase'] === 'aborting') {
             return true;
         }
-        if ($this->data['phase'] !== 'ready') {
-            return false;
-        }
-        foreach ($this->data['files'] as $index => $entry) {
-            $source = self::path($this->data['source'], $entry['path']);
-            $destination = self::path($this->data['destination'], $entry['path']);
-            if (self::identity($this->witnessPath($index)) !== $entry['identity']
-                || self::identity($source) !== $entry['identity']
-                || self::identity($destination) !== false) {
-                return false;
-            }
-        }
-        return $this->updatePhase('aborting');
+        return $this->data['phase'] === 'ready' && $this->proveUnmoved();
     }
 
     public function abortUnmoved()
@@ -424,19 +382,257 @@ class DataDirMoveIntent
         return @unlink($this->receipt);
     }
 
+    private function prepareFiles($files)
+    {
+        $sourceRoot = $this->data['source'];
+        $destinationRoot = $this->data['destination'];
+        // Cache absolute paths for the walk and dev:ino for aliases of a
+        // marked directory. A second record could retire its marker too early.
+        $checked = [];
+        $this->createParents($destinationRoot, $this->data, 'roots', $checked);
+        if (@realpath($destinationRoot) !== $destinationRoot) {
+            throw new RuntimeException('destination-root-changed');
+        }
+        if (!self::payloadDirectory($destinationRoot)) {
+            throw new RuntimeException('untrusted-directory');
+        }
+        $seen = [];
+        $mounts = self::mounts();
+        $trusted = [];
+        foreach ($files as $relative) {
+            $source = self::path($sourceRoot, $relative);
+            $destination = self::path($destinationRoot, $relative);
+            if (isset($seen[$relative])) {
+                throw new RuntimeException('duplicate-file-path');
+            }
+            $seen[$relative] = true;
+            $sourceParent = @realpath(dirname($source));
+            if ($sourceParent === false) {
+                throw new RuntimeException('source-parent-unavailable');
+            }
+            if (!self::inside($sourceParent, $sourceRoot)) {
+                throw new RuntimeException('source-outside-root');
+            }
+            if (!isset($trusted[$sourceParent]) && !self::payloadDirectory($sourceParent)) {
+                throw new RuntimeException('untrusted-directory');
+            }
+            $trusted[$sourceParent] = true;
+            $sourceIdentity = self::identity($source);
+            if ($sourceIdentity === false || $sourceIdentity === 'nonregular') {
+                throw new RuntimeException('missing-or-nonregular-source');
+            }
+            if (!self::trustedFile($source)) {
+                throw new RuntimeException('untrusted-file');
+            }
+            $index = count($this->data['files']);
+            $this->data['files'][] = ['path' => $relative, 'identity' => ''];
+            $parent = dirname($destination);
+            $this->createParents($parent, $this->data['files'][$index], 'parents', $checked);
+            $destinationParent = @realpath($parent);
+            if ($destinationParent === false || !self::inside($destinationParent, $destinationRoot)) {
+                throw new RuntimeException('destination-outside-root');
+            }
+            if (!isset($trusted[$destinationParent]) && !self::payloadDirectory($destinationParent)) {
+                throw new RuntimeException('untrusted-directory');
+            }
+            $trusted[$destinationParent] = true;
+            if (self::identity($destination) !== false) {
+                throw new RuntimeException('occupied-destination');
+            }
+            $sourceStat = @stat($sourceParent);
+            $destinationStat = @stat($destinationParent);
+            if ($sourceStat === false || $destinationStat === false) {
+                throw new RuntimeException('unreadable-parent');
+            }
+            if ($sourceStat['dev'] !== $destinationStat['dev']
+                || self::mountId($sourceParent . '/' . basename($source), $mounts)
+                    !== self::mountId($destinationParent, $mounts)) {
+                throw new RuntimeException('cross-filesystem');
+            }
+        }
+    }
+
+    private function matchesRollback($job)
+    {
+        if ($job['phase'] !== 'rollback-pending'
+            || $this->data['job'] !== $job['job'] || $this->data['hash'] !== $job['hash']
+            || $this->data['source'] !== @realpath($job['source'])
+            || $this->data['destination'] !== $job['destination']
+            || count($this->data['files']) !== count($job['files'])
+            || !in_array($this->data['phase'], ['finishing', 'aborting'], true)) {
+            return false;
+        }
+        foreach ($this->data['files'] as $index => $entry) {
+            if (($job['files'][$index] ?? null) !== $entry['path']) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private function proveUnmoved()
+    {
+        foreach ($this->data['files'] as $index => $entry) {
+            $source = self::path($this->data['source'], $entry['path']);
+            $destination = self::path($this->data['destination'], $entry['path']);
+            if (self::identity($this->witnessPath($index)) !== $entry['identity']
+                || self::identity($source) !== $entry['identity']
+                || self::identity($destination) !== false) {
+                return false;
+            }
+        }
+        return $this->updatePhase('aborting');
+    }
+
+    private static function validateParents($parents, $path)
+    {
+        if (!is_array($parents) || array_values($parents) !== $parents
+            || count($parents) > substr_count($path, '/')) {
+            throw new RuntimeException('receipt-corrupt');
+        }
+        foreach ($parents as $identity) {
+            if ($identity !== null && (!is_string($identity) || preg_match(self::IDENTITY, $identity) !== 1)) {
+                throw new RuntimeException('receipt-corrupt');
+            }
+        }
+    }
+
+    private function markerName($key)
+    {
+        // At the destination itself the unsuffixed name holds the witness links.
+        return '/' . basename($this->data['witness']) . ($key === 'roots' ? '.root' : '');
+    }
+
+    // Bind each marked suffix once, nearest directory first. A restarted
+    // preparation can find this job's markers before it has a receipt.
+    private function createParents($parent, &$entry, $key, &$checked)
+    {
+        $root = $key === 'roots' ? '/' : $this->data['destination'];
+        if ($parent === $root || isset($checked[$parent])) {
+            return;
+        }
+        $missing = [];
+        while ($parent !== $root && !is_dir($parent)) {
+            $missing[] = $parent;
+            $parent = dirname($parent);
+        }
+        $physical = @realpath($parent);
+        if ($key === 'roots' && $physical !== $parent) {
+            throw new RuntimeException('destination-root-changed');
+        }
+        if ($physical === false || ($key === 'parents' && !self::inside($physical, $root))) {
+            throw new RuntimeException('destination-outside-root');
+        }
+        if (!self::payloadDirectory($physical)) {
+            throw new RuntimeException('untrusted-directory');
+        }
+        $depth = count($missing);
+        $parents = array_fill(0, $depth, null);
+        $marker = $this->markerName($key);
+        while ($parent !== $root && !isset($checked[$parent])) {
+            $checked[$parent] = true;
+            $stat = self::statPath($parent . $marker);
+            if ($stat !== false && ($stat['mode'] & 0170000) === 0040000) {
+                $identity = self::identity($parent, 0040000);
+                if ($identity !== false && $identity !== 'nonregular' && !isset($checked[$identity])) {
+                    $checked[$identity] = true;
+                    // A cut between mkdir and marking can leave a gap.
+                    $parents = array_pad($parents, $depth, null);
+                    $parents[] = $identity;
+                }
+            }
+            $depth++;
+            $parent = dirname($parent);
+        }
+        if (!$parents) {
+            return;
+        }
+        $entry[$key] = $parents;
+        $failure = $key === 'roots' ? 'destination-root-unavailable' : 'destination-parent-unavailable';
+        foreach (array_reverse($missing, true) as $index => $path) {
+            $physical = rtrim($physical, '/') . '/' . basename($path);
+            if (!self::files()->makeDirectory($physical, 0755)) {
+                throw new RuntimeException($failure);
+            }
+            $identity = self::identity($physical, 0040000);
+            if ($identity === false || $identity === 'nonregular') {
+                throw new RuntimeException($failure);
+            }
+            // An empty replacement can reuse a directory inode immediately.
+            // A failed marker leaves no permission to remove this parent.
+            if ($this->parentMarker($physical, $identity, $marker, true)) {
+                $entry[$key][$index] = $identity;
+                $checked[$identity] = true;
+            }
+            $checked[$path] = true;
+        }
+    }
+
+    private function cleanParents()
+    {
+        // Later files may have created children of the first file's parents.
+        $root = $this->data['destination'];
+        foreach (array_reverse($this->data['files']) as $entry) {
+            if (isset($entry['parents'])) {
+                $this->cleanSuffix(dirname($root . '/' . $entry['path']), $entry['parents'], 'parents');
+            }
+        }
+        $this->cleanSuffix($root, $this->data['roots'] ?? [], 'roots');
+    }
+
+    private function cleanSuffix($path, $parents, $key)
+    {
+        $root = $this->data['destination'];
+        foreach ($parents as $identity) {
+            $physical = @realpath($path);
+            if ($identity !== null && $physical !== false
+                && ($key === 'roots' ? $physical === $path && $physical !== '/'
+                    : $physical !== $root && self::inside($physical, $root))
+                && self::payloadDirectory($physical)) {
+                $this->parentMarker($physical, $identity, $this->markerName($key), false);
+            }
+            $path = dirname($path);
+        }
+    }
+
+    // Pin one directory across the marker operation. Only rmdir decides
+    // emptiness, and a failed cleanup must not hold the daemon claim.
+    private function parentMarker($directory, $identity, $marker, $create)
+    {
+        $files = self::files();
+        [$dev, $ino] = explode(':', $identity);
+        $reference = $files->openDirectoryReference($directory, ['dev' => $dev, 'ino' => $ino]);
+        if ($reference === false) {
+            return false;
+        }
+        try {
+            $marker = $reference['path'] . $marker;
+            if ($create) {
+                return $files->makeDirectory($marker, 0700);
+            }
+            if ($files->removeDirectory($marker) && $this->data['phase'] !== 'terminal'
+                && self::identity($directory, 0040000) === $identity) {
+                return $files->removeDirectory($directory);
+            }
+            return false;
+        } finally {
+            $files->closeDirectoryReference($reference);
+        }
+    }
+
     private static function statPath($path)
     {
         clearstatcache(true, $path);
         return @lstat($path);
     }
 
-    private static function identity($path)
+    private static function identity($path, $type = 0100000)
     {
         $stat = self::statPath($path);
         if ($stat === false) {
             return false;
         }
-        if (($stat['mode'] & 0170000) !== 0100000) {
+        if (($stat['mode'] & 0170000) !== $type) {
             return 'nonregular';
         }
         return (string) $stat['dev'] . ':' . (string) $stat['ino'];
@@ -547,6 +743,15 @@ class DataDirMoveIntent
     }
 
     private function cleanWitness($checkIdentity)
+    {
+        if (!$this->removeWitnessLinks($checkIdentity)) {
+            return false;
+        }
+        $this->cleanParents();
+        return true;
+    }
+
+    private function removeWitnessLinks($checkIdentity)
     {
         $witness = $this->data['witness'];
         $directory = self::statPath($witness);

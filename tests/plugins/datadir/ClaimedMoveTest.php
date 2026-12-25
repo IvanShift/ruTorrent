@@ -81,6 +81,7 @@ class DataDirClaimFake
         }
         if (in_array($method, ['d.start_if_stop_close_claim',
             'd.open_if_stop_close_claim', 'd.release_stop_close_claim'], true)) {
+            strictAssertSame([$this->token], $args, 'finish with the captured token');
             $this->phase = 'done';
             if (!$this->cancelRestore) {
                 $this->state = $this->prestate[0];
@@ -305,12 +306,12 @@ foreach (['paused', 'late Stop'] as $scene) {
                 'the lost cancellation reply retains the job',
             );
             dataDirClaimQueueOutcome();
-            rtDataDirHeld($hash, $held, $path);
+            rtDataDirHeld($hash, $held, $path, null, $job);
             $before = rXMLRPCRequest::requestsFor('d.set_custom|d.message.set');
             strictAssertTrue(strpos(
                 rawurldecode($before[0]['commands'][0]->params[2]),
-                'claim-retained-start-and-move-blocked',
-            ) !== false, 'initial outcome names the held lease');
+                'job-retained-move-blocked',
+            ) !== false, 'a lost finish reply leaves the claim unconfirmed');
             $calls = $daemon->calls;
             dataDirClaimQueueOutcome();
             strictAssertSame(true, rtDataDirRecover(), 'the schedule confirms the safe cancellation');
@@ -394,6 +395,9 @@ $suite->test('only a start the claim itself restored is reported for an outcome 
             strictAssertSame(false, $job->restoredStart(), 'nothing is restored before the run');
             strictAssertSame(true, $job->run(), 'the change completes: ' . $case[0]);
             strictAssertSame($case[5], $job->restoredStart(), 'restored start for ' . $case[0]);
+            $finish = $case[1] ? 'd.start_if_stop_close_claim'
+                : ($case[2] ? 'd.open_if_stop_close_claim' : 'd.release_stop_close_claim');
+            strictAssertSame(1, count(array_keys($daemon->calls, $finish, true)), 'restore mode for ' . $case[0]);
         } finally {
             strictRemoveTree($root);
         }
@@ -580,6 +584,16 @@ $suite->test('lost claim response reuses the original job and does not recapture
             );
         }
         strictAssertSame('active', $daemon->phase, 'daemon claim survived lost answer');
+        strictAssertTrue($job->claimActive(), 'readback confirms the claim');
+        $daemon->missing = $daemon->presenceUnknown = true;
+        try {
+            $job->run();
+            throw new RuntimeException('unreadable claim accepted');
+        } catch (RuntimeException $e) {
+            strictAssertSame('daemon-d-stop_close_claim_state-unconfirmed', $e->getMessage(), 'state unavailable');
+        }
+        strictAssertSame(false, $job->claimActive(), 'the earlier run cannot attest the current claim');
+        $daemon->missing = $daemon->presenceUnknown = false;
         strictAssertSame(true, dataDirClaimReload($root, $daemon)->run(), 'same job resumes');
         strictAssertSame(1, $daemon->state, 'pre-claim active state is restored');
     } finally {

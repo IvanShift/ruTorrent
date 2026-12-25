@@ -65,7 +65,8 @@ class RpcStringConsumersTest extends TestCase
         'plugins/dump/action.php' => 8,
         'plugins/edit/action.php' => 19,
         // Retain a matching notice by comparing raw directory bytes, state and the decoded custom value.
-        'plugins/erasedata/outcome.php' => 14,
+        // Cleanup quotes the original key contents and checks the daemon's exact acknowledgement.
+        'plugins/erasedata/outcome.php' => 18,
         // Physical paths now retain per-command XML types/table rows instead of flat values.
         'plugins/erasedata/removewithdata.php' => 28,
         // The loaded downloads' files (Novik #3514), read by erasedataAnswer():
@@ -73,9 +74,9 @@ class RpcStringConsumersTest extends TestCase
         // daemon's own bytes and only stat()ed and compared, never quoted.
         'plugins/erasedata/shared.php' => 1,
         'plugins/extratio/rules.php' => 5,
-        // List and files are read row by row, other modes as flat values, and a
-        // names=1 file list reads the session and tied paths for its labels.
-        'plugins/httprpc/action.php' => 33,
+        // List and files keep rows, settings keep command boundaries and the
+        // DHT struct. A names=1 file list reads the session and tied paths.
+        'plugins/httprpc/action.php' => 28,
         'plugins/ratio/ratio.php' => 9,
         // The guarded suppression write compares its reply to a fixed success value.
         'plugins/retrackers/suppression.php' => 1,

@@ -186,6 +186,25 @@ describe("localization", () => {
     expect(checked).toBeGreaterThan(0);
   });
 
+  it("localizes label renaming and missing uploads with the required placeholders", () => {
+    const dir = path.dirname(coreEn);
+    const english = keysOf([coreEn]);
+    const slots = { RenameLabel: [], RenameLabelNamed: ["{label}"], addTorrentMissingFiles: ["%1", "%2"] };
+    const invalid = [];
+    const languages = fs.readdirSync(dir).filter((name) => name.endsWith(".js") && name !== "langs.js");
+    expect(languages.length).toBeGreaterThan(1);
+    for (const name of languages) {
+      const strings = keysOf([path.join(dir, name)]);
+      for (const [key, expected] of Object.entries(slots)) {
+        const value = strings[key];
+        if (typeof value !== "string" || !value.trim() || (name !== "en.js" && value === english[key]) ||
+            (value.match(/\{\w+\}|%\d+/g) || []).sort().join() !== expected.join())
+          invalid.push(name + ": " + key);
+      }
+    }
+    expect(invalid).toEqual([]);
+  });
+
   it("defines every key of plugin en.js in every language of that plugin", () => {
     const missing = [];
     let checked = 0;
@@ -237,11 +256,18 @@ describe("localization", () => {
   });
 
   it("translates the fork's queue, recovery and cancellation notices", () => {
+    const heading = (message) => String(message).split(/[.。]/, 1)[0];
     const groups = {
       lang: ["addTorrentPending", "rpcGatewayConflict", "rpcGatewayMissing"],
       "plugins/seedingtime/lang": ["seedingTimeHighlightTarget", "seedingTimeHighlightRow"],
       "plugins/_task/lang": ["tskKillRefused", "tskKillUnknown"],
-      "plugins/datadir/lang": ["datadirStoppedAfterCheck"],
+      "plugins/datadir/lang": [
+        "datadirStoppedAfterCheck",
+        "datadirRollbackClaimInactive",
+        "datadirRollbackPathsAmbiguous",
+        "datadirRollbackMoveMismatch",
+        "datadirRollbackDirectoryChanged",
+      ],
       "plugins/edit/lang": ["editPreflightFailed", "editEraseFailed", "editEraseUnknown", "editReloadPending"],
       "plugins/retrackers/lang": ["retrackersTerminalJobs", "retrackersSettingsBusy", "retrackersSuppressAmbiguous"],
       "plugins/rss/lang": ["rssStatusPending", "rssStatusConflict"],
@@ -261,6 +287,10 @@ describe("localization", () => {
           } else if (key === "retrackersTerminalJobs" &&
               ([...value.matchAll(/%s/g)].length !== 2 || !value.includes("--apply"))) {
             invalid.push(`${directory}/${name}: ${key} recovery arguments`);
+          } else if (key === "datadirRollbackDirectoryChanged" &&
+              heading(value) === heading(language.datadirRollbackMoveMismatch)) {
+            // The directory check can fail before rollback starts or after it finishes.
+            invalid.push(`${directory}/${name}: ${key} uses the rollback heading`);
           }
         }
       }

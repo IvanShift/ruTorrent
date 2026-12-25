@@ -168,12 +168,8 @@ function makeContent() {
 		theWebUI.save();
 	});
 
-	var sendAddRequest = function(frm, done, fileCount) {
+	var sendAddRequest = function(frm, done) {
 		var req = []
-		// PHP drops the files of an upload beyond its max_file_uploads before
-		// addtorrent.php runs; the selected count lets the answer name them.
-		if(fileCount)
-			req.push('torrent_file_count='+fileCount);
 		if($("#torrents_start_stopped").prop("checked"))
 			req.push('torrents_start_stopped=1');
 		if($("#fast_resume").prop("checked"))
@@ -194,7 +190,7 @@ function makeContent() {
 			if(labelDisplay(lbl).length)
 				req.push('label='+labelQuery(lbl));
 		}
-		frm.action = appendURLQuery(theURLs.AddTorrentURL, req.join('&'));
+		frm.action = fetchURL(theURLs.AddTorrentURL, req.join('&'));
 		uploadTorrentForm(frm, done);
 		return false;
 	}
@@ -205,7 +201,7 @@ function makeContent() {
    		}
 		$("#add_button").prop("disabled", true);
 		return sendAddRequest(this, addTorrentFinished("#torrent_file", "#add_button",
-			() => !$$("torrent_file").files || ($$("torrent_file").files.length === 0)), $$("torrent_file").files.length);
+			() => !$$("torrent_file").files || ($$("torrent_file").files.length === 0)));
 	});
 	$("#addtorrenturl").on('submit', function() {
 	   	$("#add_url").prop("disabled", true);
@@ -281,6 +277,28 @@ function makeContent() {
 		theDialogManager.setHandler('dlgLabel', 'afterShow', function() {
 			setTimeout(function() {
 				$("#txtLabel").off('focus').on('focus',function() {
+					$(this).select();
+				}).trigger('focus');
+			}, 0);
+		});
+	});
+
+	theDialogManager.registerLazy("dlgRenameLabel", () => {
+		theDialogManager.make("dlgRenameLabel", theUILang.RenameLabel, makeFrag(
+			`<div class="cont"><div class="row"><div class="col-12"><input type="text" id="txtRenameLabel"></div></div></div>` +
+			`<div class="buttons-list"><button type="button" class="OK">${e(theUILang.ok)}</button><button type="button" class="Cancel">${e(theUILang.Cancel)}</button></div>`
+		), true);
+		$("#dlgRenameLabel .OK").on("click", () => {
+			theDialogManager.hide('dlgRenameLabel');
+			const from = $("#txtRenameLabel").data("label");
+			const to = getLabelInput("#txtRenameLabel");
+			if(to !== from)
+				theWebUI.renameLabel(from, to);
+			return false;
+		});
+		theDialogManager.setHandler('dlgRenameLabel', 'afterShow', function() {
+			setTimeout(function() {
+				$("#txtRenameLabel").off('focus').on('focus',function() {
 					$(this).select();
 				}).trigger('focus');
 			}, 0);

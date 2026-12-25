@@ -95,6 +95,14 @@ describe("fetchURL()", () => {
     expect(fetchURL(url)).toBe(expected);
   });
 
+  it.each([
+    ["php/addtorrent.php", "?x=1"],
+    ["php/addtorrent.php?label=a%20b&d=%FF#part", "?label=a%20b&d=%FF&x=1#part"],
+    ["php/addtorrent.php?label=a%20b&", "?label=a%20b&x=1"],
+  ])("appends a query to %s without changing existing bytes or keeping credentials", (input, suffix) => {
+    expect(fetchURL(input, "x=1")).toBe("http://localhost/rutorrent/php/addtorrent.php" + suffix);
+  });
+
   it("returns an address it cannot parse as it is, for fetch() to report", () => {
     expect(fetchURL("http://[")).toBe("http://[");
   });

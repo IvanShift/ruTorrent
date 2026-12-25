@@ -10,10 +10,12 @@ class SettingsPathReplies
 {
     private $directory;
     private $version;
-    public function __construct($directory, $version = null)
+    private $statistics;
+    public function __construct($directory, $version, $statistics)
     {
         $this->directory = $directory;
         $this->version = $version;
+        $this->statistics = $statistics;
     }
     public function __invoke($request, $methods)
     {
@@ -26,7 +28,7 @@ class SettingsPathReplies
         $values = [];
         foreach ($methods as $method) {
             if ($method === 'dht_statistics' || $method === 'dht.statistics') {
-                $values = array_merge($values, ['0', 'auto', '0']);
+                $values[] = $this->statistics;
             } elseif ($method === 'system.client_version') {
                 $values[] = $this->version;
             } elseif ($method === 'execute.capture') {
@@ -35,7 +37,7 @@ class SettingsPathReplies
                 $values[] = in_array($method, ['get_directory', 'directory.default'], true) ? $this->directory : '0';
             }
         }
-        return new FakeRtorrentRawReply(HttprpcListFixture::body($values));
+        return new FakeRtorrentRawReply(HttprpcListFixture::body(array_chunk($values, 1)));
     }
 }
 
@@ -96,11 +98,33 @@ class SettingsPathTest extends TestCase
         preg_match_all('~<name>methodName</name><value><string>([^<]+)</string>~', $capture, $names);
         $this->assertSame($names[1], $commands, 'legacy server settings read preserves the captured command order');
     }
-    private function start($directory, $version = null)
+    public function testMissingDhtModeIsNotReportedAsOffOrAsADisconnectedDaemon()
+    {
+        $this->start('/data/valid', null, ['active' => 1, 'throttle' => 'auto']);
+        $this->assertInvalidSettings();
+    }
+    public function testNestedDirectoryIsNotFlattenedIntoOtherSettings()
+    {
+        $this->start(['/data/first', '/data/second']);
+        $this->assertInvalidSettings();
+    }
+    public function testNestedDhtModeIsNotASetting()
+    {
+        $this->start('/data/valid', null, ['active' => 1, 'dht' => ['on']]);
+        $this->assertInvalidSettings();
+    }
+    private function assertInvalidSettings()
+    {
+        $response = TestHttpServer::rawPost($this->server->port(), '/', 'mode=stg', 'application/x-www-form-urlencoded');
+        $this->assertTrue(strpos($response['status'], '500') !== false);
+        $this->assertSame('Invalid settings response', $response['body']);
+        $this->assertTrue(!isset($response['headers']['x-rtorrent-state']));
+    }
+    private function start($directory, $version = null, $statistics = ['active' => 0, 'dht' => 'auto', 'throttle' => ''])
     {
         $root = realpath(__DIR__ . '/../../..');
         $this->daemon = new FakeRtorrentDaemon(
-            new SettingsPathReplies($directory, $version),
+            new SettingsPathReplies($directory, $version, $statistics),
             $this->base . '/calls.log',
             false,
             [__FILE__],

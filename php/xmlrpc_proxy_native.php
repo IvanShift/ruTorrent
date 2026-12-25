@@ -2,7 +2,7 @@
 
 /**
  * Native rTorrent command registrations used by XMLRPCProxy.
- * Bit 0: tagged v0.9.8; bits 1..31: v0.16.0..v0.16.30.
+ * Bit 0: tagged v0.9.8; bits 1..30: v0.16.0..v0.16.29; bit 31: v0.16.30..v0.16.32.
  * Derived from CMD/CMD2 registrations in rakshasa/rtorrent src/ at each tag.
  * Source-only conditional/deprecated registrations do not prove availability:
  * a name the 0.16.22 source registers but its captured live registry lacks
@@ -28,7 +28,8 @@
  * redirects, mark_safe calls or method.insert strings from 0.16.27.
  * The 0.16.29 release commit d6161bc5 adds eight edited loads and the two
  * tracker status getters t.error_message and t.warning_message.
- * Upstream 0.16.30 (b0f80457) keeps the 0.16.29 registrations, redirects,
+ * Upstream 0.16.30 (b0f80457), 0.16.31 (8f75bb11) and 0.16.32 (e622107c0)
+ * share bit 31: all three keep the 0.16.29 registrations, redirects,
  * mark_safe calls and method.insert strings. Shift bit 31 into place because
  * hexadecimal literals above 0x7FFFFFFF are floats on 32-bit PHP.
  * Startup-only setters (session.path.set, session.use_lock.set,

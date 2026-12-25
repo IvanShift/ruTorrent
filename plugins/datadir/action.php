@@ -120,7 +120,7 @@ if ($refusal === 'invalid-arguments' || $refusal === 'destination-invalid') {
             $notice,
         );
         if (!$res) {
-            $error = ['desc' => "theUILang.datadirSetDirFail", 'prm' => $failure];
+            $error = ['desc' => $notice['desc'] ?? "theUILang.datadirSetDirFail", 'prm' => $failure];
             if (isset($notice['detail'])) {
                 $error['detail'] = $notice['detail'];
             }

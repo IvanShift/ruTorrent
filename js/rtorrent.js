@@ -1244,8 +1244,7 @@ rTorrentStub.prototype.getXMLValues = function(xml, step=1, offset=0, firstRow=0
 {
 	const datas = xml.getElementsByTagName('data');
 	const dataValues = [];
-	const pathIndex = this.action === "getfiles" ? 0 :
-		this.action === "getsettings" ? theRequestManager.stg.commands.indexOf("directory") : -1;
+	const pathIndex = this.action === "getfiles" ? 0 : -1;
 	for (let row = firstRow; row < datas.length; row++) {
 		const xmlValues = datas[row].getElementsByTagName('value');
 		const values = [];
@@ -1323,20 +1322,37 @@ rTorrentStub.prototype.getopenResponse = function(values)
 
 rTorrentStub.prototype.getsettingsParseXML = function(xml)
 {
-	// map values as in plugins/httprpc/action.php
-	const xmlValues = xml.getElementsByTagName('data')[0].getElementsByTagName('value');
-	const offset = 2;
-	const dhtInactiveValueNames = ['active', 'dht', 'throttle'];
-	const dhtActiveValueNames = ['active', 'buckets', 'bytes_read', 'bytes_written', 'cycle', 'dht', 'errors_caught', 'errors_received', 'nodes', 'peers', 'peers_max', 'queries_received', 'queries_sent', 'replies_received', 'throttle', 'torrents'];
-
-	const dht_active = this.getXMLValue(xmlValues, offset);
-	const dhtValueNames = dht_active!='0' ? dhtActiveValueNames : dhtInactiveValueNames;
-	const dht = this.getXMLValue(xmlValues, offset + dhtValueNames.indexOf('dht'));
-	// Select the typed scalar, not the surrounding multicall result array.
-	const settings = this.getXMLValues(xml, 2, offset+dhtValueNames.length+1);
-	if (dht_active === null || dht === null || settings === null)
+	// Keep the same command boundaries as httprpc, including any plugin getters.
+	const [statistics, ...settings] = xml.getElementsByTagName("data")[0]?.children ?? [];
+	const scalar = (field, key) => {
+		const values = field.getElementsByTagName("value");
+		if (values.length !== 1 || values[0].querySelector("array, struct"))
+			return null;
+		return this.getXMLValue(values, 0, key);
+	};
+	const stats = new Map();
+	for (const member of statistics?.querySelector("struct")?.children ?? []) {
+		const name = member.firstElementChild?.textContent;
+		// Still validate the active flag, but only the mode controls the checkbox.
+		if (name !== "dht" && name !== "active")
+			continue;
+		const value = scalar(member);
+		if (stats.has(name) || value === null)
+			return null;
+		stats.set(name, value);
+	}
+	const dht = stats.get("dht");
+	if (dht === undefined)
 		return null;
-	return [(dht=="auto") || (dht=="on") ? 1 : 0].concat(settings[0]);
+	const result = [dht === "auto" || dht === "on" ? 1 : 0];
+	for (const [index, setting] of settings.entries()) {
+		const key = theRequestManager.stg.commands[index] === "directory" ? "pathKey" : undefined;
+		const value = scalar(setting, key);
+		if (value === null)
+			return null;
+		result.push(value);
+	}
+	return result;
 }
 
 rTorrentStub.prototype.getsettingsResponse = function(values)

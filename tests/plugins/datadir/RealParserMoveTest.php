@@ -123,6 +123,16 @@ class DataDirRealParserMoveTest extends TestCase
             'the directory setter gets the raw destination once',
         );
         $this->assertSame(1, count($this->sentStrings('d.ack_stop_close_claim')), 'the claim is acknowledged');
+        $this->assertSame(
+            ['d.ack_stop_close_claim', 'd.get_custom', 'd.hashing', 'd.state'],
+            array_slice($this->daemon->calls(), -4),
+            'retire the previous outcome after success and before any new hash-check warning',
+        );
+        $this->assertSame(
+            [[self::HASH, 'x-datadir-outcome']],
+            array_slice($this->sentStrings('d.get_custom'), -1),
+            'check the datadir outcome for this download',
+        );
         $this->assertSame([], $this->logLines(), 'nothing is refused or held');
         $this->assertSame(
             ['.lock'],

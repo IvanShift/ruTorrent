@@ -250,14 +250,8 @@ plugin.showUploadResults = function(results) {
   }
 };
 
-plugin.makeAddRequest = function(frm, fileCount) {
+plugin.makeAddRequest = function(frm) {
   var s = "";
-  // PHP drops the files of an upload beyond its max_file_uploads before
-  // addtorrent.php runs; the selected count lets the answer name them, as
-  // the desktop dialog sends it (js/content.js)
-  if (fileCount) {
-    s += 'torrent_file_count='+fileCount+'&';
-  }
   if($("#torrents_start_stopped").prop("checked")) {
     s += 'torrents_start_stopped=1&';
   }
@@ -278,7 +272,7 @@ plugin.makeAddRequest = function(frm, fileCount) {
   if(labelDisplay(lbl).length) {
     s += ('label='+labelQuery(lbl));
   }
-  frm.action = appendURLQuery(theURLs.AddTorrentURL, s);
+  frm.action = fetchURL(theURLs.AddTorrentURL, s);
 
   // Persist add-options like the desktop dialog's beforeHide handler.
   // Re-fetch the stored settings first and merge them in, so this
@@ -2836,7 +2830,7 @@ plugin.init = function() {
           }
         }
         $('#torrentFileSend').prop('disabled', true);
-        return(plugin.makeAddRequest(this, files.length));
+        return(plugin.makeAddRequest(this));
       });
       $("#addTorrentUrl").submit(function() {
         $('#addUrl').prop('disabled', true);

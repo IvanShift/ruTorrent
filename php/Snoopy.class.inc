@@ -1441,11 +1441,11 @@ class Snoopy
     protected function redirectFromHeader($header, $scheme)
     {
         $header = rtrim($header, "\r\n");
-        if (!preg_match('/^(Location:|URI:)[ \t]*(.+)/i', $header, $matches)
-            && !preg_match('/(^Refresh:\s+\d+\s*;\s*url\s*=\s*)(.+)/i', $header, $matches)) {
+        $ws = " \t";
+        if (!preg_match("/^(?:Location:|URI:|Refresh:[$ws]+\d+[$ws]*;[$ws]*url[$ws]*=)(.+)/i", $header, $matches)) {
             return false;
         }
-        $target = trim($matches[2]);
+        $target = trim($matches[1], $ws);
         if ($target === '' || preg_match('/[[:space:][:cntrl:]]/', $target)) {
             return false;
         }
@@ -1510,7 +1510,7 @@ class Snoopy
     protected static function isGzipContentEncoding($header)
     {
         return(preg_match(
-            '/^Content-Encoding[ \t]*:[ \t]*gzip[ \t]*$/i',
+            '/^Content-Encoding:[ \t]*gzip[ \t]*(?:,|$)/i',
             rtrim($header, "\r\n"),
         ) === 1);
     }

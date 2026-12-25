@@ -412,6 +412,71 @@ describe("xmlrpc calls", () => {
     expect(ret2.session).toBe("/rtorrent-path/.session/");
   });
 
+  it.each(["0.9.8", "0.16.30", "0.16.32"])("reads on and idle auto in captured %s settings", version => {
+    for (const state of ["active", "inactive"]) {
+      const stub = new rTorrentStub("?action=getsettings");
+      const reply = loadXML(`getsettings-${version}-${state}`);
+      expect(stub.getResponse(reply)).toMatchObject({
+        dht: 1, check_hash: "1", directory: "/data/downloads", session: "/data/.session/",
+        max_open_sockets: version === "0.9.8" ? "768" : "1024",
+      });
+    }
+  });
+
+  it("keeps the stg plugin value after reordered and extended DHT statistics", () => {
+    const reply = loadXML("getsettings-0.16.32-active");
+    const stats = reply.querySelector("struct");
+    stats.prepend(stats.querySelector("string").closest("member"));
+    stats.insertAdjacentHTML("afterbegin",
+      "<member><name>future</name><value><struct><member><name>dht</name>" +
+      "<value><string>off</string></value></member></struct></value></member>");
+    const rows = reply.querySelector("data");
+    rows.appendChild(rows.lastElementChild.cloneNode(true));
+    rows.lastElementChild.querySelector("i8").textContent = "88";
+    const values = new rTorrentStub("?action=getsettings").getsettingsParseXML(reply);
+    const plugin = jest.fn();
+    const id = theRequestManager.addRequest("stg", "throttle.global_up.total", plugin);
+    theURLs.GatewayMountPoint = "plugins/httprpc/action.php";
+    try {
+      const stub = new rTorrentStub("?action=getsettings");
+      expect(stub.content).toBe("mode=stg&cmd=throttle.global_up.total");
+      const settings = stub.getResponse(values);
+      expect(settings).toMatchObject({ dht: 1, directory: "/data/downloads", max_open_sockets: "1024" });
+      expect(plugin).toHaveBeenCalledWith(settings, "88");
+    } finally {
+      theURLs.GatewayMountPoint = null;
+      theRequestManager.removeRequest("stg", id);
+      theRequestManager.stg.commands.pop();
+    }
+  });
+
+  it.each(["missing", "duplicate", "<struct/>", "<array><data/></array>",
+    "<array><data><value><string>on</string></value></data></array>"])("rejects a %s dht result", problem => {
+    const reply = loadXML("getsettings-0.16.32-active");
+    const member = reply.querySelector("struct string").closest("member");
+    if (problem === "missing") member.remove();
+    else if (problem === "duplicate") member.parentNode.appendChild(member.cloneNode(true));
+    else member.querySelector("value").innerHTML = problem;
+    const stub = new rTorrentStub("?action=getsettings");
+    expect(stub.getResponse(reply)).toBe("");
+    expect(stub.faultString).toEqual(["Invalid settings response"]);
+  });
+
+  it.each(["<methodResponse/>", "<data/>", "<data><value/></data>"])("refuses settings without a statistics struct in %s", xml => {
+    const stub = new rTorrentStub("?action=getsettings");
+    expect(stub.getResponse($.parseXML(xml))).toBe("");
+    expect(stub.faultString).toEqual(["Invalid settings response"]);
+  });
+
+  it("does not flatten a second directory result into other settings", () => {
+    const reply = loadXML("getsettings-0.16.32-active");
+    const row = reply.querySelector("data").children[4].querySelector("data");
+    row.appendChild(row.firstElementChild.cloneNode(true));
+    const stub = new rTorrentStub("?action=getsettings");
+    expect(stub.getResponse(reply)).toBe("");
+    expect(stub.faultString).toEqual(["Invalid settings response"]);
+  });
+
   it("should parse getalltrackers response", () => {
     const stub = new rTorrentStub(
       `?action=getalltrackers&hash=${h("A")}&hash=${h("B")}`

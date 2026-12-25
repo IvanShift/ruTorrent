@@ -1,4 +1,7 @@
 import { readFileSync } from "fs";
+import { runInlineClassicScripts } from "./startup-document";
+
+runInlineClassicScripts();
 
 // PHP keeps the first max_file_uploads file parts of a POST and drops the rest
 // before php/addtorrent.php runs, without counting them. The add dialog sends
@@ -24,7 +27,7 @@ for (const src of ["../lang/en.js", "../js/common.js", "../js/objects.js", "../j
   document.body.appendChild(scriptEl);
 }
 makeContent();
-window.uploadTorrentForm = jest.fn();
+window.fetch = jest.fn(() => new Promise(() => {}));
 
 /** Make the dialog's file input hold files with these names, as a browser would. */
 function select(names) {
@@ -40,10 +43,12 @@ function select(names) {
   });
 }
 
-/** Run the form's own submit handler and return its verdict and action. */
+/** Inspect the final request, including the count added by the shared sender. */
 function submit(id) {
+  window.fetch.mockClear();
   const verdict = $("#" + id).triggerHandler("submit");
-  return { verdict, action: document.getElementById(id).getAttribute("action") };
+  expect(window.fetch).toHaveBeenCalledTimes(1);
+  return { verdict, action: window.fetch.mock.calls[0][0] };
 }
 
 describe("the add dialog tells addtorrent.php how many files it selected", () => {

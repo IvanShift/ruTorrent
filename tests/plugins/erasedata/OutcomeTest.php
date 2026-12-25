@@ -6,14 +6,15 @@
 // the download and listed once per WebUI session while it still applies.
 
 require_once dirname(__DIR__) . '/rutracker_check/TestLib.php';
+require_once dirname(__DIR__) . '/rutracker_check/MiniRtorrent.php';
 require_once testFindRepoRoot() . '/plugins/erasedata/outcome.php';
 
 const OUTCOME_HASH = 'ABCDEF0123456789ABCDEF0123456789ABCDEF01';
 
-// A kept value as record() stores it: URL-encoded JSON.
-function outcomeValue($directory, $message, $whileStopped = false)
+// A legacy outcome with the original literal directory.
+function outcomeValue($directory, $message, $whileStopped = false, $reason = 'r')
 {
-    return rawurlencode(json_encode(['at' => 1, 'reason' => 'r', 'message' => $message,
+    return rawurlencode(json_encode(['at' => 1, 'reason' => $reason, 'message' => $message,
         'directory' => $directory, 'while_stopped' => $whileStopped], JSON_UNESCAPED_SLASHES));
 }
 
@@ -78,7 +79,7 @@ $suite->test('legacy byte directories survive record and pending comparisons exa
     }
 });
 
-$suite->test('old literal directories remain literal and malformed encoded identities are refused', function () {
+$suite->test('old literal directories remain literal and malformed encoded outcomes are refused', function () {
     rXMLRPCRequest::reset();
     $directory = '/data/literal%FF%2F %41';
     $legacy = outcomeValue($directory, 'old valid record');
@@ -86,10 +87,10 @@ $suite->test('old literal directories remain literal and malformed encoded ident
     strictAssertSame(1, count(FileOperationOutcome::pending('datadir')), 'an old valid directory is never percent-decoded');
     $valid = ['version' => 2, 'directory_encoding' => 'base64', 'directory' => base64_encode($directory), 'message' => 'notice'];
     foreach ([['version' => 3], ['directory_encoding' => 'percent'], ['directory' => '%2Fdata'],
-        ['directory' => base64_encode($directory) . "\n"], ['directory' => []], ['directory' => null]] as $bad) {
+        ['directory' => base64_encode($directory) . "\n"], ['directory' => []], ['directory' => null], ['message' => 0]] as $bad) {
         $record = array_replace($valid, $bad);
         rXMLRPCRequest::queue('d.multicall', true, false, [OUTCOME_HASH, 'bad', $directory, '0', rawurlencode(json_encode($record))]);
-        strictAssertSame([], FileOperationOutcome::pending('datadir'), 'unknown versions and malformed/noncanonical encoded directories cannot name an outcome');
+        strictAssertSame([], FileOperationOutcome::pending('datadir'), 'malformed messages, versions and encoded directories cannot name an outcome');
     }
 });
 
@@ -126,6 +127,97 @@ $suite->test('an outcome is not written without its directory, a known plugin or
     );
 });
 
+$suite->test('a datadir success retires the old notice and only its own current message', function () {
+    $key = 'x-datadir-outcome';
+    $message = 'datadir: move refused: directory-protected; resolve the cause, then set the directory again';
+    $legacy = outcomeValue('/old', $message);
+    $special = 'datadir: stopped-after-hash-check directory=/a "q" \\s; $name, &';
+    $encoded = rawurlencode(json_encode(['version' => 2, 'directory_encoding' => 'base64',
+        'directory' => base64_encode('/old'), 'while_stopped' => true, 'message' => $special]));
+    $new = outcomeValue('/new', $message);
+    $other = outcomeValue('/new', 'tracker error');
+    $nul = outcomeValue('/old', "datadir: a\0b");
+    $malformed = outcomeValue(0, $message);
+    foreach ([
+        'legacy' => [$legacy, $legacy, $message, ''],
+        'moved and restarted' => [$encoded, $encoded, $special, ''],
+        'tracker' => [$legacy, $legacy, 'tracker error', 'tracker error'],
+        'different warning' => [$legacy, $legacy, $message . '!', $message . '!'],
+        'newer notice' => [$legacy, $new, $message, $message],
+        'foreign text' => [$other, $other, 'tracker error', 'tracker error'],
+        'truncated text' => [$nul, $nul, 'datadir: a', 'datadir: a'],
+        'malformed directory' => [$malformed, $malformed, $message, $message],
+        'broken notice' => ['{', '{', $message, $message],
+    ] as $case => [$read, $current, $before, $after]) {
+        rXMLRPCRequest::reset();
+        $daemon = new MiniRtorrent('', '', '', '');
+        $daemon->addDownload(OUTCOME_HASH, ['directory' => '/new', 'state' => 1, 'message' => $before,
+            'customs' => [$key => $current, 'x-autotools-outcome' => 'other']]);
+        // A tracker or another worker may write between the read and the callback.
+        rXMLRPCRequest::queue('d.get_custom', true, false, [$read]);
+        rXMLRPCRequest::queue('branch', true, false, function ($commands) use ($daemon) {
+            $params = $commands[0]->params;
+            $hash = array_shift($params);
+            $args = array_map([RtorrentCommandArguments::class, 'quote'], $params);
+            return [$daemon->exec('branch=' . implode(',', $args), $hash)];
+        });
+        strictAssertSame($read === $current, FileOperationOutcome::clear('datadir', OUTCOME_HASH), $case);
+        $requests = rXMLRPCRequest::$requests;
+        strictAssertSame(['d.get_custom', 'branch'], array_column($requests, 'key'), 'one guarded mutation: ' . $case);
+        strictAssertSame([false, false], array_column($requests, 'important'), 'best effort: ' . $case);
+        strictAssertSame([OUTCOME_HASH, $key], $requests[0]['commands'][0]->params, 'read the datadir key');
+        $body = $requests[1]['commands'][0]->params[2];
+        $actions = RtorrentCommandParser::commands($body)[0]['args'];
+        strictAssertSame('$branch=d.save_full_session=,cat=cleared,cat=cleared', end($actions), 'save and acknowledge either result');
+        strictAssertSame(false, strpos($body, "\0"), 'no truncated command');
+        $download = $daemon->downloads[OUTCOME_HASH];
+        strictAssertSame($after, $download['message'], 'message: ' . $case);
+        strictAssertSame(
+            [$key => $read === $current ? '' : $current, 'x-autotools-outcome' => 'other'],
+            $download['customs'],
+            'durable state: ' . $case,
+        );
+    }
+});
+
+$suite->test('an empty notice needs no write and an unreadable one never authorizes a clear', function () {
+    foreach ([[true, false, [''], true], [false, false, [], false], [true, true, [''], false],
+        [true, false, ['a', 'b'], false], [true, false, [0], false], [true, false, ['$value'], false]] as [$ok, $fault, $values, $expected]) {
+        rXMLRPCRequest::reset();
+        rXMLRPCRequest::queue('d.get_custom', $ok, $fault, $values);
+        strictAssertSame($expected, FileOperationOutcome::clear('datadir', OUTCOME_HASH), 'read status');
+        strictAssertSame(['d.get_custom'], array_column(rXMLRPCRequest::$requests, 'key'), 'no mutation');
+    }
+});
+
+$suite->test('a fault in the aliased callback cannot confirm cleanup or trigger a replay', function () {
+    $GLOBALS['testCommandAliases'] = [
+        'd.get_custom' => 'd.custom', 'd.set_custom' => 'd.custom.set', 'd.get_message' => 'd.message',
+    ];
+    try {
+        rXMLRPCRequest::reset();
+        rXMLRPCRequest::queue('d.custom', true, false, [outcomeValue('/old', 'datadir: stopped')]);
+        rXMLRPCRequest::queue('branch', true, true, ['cleared']);
+        strictAssertSame(false, FileOperationOutcome::clear('datadir', OUTCOME_HASH), 'a fault cannot confirm cleanup');
+        $branches = rXMLRPCRequest::requestsFor('branch');
+        strictAssertSame(1, count($branches), 'no replay');
+        $params = $branches[0]['commands'][0]->params;
+        strictAssertTrue(strpos($params[1], 'd.custom=x-datadir-outcome') !== false, 'aliased key guard');
+        strictAssertTrue(strpos($params[2], 'd.message=') !== false, 'aliased message guard');
+        strictAssertTrue(strpos($params[2], '$d.custom.set=x-datadir-outcome,') !== false, 'aliased clear');
+    } finally {
+        unset($GLOBALS['testCommandAliases']);
+    }
+});
+
+$suite->test('AutoTools still clears just its own key without reading the message', function () {
+    rXMLRPCRequest::reset();
+    rXMLRPCRequest::queue('d.set_custom', true, false, ['0']);
+    strictAssertSame(true, FileOperationOutcome::clear('autotools', OUTCOME_HASH), 'AutoTools success');
+    strictAssertSame(['d.set_custom'], array_column(rXMLRPCRequest::$requests, 'key'), 'one direct write');
+    strictAssertSame([OUTCOME_HASH, 'x-autotools-outcome', ''], rXMLRPCRequest::$requests[0]['commands'][0]->params, 'exact clear');
+});
+
 $suite->test('a kept outcome is listed while it applies, and the notice escapes it', function () {
     rXMLRPCRequest::reset();
     $rows = [
@@ -155,6 +247,31 @@ $suite->test('a kept outcome is listed while it applies, and the notice escapes 
     strictAssertSame(false, strpos($notice, '</script>'), 'a name cannot close the script');
     rXMLRPCRequest::reset();
     strictAssertSame('', FileOperationOutcome::sessionNotice('autotools'), 'an unanswered read shows nothing');
+});
+
+$suite->test('only the four datadir rollback holds select translated headings', function () {
+    rXMLRPCRequest::reset();
+    $row = [OUTCOME_HASH, 'name', '/d', '0'];
+    foreach ([
+        'claim-inactive' => 'datadirRollbackClaimInactive',
+        'paths-ambiguous' => 'datadirRollbackPathsAmbiguous',
+        'move-mismatch' => 'datadirRollbackMoveMismatch',
+        'directory-changed' => 'datadirRollbackDirectoryChanged',
+    ] as $suffix => $key) {
+        $reason = 'directory-protected-rollback-' . $suffix;
+        $value = outcomeValue('/d', $reason . ' </script>', true, $reason);
+        rXMLRPCRequest::queue('d.multicall', true, false, array_merge($row, [$value]));
+        $message = json_encode('DataDir: name (' . OUTCOME_HASH . '): ' . $reason . ' </script>', JSON_HEX_TAG | JSON_UNESCAPED_SLASHES);
+        strictAssertSame(
+            "plugin.showError('theUILang." . $key . "'," . $message . ");\n",
+            FileOperationOutcome::sessionNotice('datadir'),
+            'fixed language key with escaped details',
+        );
+    }
+    foreach ([['autotools', $reason], ['datadir', [$reason]], ['datadir', $reason . '-other']] as [$plugin, $code]) {
+        rXMLRPCRequest::queue('d.multicall', true, false, array_merge($row, [outcomeValue('/d', 'kept', true, $code)]));
+        strictAssertSame(0, strpos(FileOperationOutcome::sessionNotice($plugin), 'noty('), 'keep ordinary notices');
+    }
 });
 
 $suite->test('a long list of outcomes is counted past the limit', function () {

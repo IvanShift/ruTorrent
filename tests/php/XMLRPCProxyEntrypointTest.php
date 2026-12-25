@@ -276,7 +276,7 @@ class XMLRPCProxyEntrypointTest extends TestCase
             . '<param><value><string>main</string></value></param>'
             . '<param><value><string>d.name=</string></value></param>'
             . '</params></methodCall>';
-        foreach (['0.16.26', '0.16.27', '0.16.28', '0.16.29', '0.16.30'] as $version) {
+        foreach (['0.16.26', '0.16.27', '0.16.28', '0.16.29', '0.16.30', '0.16.31', '0.16.32'] as $version) {
             foreach (['action', 'rpc2'] as $door) {
                 foreach (['listing' => $listing, 'version read' => $this->allowedXml()] as $name => $xml) {
                     $result = $this->runEntrypoint($door, $xml, true, 'success', 'shipped', false, $version);
@@ -307,7 +307,7 @@ class XMLRPCProxyEntrypointTest extends TestCase
 
     public function testBothDoorsNameAnUnreviewedDaemonRelease()
     {
-        $reason = 'rTorrent 0.16.31 is not a supported version (supported: 0.9.8 and 0.16.0 to 0.16.30)';
+        $reason = 'rTorrent 0.16.33 is not a supported version (supported: 0.9.8 and 0.16.0 to 0.16.32)';
         foreach (['action', 'rpc2'] as $door) {
             $result = $this->runEntrypoint(
                 $door,
@@ -316,7 +316,7 @@ class XMLRPCProxyEntrypointTest extends TestCase
                 'success',
                 'shipped',
                 false,
-                '0.16.31',
+                '0.16.33',
             );
             $this->assertHttp(
                 $result,
@@ -409,7 +409,7 @@ class XMLRPCProxyEntrypointTest extends TestCase
         $widen = ['php/xmlrpc_proxy.php' => [
             '(?:[-+][A-Za-z0-9._-]{1,32})?$/D\', $text))' => '(?:[-+][^\r\n]{1,64})?$/D\', $text))']];
         $version = '0.16.28-<svg/onload=alert(1)>"\'&';
-        $why = 'rTorrent ' . $version . ' is not a supported version (supported: 0.9.8 and 0.16.0 to 0.16.30)';
+        $why = 'rTorrent ' . $version . ' is not a supported version (supported: 0.9.8 and 0.16.0 to 0.16.32)';
         foreach (['action', 'rpc2'] as $door) {
             $result = $this->runEntrypoint(
                 $door,
@@ -2049,9 +2049,13 @@ class XMLRPCProxyEntrypointTest extends TestCase
 
     private function runUnreadable($door, $logging)
     {
-        return ExpectedDiagnostics::expect(['/^Warning: file_get_contents\((?:php:\/\/input)?\): .*failed to open stream: (?:"|&quot;)EntrypointUnreadableInput::stream_open(?:"|&quot;) call failed/i'], function () use ($door, $logging) {
-            return $this->runEntrypoint($door, 'unreadable', $logging);
-        });
+        return ExpectedDiagnostics::expect(
+            ['/^Warning: file_get_contents\((?:php:\/\/input)?\): failed to open stream: '
+                . '("|&quot;)EntrypointUnreadableInput::stream_open\1 call failed /i'],
+            function () use ($door, $logging) {
+                return $this->runEntrypoint($door, 'unreadable', $logging);
+            },
+        );
     }
 
     private function runEntrypoint($door, $body, $logging, $send = 'success', $policy = 'shipped', $logCalls = false, $daemonVersion = '0.16.22', $cachedVersion = null, $requestHeaders = [], $sourceEdits = [])

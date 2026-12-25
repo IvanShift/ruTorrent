@@ -251,6 +251,7 @@ function rtDataDirRecover($payloadMoves = true)
             continue;
         }
         $hash = substr($name, 0, 40);
+        $job = null;
         try {
             $job = DataDirMoveJob::load(
                 $journal . '/' . $name,
@@ -266,7 +267,7 @@ function rtDataDirRecover($payloadMoves = true)
         } catch (DataDirMoveRefused $e) {
             rtDataDirRecoveryRefused($hash, $e);
         } catch (Exception $e) {
-            rtDataDirHeld($hash, $e->getMessage(), $journal . '/' . $name, MoveRpcFault::detail($e));
+            rtDataDirHeld($hash, $e->getMessage(), $journal . '/' . $name, MoveRpcFault::detail($e), $job);
             $ok = false;
         }
     }
@@ -290,11 +291,12 @@ function rtDataDirPendingRefusal($hash)
     return file_exists($path) || is_link($path) ? 'prior-job-pending' : '';
 }
 
-function rtDataDirHeld($hash, $reason, $path, $detail = null)
+function rtDataDirHeld($hash, $reason, $path, $detail = null, $job = null)
 {
     $description = MoveRpcFault::describe($reason, $detail);
-    $context = 'document=' . rawurlencode($path) . ' key=' . strtoupper($hash)
-        . ' consequence=claim-retained-start-and-move-blocked';
+    $whileStopped = $job !== null && $job->claimActive();
+    $document = 'document=' . rawurlencode($path) . ' key=' . strtoupper($hash) . ' consequence=';
+    $context = $document . ($whileStopped ? 'claim-retained-start-and-move-blocked' : 'job-retained-move-blocked');
     FileUtil::toLog('datadir: recovery held hash=' . strtoupper($hash)
         . ' reason=' . $description . ' ' . $context);
     FileOperationOutcome::record(
@@ -303,9 +305,9 @@ function rtDataDirHeld($hash, $reason, $path, $detail = null)
         (string) $reason,
         'datadir: ' . $description . '; ' . $context
         . '; preserve the document and payload; see plugins/datadir/RECOVERY.md, then run recover.php --retry',
-        true,
+        $whileStopped,
         // A second request refused at admission has no new daemon diagnosis.
-        $reason === 'prior-job-pending' ? '; ' . $context . ';' : null,
+        $reason === 'prior-job-pending' ? '; ' . $document : null,
     );
 }
 
@@ -351,9 +353,9 @@ function rtDataDirSnapshot($hash, $destPath, $addPath, $moveFiles, $dbg, $readOn
     $files = [];
     // Both metadata-only and payload moves must bind the setter to a physical root.
     $physicalDestination = @realpath($destPath);
-    if ($physicalDestination === false && $readOnly) {
-        // The worker creates a new destination. Preflight probes its existing
-        // ancestor and must not reject the canonical requested suffix.
+    if ($physicalDestination === false && $moveFiles) {
+        // Check the existing ancestor here. The claimed move creates and
+        // marks the missing suffix so a rollback can remove it.
         $reason = DataDirMoveIntent::destinationReason($destPath);
         if ($reason !== '') {
             throw new RuntimeException($reason);
@@ -567,6 +569,7 @@ function rtSetDataDir(
         );
         $job->run();
         $jobCompleted = true;
+        FileOperationOutcome::clear('datadir', $hash);
         if ($job->restoredStart()) {
             $warning = rtDataDirStartOutcome($hash, rtrim($snapshot['directory'], '/'));
         }
@@ -580,7 +583,8 @@ function rtSetDataDir(
             || ($path !== null && (file_exists($path) || is_link($path)));
         $notice = ['detail' => $detail, 'held' => $pending && !($e instanceof DataDirMoveRefused)];
         if ($notice['held']) {
-            rtDataDirHeld($hash, $failure, $path, $detail);
+            $notice['desc'] = FileOperationOutcome::DATADIR_MESSAGES[$failure] ?? null;
+            rtDataDirHeld($hash, $failure, $path, $detail, $job);
         } else {
             FileUtil::toLog('datadir: change refused hash=' . $hash . ' reason=' . MoveRpcFault::describe($failure, $detail));
         }
@@ -630,7 +634,7 @@ function rtDataDirStartOutcome($hash, $directory)
 // A change refused in the detached worker of a payload move: the dialog saw
 // only the launch, so the refusal is kept on the download where tracker
 // traffic cannot erase it (ACC-OWNB-01). A held job also needs a visible
-// outcome because its daemon lease prevents Start and another move.
+// outcome while its document blocks another move.
 function rtDataDirWorkerRefusal($hash, $failure, $detail = null)
 {
     $hash = strtoupper((string) $hash);
@@ -644,7 +648,7 @@ function rtDataDirWorkerRefusal($hash, $failure, $detail = null)
         // An unknown journal does not hide a refusal.
     }
     if (!FileOperationOutcome::record('datadir', $hash, (string) $failure, 'datadir: move refused: '
-        . MoveRpcFault::describe($failure, $detail) . '; the data was not moved; resolve the cause, then set the directory again')) {
+        . MoveRpcFault::describe($failure, $detail) . '; resolve the cause, then set the directory again')) {
         FileUtil::toLog('datadir: worker refusal not shown on the torrent hash=' . $hash);
     }
 }

@@ -22,14 +22,16 @@
 
 class XMLRPCProxy
 {
-    // The newest 0.16 release whose registrations are a column of
-    // xmlrpc_proxy_native.php (bit minor + 1). Every 0.16 ceiling below reads
-    // it, so a release past it fails closed until its column is derived from
-    // the daemon's source and reviewed; 0.9.8 is the one other release.
-    private const NEWEST_016_MINOR = 30;
+    // Admit only releases reviewed against xmlrpc_proxy_native.php.
+    private const NEWEST_016_MINOR = 32;
+    // 0.16.30 through 0.16.32 share one column. Later releases need a new
+    // column unless their registrations have also been checked.
+    private const FIRST_SHARED_016_MINOR = 30;
+    private const LAST_SHARED_016_MINOR = 32;
+    private const SAVED_BITS = self::LAST_SHARED_016_MINOR - self::FIRST_SHARED_016_MINOR;
     // Bit zero is reserved for 0.9.8. The sign bit is usable, but shifting
     // past it gives zero, which would match every entry in the native table.
-    private const LAST_MASK_MINOR = PHP_INT_SIZE * 8 - 2;
+    private const LAST_MASK_MINOR = PHP_INT_SIZE * 8 - 2 + self::SAVED_BITS;
     private const SUPPORTED_016_MINOR = self::NEWEST_016_MINOR > self::LAST_MASK_MINOR
         ? self::LAST_MASK_MINOR : self::NEWEST_016_MINOR;
     private const MASK_LIMIT_NOTE = self::SUPPORTED_016_MINOR === self::NEWEST_016_MINOR
@@ -1201,16 +1203,18 @@ class XMLRPCProxy
         if (!self::supportsNativeVersion($version)) {
             return false;
         }
-        // An omitted version gets the intersection of native methods across
-        // supported daemons: every column, bits 0 .. NEWEST_016_MINOR + 1.
-        // It must never admit an rc alias on 0.9.8.
         if ($version === null) {
-            // Subtracting one from the sign bit would overflow on 32-bit PHP.
-            $mask = ~(~0 << (self::NEWEST_016_MINOR + 2));
+            // Include every column through the last bit, even when it is the sign bit.
+            $mask = ~(-2 << (self::NEWEST_016_MINOR + 1 - self::SAVED_BITS));
         } elseif ($version === 0x0908) {
             $mask = 1;
         } else {
-            $mask = 1 << (($version & 0xff) + 1);
+            $minor = $version & 0xff;
+            if ($minor > self::FIRST_SHARED_016_MINOR) {
+                $minor = $minor <= self::LAST_SHARED_016_MINOR
+                    ? self::FIRST_SHARED_016_MINOR : $minor - self::SAVED_BITS;
+            }
+            $mask = 1 << ($minor + 1);
         }
         static $native = null;
         if ($native === null) {

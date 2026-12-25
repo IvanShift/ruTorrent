@@ -1705,6 +1705,12 @@ var theWebUI = {
    		var _bf = [];
 		_bf.push([theUILang.New_label, (table.selCount > 1) || this.isTorrentCommandEnabled("setlabel",id) ? () => theWebUI.newLabel() : null]);
 		_bf.push([theUILang.Remove_label, (table.selCount > 1) || this.isTorrentCommandEnabled("setlabel",id) ? () => theWebUI.removeLabel() : null]);
+		// Renaming acts on the whole label, so it is offered, with the label's
+		// name, only when every selected torrent carries that same label.
+		const sharedLabel = this.selectedTorrentsLabel();
+		if(sharedLabel)
+			_bf.push([theUILang.RenameLabelNamed.replace("{label}", () => labelDisplay(sharedLabel)),
+				(table.selCount > 1) || this.isTorrentCommandEnabled("setlabel",id) ? () => theWebUI.renameLabelDialog(sharedLabel) : null]);
    		_bf.push([CMENU_SEP]);
 		for(const [torrentLabel, info]  of theWebUI.categoryList.torrentLabelTree.torrentLabels)
 		{
@@ -2341,21 +2347,24 @@ var theWebUI = {
 		return res;
 	},
 
-	/**
-	 *
-	 * @param {string} lbl - label
-	 */
-	setLabel: function(lbl)
+	// A rename applies to the whole source label, including hidden torrents.
+	// Other label changes apply only to selected rows.
+	setLabel: function(lbl, fromId = null, onComplete = this.receiveTorrents)
 	{
-		var req = '';
-   		var sr = this.getTable("trt").rowSel;
-   		for(var k in sr)
-   		{
-			if(sr[k] && (labelId(getTorrentLabel(this.torrents[k])) !== labelId(lbl)))
-				req += ("&hash=" + k + "&s=label&v=" + labelQuery(lbl));
+		const rows = fromId === null ? this.getTable("trt").rowSel : this.torrents;
+		const targetId = labelId(lbl);
+		const value = labelQuery(lbl);
+		let req = "";
+		for(const hash in rows)
+		{
+			if(!rows[hash])
+				continue;
+			const currentId = labelId(getTorrentLabel(this.torrents[hash]));
+			if(fromId === null ? currentId !== targetId : currentId === fromId)
+				req += ("&hash=" + hash + "&s=label&v=" + value);
 		}
 		if(req.length>0)
-			this.request("?action=setlabel"+req+"&list=1",[this.receiveTorrents, this]);
+			this.request("?action=setlabel"+req+"&list=1",[onComplete, this]);
 	},
 
 	removeLabel: function()
@@ -2379,13 +2388,60 @@ var theWebUI = {
 		theDialogManager.show("dlgLabel");
 	},
 
+	cleanLabel: function(value)
+	{
+		return typeof value === "string" ? value.replace(/"/g, "'") : value;
+	},
+
 	createLabel: function()
 	{
-		var lbl = getLabelInput("#txtLabel", true);
-		if(typeof lbl === "string") lbl = lbl.replace(/"/g, "'");
+		const lbl = this.cleanLabel(getLabelInput("#txtLabel", true));
 		if(labelDisplay(lbl) !== "") this.setLabel(lbl);
 	},
 
+	// Return the common label value, or "" for no label or mixed identities.
+	selectedTorrentsLabel: function()
+	{
+		const sr = this.getTable("trt").rowSel;
+		let label = null;
+		for(const hash in sr)
+		{
+			if(!sr[hash])
+				continue;
+			const value = getTorrentLabel(this.torrents[hash]);
+			if(label === null)
+				label = value;
+			else if(labelId(value) !== labelId(label))
+				return "";
+		}
+		return label ?? "";
+	},
+
+	renameLabelDialog: function(label)
+	{
+		if (theDialogManager.ensure)
+			theDialogManager.ensure("dlgRenameLabel");
+		setLabelInput("#txtRenameLabel", label);
+		$("#txtRenameLabel").data({label});
+		theDialogManager.show("dlgRenameLabel");
+	},
+
+	renameLabel: function(from, to)
+	{
+		to = this.cleanLabel(to.trim());
+		if(to === "" || to === from)
+			return;
+		const fromId = labelId(from);
+		this.setLabel(to, fromId, function(data)
+		{
+			// Wait for the reply so an earlier list cannot prune the new selection.
+			const categoryList = this.categoryList;
+			if(this.torrentListValid(data) && categoryList.selection.count("plabel") === 1 &&
+				categoryList.selectionActive("plabel", fromId))
+				categoryList.switchLabel("plabel", labelId(to));
+			this.receiveTorrents(data);
+		});
+	},
 
 	filterTorrentTable: function() {
 		var table = this.getTable("trt");

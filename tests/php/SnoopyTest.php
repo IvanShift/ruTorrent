@@ -435,6 +435,22 @@ PHP,
     }
 }
 
+function snoopyAssertPrivateRedirectBlocked($separator)
+{
+    snoopyRespondWith('HTTP/1.1 302 Found\r\nLocation:' . $separator . 'http://127.0.0.1/secret\r\n');
+    $client = new SnoopyResolvesToPublic();
+    $client->block_private = true;
+    testAssertSame(
+        false,
+        $client->fetch('https://tracker.test/start'),
+        'Redirect to a private address was followed',
+    );
+    testAssertTrue(
+        strpos($client->error, '127.0.0.1') !== false,
+        'Blocked redirect must name the offending address, got: ' . $client->error,
+    );
+}
+
 function snoopyAssertPrefixRefused($cookie, $redirect = 'https://prefix.test/next')
 {
     putenv('SNOOPY_TEST_REDIRECT=' . $redirect);
@@ -2894,18 +2910,11 @@ PHP;
         testAssertTrue($client->fetch('https://127.0.0.1/feed'), 'Configured allowlist was not picked up: ' . $client->error);
     },
     'a redirect into a private address is blocked too' => function () {
-        snoopyRespondWith('HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1/secret\r\n');
-        $client = new SnoopyResolvesToPublic();
-        $client->block_private = true;
-        testAssertSame(
-            false,
-            $client->fetch('https://tracker.test/start'),
-            'Redirect to a private address was followed',
-        );
-        testAssertTrue(
-            strpos($client->error, '127.0.0.1') !== false,
-            'Blocked redirect must name the offending address, got: ' . $client->error,
-        );
+        snoopyAssertPrivateRedirectBlocked(' ');
+    },
+    'a redirect into a private address is blocked without a space after the colon' => function () {
+        snoopyAssertPrivateRedirectBlocked("\t");
+        snoopyAssertPrivateRedirectBlocked('');
     },
     // A Location like "//host/path" is a network-path reference (RFC 3986
     // 4.2): it carries its own authority and inherits only the scheme. Kinozal

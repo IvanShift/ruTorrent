@@ -548,21 +548,20 @@ try {
                     $req->addCommand(new rXMLRPCCommand($prm));
                 }
                 if ($req->success(true)) {
-                    $result = [];
-                    $dht_active = $req->val[0];
-                    $dht = $req->val[1];
-                    $i = 3;
-                    if ($dht_active != '0') {
-                        $i += (count($req->val) - 51);
-                        $dht = $req->val[5];
+                    // dht.statistics is one struct, regardless of the number of counters.
+                    $dht = $req->responseCommandValues[0]['dht'] ?? null;
+                    $settings = array_slice($req->responseCommandValues, 1);
+                    if (!is_string($dht) || count(array_filter($settings, 'is_string')) !== count($settings)) {
+                        $req->fault = true;
+                        $req->faultString = 'Invalid settings response';
+                        break;
                     }
-                    $result = array_slice($req->val, $i, count($cmds));
                     foreach ($cmds as $index => $command) {
-                        if ($command === 'get_directory' && isset($result[$index])) {
-                            $result[$index] = FileUtil::displayPath($result[$index]);
+                        if ($command === 'get_directory') {
+                            $settings[$index] = FileUtil::displayPath($settings[$index]);
                         }
                     }
-                    array_unshift($result, (($dht == "auto") || ($dht == "on")) ? 1 : 0);
+                    $result = array_merge([($dht === 'auto' || $dht === 'on') ? 1 : 0], $settings);
                 }
                 break;
             }

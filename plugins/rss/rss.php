@@ -1304,24 +1304,8 @@ class rRSSManager
                 $this->saveState(false);
                 return(true);
             } else {
-                if ($this->rssList->isExist($rssNew)) {
-                    $this->rssList->addError("rssAlreadyExist", $rssNew->getMaskedURL());
-                    return(false);
-                }
-                // Fetch and cache the replacement before retiring the old feed.
-                if (!$this->tryFetch($rssNew)) {
-                    return(false);
-                }
                 $enabled = $this->rssList->getEnabled($rssOld);
-                $this->addFetched($rssNew, $rssLabel, $rssAuto, $enabled, false);
-                $this->changeFiltersHash($hash, $rssNew->hash);
-                $this->changeGroupsHash($hash, $rssNew->hash);
-                $this->rssList->remove($rssOld);
-                $this->saveState(false);
-                $this->cache->remove($rssOld);
-                $this->checkFilters($rssNew);
-                $this->saveHistory();
-                return(true);
+                return($this->addFeed($rssNew, $rssLabel, $rssAuto, $enabled, $hash));
             }
         }
     }
@@ -1335,16 +1319,7 @@ class rRSSManager
     }
     public function add($rssURL, $rssLabel = null, $rssAuto = 0, $enabled = 1)
     {
-        $rss = new rRSS($rssURL);
-        if ($this->rssList->isExist($rss)) {
-            $this->rssList->addError("rssAlreadyExist", $rss->getMaskedURL());
-            return(false);
-        }
-        if (!$this->tryFetch($rss)) {
-            return(false);
-        }
-        $this->addFetched($rss, $rssLabel, $rssAuto, $enabled);
-        return(true);
+        return($this->addFeed(new rRSS($rssURL), $rssLabel, $rssAuto, $enabled));
     }
     public function getTorrents($rss, $url, $isStart, $isAddPath, $directory, $label, $throttle, $ratio, $needFlush = true)
     {
@@ -1506,24 +1481,15 @@ class rRSSManager
         }
         return($success);
     }
-    private function changeGroupsHash($oldHash, $newHash)
+    private function addFeed($rss, $rssLabel, $rssAuto, $enabled, $oldHash = null)
     {
-        $changed = false;
-        foreach ($this->groups->lst as $group) {
-            foreach ($group->lst as &$member) {
-                if ($member === $oldHash) {
-                    $member = $newHash;
-                    $changed = true;
-                }
-            }
-            unset($member);
+        if ($this->rssList->isExist($rss)) {
+            $this->rssList->addError("rssAlreadyExist", $rss->getMaskedURL());
+            return(false);
         }
-        if ($changed) {
-            $this->saveGroups();
+        if (!$this->tryFetch($rss)) {
+            return(false);
         }
-    }
-    private function addFetched($rss, $rssLabel, $rssAuto, $enabled, $applyFilters = true)
-    {
         if ($rssLabel) {
             $rssLabel = trim($rssLabel);
         }
@@ -1531,10 +1497,32 @@ class rRSSManager
             $rssLabel = array_key_exists('title', $rss->channel) ? $rss->channel['title'] : 'New RSS';
         }
         $this->rssList->add($rss, $rssLabel, $rssAuto, $enabled);
+        // Keep both hashes listed while moving references: get() and loadFilters() prune unknown hashes.
         $this->saveState(false);
-        if ($applyFilters) {
+        if ($oldHash !== null) {
+            $this->changeFiltersHash($oldHash, $rss->hash);
+            $this->changeGroupsHash($oldHash, $rss->hash);
+            $this->remove($oldHash);
+        }
+        if ($enabled) {
             $this->checkFilters($rss);
-            $this->saveHistory();
+        }
+        $this->saveHistory();
+        return(true);
+    }
+    private function changeGroupsHash($oldHash, $newHash)
+    {
+        $changed = false;
+        foreach ($this->groups->lst as $group) {
+            foreach ($group->lst as $ndx => $member) {
+                if ($member === $oldHash) {
+                    $group->lst[$ndx] = $newHash;
+                    $changed = true;
+                }
+            }
+        }
+        if ($changed) {
+            $this->saveGroups();
         }
     }
 }

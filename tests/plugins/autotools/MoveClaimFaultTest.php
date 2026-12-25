@@ -12,6 +12,8 @@ foreach ([
         ': /data/.session/.rutorrent-stop-intents uid=991 mode=0500 nlink=2; require uid=991 mode=0700 (setgid is allowed)'],
     ['d.autotools.move_begin', 'intent', 'absent', 'autotools: move queue changed'],
     ['d.directory.set_if_stop_close_claim', 'claimed', 'active', 'stop claim: download is no longer quiescent'],
+    ['d.directory.set_if_stop_close_claim', 'claimed', 'active', 'directory-protected',
+        'raw' => "Download directory is protected: '/data/.session'."],
     ['d.start_if_stop_close_claim', 'claimed', 'active', 'stop claim: original download was not started'],
 ] as $case) {
     $suite->test('worker keeps the refusal from ' . $case[0] . ': ' . $case[3], function () use ($case) {
@@ -19,7 +21,7 @@ foreach ([
         $state = moveWorkerFixture();
         try {
             moveWorkerSeed($state, $phase, $lease, in_array($lease, ['terminal', 'done'], true));
-            $state['replies'] = [[$method, $detail . ($case[4] ?? '')]];
+            $state['replies'] = [[$method, $case['raw'] ?? $detail . ($case[4] ?? '')]];
             [$exit, $after, $calls, $output, $bodies] = moveWorkerRun($state);
             strictAssertSame(1, $exit, 'the failed operation stays held: ' . $output);
             strictAssertSame(1, count(array_keys($calls, $method, true)), 'only one attempt');

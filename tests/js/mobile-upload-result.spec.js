@@ -50,11 +50,11 @@ function alerts() {
 
 // A file input cannot be given files in jsdom; stand in for one that holds a
 // picked file until the plugin clears it.
-function pickFile(name) {
+function pickFile(name, ...rest) {
   const input = document.getElementById("torrent_file");
   let value = "C:\\fakepath\\" + name;
   Object.defineProperty(input, "value", { configurable: true, get: () => value, set: (v) => { value = v; } });
-  Object.defineProperty(input, "files", { configurable: true, get: () => (value ? [{ name }] : []) });
+  Object.defineProperty(input, "files", { configurable: true, get: () => (value ? [name, ...rest].map(name => ({ name })) : []) });
 }
 
 /** Every request the page made, in order, each with the means to answer it. */
@@ -159,13 +159,25 @@ describe("mobile add-torrent result", () => {
   });
 
   test("a file upload posts the form multipart, asking for every result as json", () => {
-    fileForm().action = "php/addtorrent.php?not_add_path=1&";
+    fileForm().action = "php/addtorrent.php?not_add_path=1&label=a%20b&";
     const { url, init } = startUpload(fileForm());
-    expect(url).toBe("http://localhost/php/addtorrent.php?not_add_path=1&json_results=1");
+    expect(url).toBe("http://localhost/php/addtorrent.php?not_add_path=1&label=a%20b&torrent_file_count=1&json_results=1");
     expect(init.method).toBe("POST");
     expect(init.credentials).toBe("same-origin");
     expect(init.body).toBeInstanceOf(FormData);
     expect(new URL(url).searchParams.get("json_results")).toBe("1");
+  });
+
+  test("the translated file count explains a discarded body and keeps the selection", async () => {
+    const original = theUILang.addTorrentMissingFiles;
+    try {
+      theUILang.addTorrentMissingFiles = "Selected %2, missing %1";
+      await finishUpload(startUpload(fileForm()), '{"results":[{"status":"Failed","missing":1,"selected":1}]}');
+      expect(alerts()).toEqual([{ text: "Selected 1, missing 1", kind: "alert-danger" }]);
+      expectFormKept();
+    } finally {
+      theUILang.addTorrentMissingFiles = original;
+    }
   });
 
   test("a URL add posts the form url-encoded, asking for every result as json", () => {
@@ -300,10 +312,11 @@ describe("mobile add request preserves file-count and result contracts", () => {
   });
 
   test("a file request includes the selected count and add options", () => {
+    pickFile("one.torrent", "two.torrent", "three.torrent");
     $("#torrents_start_stopped").prop("checked", true);
     $("#dir_edit").val(" /data/new dir ");
     $("#tadd_label").val("tv");
-    expect(plugin.makeAddRequest(fileForm(), 3)).toBe(false);
+    expect(plugin.makeAddRequest(fileForm())).toBe(false);
     const action = new URL(requests[0].url);
     expect(action.searchParams.getAll("torrent_file_count")).toEqual(["3"]);
     expect(action.searchParams.get("torrents_start_stopped")).toBe("1");
@@ -321,7 +334,8 @@ describe("mobile add request preserves file-count and result contracts", () => {
     const previous = theURLs.AddTorrentURL;
     theURLs.AddTorrentURL = "php/addtorrent.php?csrf=token%2B1&raw=%FF";
     try {
-      plugin.makeAddRequest(fileForm(), 3);
+      pickFile("one.torrent", "two.torrent", "three.torrent");
+      plugin.makeAddRequest(fileForm());
       expect(requests[0].url).toContain("csrf=token%2B1&raw=%FF&torrent_file_count=3&json_results=1");
     } finally { theURLs.AddTorrentURL = previous; }
   });

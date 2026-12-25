@@ -401,6 +401,51 @@ class AddTorrentDuplicateTest extends TestCase
         $this->assertEquals(1, $this->loadCalls(), 'only the new hash is loaded');
     }
 
+    public function testJsonResultsCountFilesDroppedByMaxFileUploads()
+    {
+        $names = ['one.torrent', 'two.torrent', 'three.torrent', 'four.torrent', 'five.torrent'];
+        $this->upload(
+            [],
+            array_fill_keys($names, $this->torrent($hash)),
+            $names,
+            [true],
+            [],
+            ['json_results' => '1', 'torrent_file_count' => '5'],
+            '',
+            ['max_file_uploads' => '2'],
+        );
+        $this->assertSame(200, $this->response['code'], 'the batch is answered directly');
+        $this->assertSame(['results' => [
+            ['status' => 'Success', 'name' => 'one.torrent'],
+            ['status' => 'Duplicate', 'name' => 'two.torrent'],
+            ['status' => 'Failed', 'name' => 'Not processed: 3 of the 5 selected files (max_file_uploads=2)',
+                'missing' => 3, 'selected' => 5, 'max_file_uploads' => 2],
+        ]], json_decode($this->response['body'], true), 'the missing files follow the two received files');
+        $this->assertSame(1, $this->loadCalls(), 'only the first received copy is loaded');
+        $this->stop(['/Maximum number of allowable file uploads has been exceeded/']);
+    }
+
+    public function testJsonResultsIgnoreInvalidCountsAndReportOnlyAShortfall()
+    {
+        $torrent = $this->torrent($hash);
+        foreach (['2', '1', '3x', "3\n", '1000000000', ['3']] as $count) {
+            $this->upload(
+                [],
+                ['one.torrent' => $torrent, 'two.torrent' => $torrent],
+                ['one.torrent', 'two.torrent'],
+                [true],
+                [],
+                [],
+                '?json_results=1&' . http_build_query(['torrent_file_count' => $count]),
+            );
+            $this->assertSame(200, $this->response['code'], 'the upload is answered directly');
+            $this->assertSame(['results' => [
+                ['status' => 'Success', 'name' => 'one.torrent'],
+                ['status' => 'Duplicate', 'name' => 'two.torrent'],
+            ]], json_decode($this->response['body'], true), 'no shortfall for count ' . json_encode($count));
+        }
+    }
+
     public function testJsonResultsAnswersEveryUrlWithItsName()
     {
         $loaded = 'magnet:?xt=urn:btih:' . self::LOADED;
@@ -412,7 +457,7 @@ class AddTorrentDuplicateTest extends TestCase
             [],
             false,
             [],
-            '?json_results=1',
+            '?json_results=1&torrent_file_count=3',
         );
         $this->assertEquals(['results' => [
             ['status' => 'Duplicate', 'name' => $loaded],
@@ -461,10 +506,10 @@ class AddTorrentDuplicateTest extends TestCase
         $this->assertTrue(strpos($this->response['headers']['location'] ?? '', './addtorrent.php?') === 0, 'the redirect remains relative');
     }
 
-    private function stop()
+    private function stop(array $expected = [])
     {
         if ($this->server !== null) {
-            $diagnostics = $this->server->phpDiagnostics();
+            $diagnostics = $this->server->phpDiagnostics($expected);
             $this->server->close();
             $this->assertSame(
                 [],
@@ -500,12 +545,13 @@ class AddTorrentDuplicateTest extends TestCase
         $proofs = [],
         $snapshotFails = false,
         $daemon = [],
-        $query = ''
+        $query = '',
+        $ini = []
     ) {
         $this->stop();
         $this->server = AddTorrentHttpHarness::forAddTorrent(
             new FakeRtorrentAddTorrentReplies($loaded, $proofs, $snapshotFails, $daemon),
-            ['globals' => ['rpcTimeOut' => 10, 'rpcLogCalls' => false,
+            ['ini' => $ini, 'globals' => ['rpcTimeOut' => 10, 'rpcLogCalls' => false,
                 'saveUploadedTorrents' => true],
                 // The settle window is a courtesy to the daemon; the fake daemon
                 // shows a late stub by read count, so 20 ms polls keep its fourth
@@ -568,7 +614,7 @@ class AddTorrentDuplicateTest extends TestCase
      * $torrents (name => torrent bytes), to a daemon holding $loaded, after
      * the plain form $fields (name => value).
      */
-    private function upload($loaded, $torrents, $names, $proofs, $daemon = [], $fields = [], $query = '')
+    private function upload($loaded, $torrents, $names, $proofs, $daemon = [], $fields = [], $query = '', $ini = [])
     {
         $parts = [];
         foreach ($fields as $field => $value) {
@@ -578,7 +624,7 @@ class AddTorrentDuplicateTest extends TestCase
             $parts = array_merge($parts, AddTorrentHttpHarness::torrentFiles([$name], $torrents[$name]));
         }
         list($contentType, $body) = AddTorrentHttpHarness::multipart($parts);
-        return $this->add($loaded, $contentType, $body, $proofs, false, $daemon, $query);
+        return $this->add($loaded, $contentType, $body, $proofs, false, $daemon, $query, $ini);
     }
 
     private function kept()

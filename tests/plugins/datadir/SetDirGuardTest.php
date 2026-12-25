@@ -54,6 +54,7 @@ class DataDirTestState
     public static $multi = 0;
     public static $files = ['file'];
     public static $runFailure = null;
+    public static $claimActive = false;
     public static $restoredStart = false;
     public static $afterRetireFailure = false;
     public static $cancelRefusal = false;
@@ -80,6 +81,7 @@ class DataDirTestState
         self::$multi = 0;
         self::$files = ['file'];
         self::$runFailure = null;
+        self::$claimActive = false;
         self::$restoredStart = false;
         self::$afterRetireFailure = false;
         self::$cancelRefusal = false;
@@ -167,6 +169,10 @@ class DataDirMoveJob
         }
         @unlink(DataDirTestState::$root . '/jobs/' . str_repeat('A', 40) . '.json');
         return true;
+    }
+    public function claimActive()
+    {
+        return DataDirTestState::$claimActive;
     }
     public function restoredStart()
     {
@@ -263,7 +269,7 @@ $suite->test('a prior document refuses before claiming and stays visibly recover
     $message = $writes[0]['commands'][1]->params[1];
     strictAssertTrue(strpos($message, 'document=' . rawurlencode($path)) !== false
         && strpos($message, 'key=' . $hash) !== false
-        && strpos($message, 'claim-retained-start-and-move-blocked') !== false, 'the visible reason identifies recovery authority');
+        && strpos($message, 'job-retained-move-blocked') !== false, 'a document alone does not prove an active claim');
 });
 
 $suite->test('a detached worker cannot hide its refusal behind an existing document', function () use ($hash) {
@@ -290,19 +296,24 @@ $suite->test('a detached worker cannot hide its refusal behind an existing docum
 $suite->test('another request cannot replace the held diagnosis with prior-job-pending', function () use ($hash) {
     DataDirTestState::reset();
     $path = DataDirTestState::$root . '/jobs/' . $hash . '.json';
-    file_put_contents($path, '{}');
+    $job = DataDirMoveJob::create(dirname($path), ['hash' => $hash], null, null, null);
     $read = ['d.get_directory', 'd.get_state', 'd.get_custom'];
     $write = ['d.set_custom', 'd.message.set'];
     rXMLRPCRequest::queue('d.get_directory', true, false, ['/original']);
     rXMLRPCRequest::queue($write, true, false, [0, 0]);
     rXMLRPCRequest::queue('d.save_full_session', true, false, [0]);
-    rtDataDirHeld($hash, 'daemon-claim-unconfirmed', $path, 'stop claim: already reserved');
+    DataDirTestState::$claimActive = true;
+    rtDataDirHeld($hash, 'daemon-claim-unconfirmed', $path, 'stop claim: already reserved', $job);
     $first = rXMLRPCRequest::requestsFor(implode('|', $write));
     $value = $first[0]['commands'][0]->params[2];
     $message = $first[0]['commands'][1]->params[1];
     $other = rawurlencode(str_replace(rawurlencode($path), rawurlencode($path . '.old'), rawurldecode($value)));
     foreach ([
         'same document' => [true, ['/original', 0, $value], false],
+        'completed claim' => [true, ['/original', 1, rawurlencode(json_encode([
+            'directory' => '/original', 'while_stopped' => false,
+            'message' => str_replace('claim-retained-start-and-move-blocked', 'job-retained-move-blocked', $message),
+        ]))], false],
         'read failed' => [false, [], false],
         'fault with values' => [true, ['/original', 0, ''], false],
         'unreadable directory' => [true, [0, 0, ''], false],
@@ -463,7 +474,7 @@ $suite->test('a held change says held once and keeps its specific reason', funct
     strictAssertSame(1, count(DataDirTestState::$logs), 'a held job has one precise log line');
     strictAssertTrue(
         strpos(DataDirTestState::$logs[0], 'reason=daemon-done-unconfirmed document=') !== false
-        && strpos(DataDirTestState::$logs[0], 'key=' . $hash . ' consequence=claim-retained-start-and-move-blocked') !== false,
+        && strpos(DataDirTestState::$logs[0], 'key=' . $hash . ' consequence=job-retained-move-blocked') !== false,
         'the refusal names its document, key and consequence',
     );
     strictAssertSame(true, is_file(DataDirTestState::$root . '/jobs/' . $hash . '.json'), 'the job stays for recovery');
@@ -475,6 +486,7 @@ require_once __DIR__ . '/../autotools/SettlingRenameFiles.php';
 $suite->test('a held change stays visible even when its job document never answers within the settle bound', function () use ($hash) {
     DataDirTestState::reset();
     DataDirTestState::$runFailure = 'directory-set-refused';
+    DataDirTestState::$claimActive = true;
     DataDirTestState::$filesystem = new SettlingRenameFiles('/^$/D', 11);
     DataDirTestState::$hideJob = true;
     $path = DataDirTestState::$root . '/jobs/' . $hash . '.json';
@@ -786,6 +798,11 @@ $suite->test('a start that survives the check, or a check still running, is no w
         true,
         rtSetDataDir($hash, DataDirTestState::$root, true, false, false, false, $failure, $warning),
         'a change without a restored start succeeds',
+    );
+    strictAssertSame(
+        [$hash, 'x-datadir-outcome'],
+        rXMLRPCRequest::requestsFor('d.get_custom')[0]['commands'][0]->params ?? null,
+        'clear the previous outcome even without a restored start',
     );
     strictAssertSame([], rXMLRPCRequest::requestsFor('d.hashing|d.state'), 'it reads no run state');
 });

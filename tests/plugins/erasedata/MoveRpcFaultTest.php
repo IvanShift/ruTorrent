@@ -6,6 +6,17 @@ require_once __DIR__ . '/../../../plugins/erasedata/outcome.php';
 
 class MoveRpcFaultTest extends TestCase
 {
+    public function testOnlyCompleteDirectoryRefusalsAllowRollbackAndDropThePath()
+    {
+        $protected = "Download directory is protected: '/private'.";
+        $this->checkFault($protected, 'directory-protected');
+        $this->checkFault("Download directory is a child of a protected directory: '/a'b\nc'.", 'directory-protected');
+        foreach (['prefix ' . $protected, $protected . "\n", substr($protected, 0, -1),
+            "Download directory is protected: ''.", "Download directory is protected: '/private'!"] as $other) {
+            $this->checkFault($other, 'rpc-fault');
+        }
+    }
+
     public function testClaimStorageErrorsDiscardTheNativeContext()
     {
         $path = '/data/.session/.rutorrent-stop-intents';

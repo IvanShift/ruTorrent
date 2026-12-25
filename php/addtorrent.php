@@ -82,10 +82,15 @@ function addtorrent_magnet_status($hash, &$loaded)
 function addtorrent_upload_limit_row($startupError, $kept, $selected)
 {
     $limit = intval(ini_get('max_file_uploads'));
-    if (is_string($selected) && ctype_digit($selected) && (strlen($selected) <= 9)
-        && (intval($selected) > $kept)) {
-        $text = (intval($selected) - $kept) . ' of the ' . intval($selected) . ' selected files'
-            . ((($limit > 0) && ($kept >= $limit)) ? ' (max_file_uploads=' . $limit . ')' : '');
+    $row = [];
+    if (is_string($selected) && preg_match('/^[0-9]{1,9}$/D', $selected) && ((int) $selected > $kept)) {
+        $row['missing'] = (int) $selected - $kept;
+        $row['selected'] = (int) $selected;
+        $text = $row['missing'] . ' of the ' . $row['selected'] . ' selected files';
+        if ($limit > 0 && $kept >= $limit) {
+            $row['max_file_uploads'] = $limit;
+            $text .= ' (max_file_uploads=' . $limit . ')';
+        }
     } elseif (is_array($startupError) && (($startupError['type'] ?? null) === E_WARNING)
     && (strpos(
         (string) ($startupError['message'] ?? ''),
@@ -96,7 +101,7 @@ function addtorrent_upload_limit_row($startupError, $kept, $selected)
         return(null);
     }
     FileUtil::toLog('addtorrent: upload incomplete: not processed: ' . $text);
-    return([ 'name' => 'Not processed: ' . $text, 'status' => "Failed" ]);
+    return [ 'status' => "Failed", 'name' => 'Not processed: ' . $text ] + $row;
 }
 
 /**
@@ -175,6 +180,8 @@ if (isset($_REQUEST['result'])) {
     if ($loaded === false && empty($uploaded_files)) {
         $uploaded_files = [ [ 'status' => "Failed" ] ];
     }
+    $selected = isset($_REQUEST['url']) ? null : ($_REQUEST['torrent_file_count'] ?? null);
+    $jsonResults = isset($_REQUEST['json_results']);
     if (empty($uploaded_files)) {
         $files = [];
         if (isset($_FILES['torrent_file'])) {
@@ -247,7 +254,7 @@ if (isset($_REQUEST['result'])) {
         $limitRow = addtorrent_upload_limit_row(
             $addtorrentStartupError,
             count($files),
-            isset($_REQUEST['torrent_file_count']) ? $_REQUEST['torrent_file_count'] : null,
+            $selected,
         );
         if ($limitRow !== null) {
             $uploaded_files[] = $limitRow;
@@ -327,7 +334,7 @@ if (isset($_REQUEST['result'])) {
             $names[$ndx] = $file['name'];
             $location .= ('name[]=' . rawurlencode($file['name']) . '&');
         }
-        $item = [ 'status' => $file['status'] ];
+        $item = isset($file['missing']) ? $file : [ 'status' => $file['status'] ];
         if (isset($file['name'])) {
             $item['name'] = UTF::display($file['name']);
         }
@@ -339,7 +346,7 @@ if (isset($_REQUEST['result'])) {
     // {"results":[{"status":"Success","name":"x.torrent"},...]}, where name is
     // present whenever the redirect below would carry one. Without it the
     // upload is redirected to the result branch above, as json=1 when asked.
-    if (isset($_REQUEST['json_results'])) {
+    if ($jsonResults) {
         CachedEcho::send(
             json_encode(
                 [ 'results' => $answer ],

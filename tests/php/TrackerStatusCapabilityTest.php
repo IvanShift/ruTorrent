@@ -34,6 +34,8 @@ class TrackerStatusCapabilityTest extends TestCase
         foreach ([
             'modern' => ['0.16.29', array_reverse($modern), $modern],
             '0.16.30' => ['0.16.30', array_reverse($modern), $modern],
+            '0.16.31' => ['0.16.31', array_reverse($modern), $modern],
+            '0.16.32' => ['0.16.32', array_reverse($modern), $modern],
             'legacy' => ['0.9.8', self::COUNTERS, self::COUNTERS],
             // Before 0.16.29 the proxy refuses both message getters even when listed.
             'pre-0.16.29-listed' => ['0.16.28', $modern, self::COUNTERS],

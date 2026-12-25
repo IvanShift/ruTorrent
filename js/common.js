@@ -1103,16 +1103,12 @@ function noty(msg, status, noTime) {
 // json rather than with a redirect to a page that would have to be loaded
 // into a frame. done() is called once, with what addTorrentResults() makes
 // of the answer.
-function appendURLQuery(address, query) {
-	var url = new URL(address, document.baseURI);
-	if(query)
-		url.search += (url.search ? (url.search.endsWith("&") ? "" : "&") : "?") + query;
-	return url.href;
-}
-
 function uploadTorrentForm(form, done) {
 	var data = new FormData(form);
-	return(fetch(fetchURL(appendURLQuery(form.action, "json_results=1")), {
+	// Keep both values when PHP discards an oversized POST body.
+	var count = form.elements["torrent_file[]"]?.files?.length;
+	var query = (count ? "torrent_file_count=" + count + "&" : "") + "json_results=1";
+	return(fetch(fetchURL(form.action, query), {
 		method: "POST",
 		body: (form.enctype == "multipart/form-data") ? data : new URLSearchParams(data),
 		credentials: "same-origin",
@@ -1141,12 +1137,13 @@ function dataDirNoticeText(notice) {
 	return(text);
 }
 
-// One {text, kind} per item of php/addtorrent.php's json_results answer,
-// worded and styled as its result page words them: the name and " - " when
-// the item has one, then theUILang["addTorrent" + status]; "success",
-// "alert" for a duplicate, "warning" for pending, "error" for the rest. Names stay data; the caller
-// renders them through noty() or the mobile plugin's showAlert(), and both
-// escape. An answer with no result -- the origin check's 403, the web
+// One {text, kind} per item of php/addtorrent.php's json_results answer.
+// Apart from the count of missing files, this follows the result page:
+// the name and " - " when present, then theUILang["addTorrent" + status];
+// "success" for an addition, "alert" for a duplicate, "warning" for pending,
+// "error" for the rest.
+// Names stay data. Both noty() and the mobile plugin's showAlert() escape
+// them. An answer with no result -- the origin check's 403, the web
 // server's 413 or 5xx page, a lost connection, a body that is not the json
 // asked for -- becomes one error, so an upload never ends without a message.
 function addTorrentResults(answer) {
@@ -1155,6 +1152,13 @@ function addTorrentResults(answer) {
 		answer.results.forEach(function(item) {
 			if(!item || (typeof item.status !== "string"))
 				return;
+			if(item.status === "Failed" && Number.isInteger(item.missing) && Number.isInteger(item.selected)) {
+				var text = theUILang.addTorrentMissingFiles.replace("%1", item.missing).replace("%2", item.selected);
+				if(Number.isInteger(item.max_file_uploads))
+					text = text.replace(/\p{Sentence_Terminal}?$/u, " (max_file_uploads=" + item.max_file_uploads + ")$&");
+				results.push({ text: text, kind: "error" });
+				return;
+			}
 			results.push({
 				text: String(((typeof item.name === "string") ? item.name + " - " : "") + theUILang["addTorrent" + item.status]),
 				kind: (item.status == "Success") ? "success" : ((item.status == "Duplicate") ? "alert" : ((item.status == "Pending") ? "warning" : "error")),

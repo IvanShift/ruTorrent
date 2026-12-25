@@ -1,4 +1,7 @@
 import { readFileSync } from "fs";
+import { runInlineClassicScripts } from "./startup-document";
+
+runInlineClassicScripts();
 
 window.$ = window.jQuery = require("jquery");
 const binary = { name: "raw\\xFF", labelKey: "raw%FF" };

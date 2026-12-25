@@ -251,7 +251,7 @@ class SetDirActionCollisionTest extends TestCase
             in_array('d.message.set', $r['calls'], true),
             'the torrent message names the stop; calls: ' . implode(', ', $r['calls']),
         );
-        $written = preg_grep('/x-datadir-outcome/', $r['bodies']);
+        $written = preg_grep('/d\.set_custom.*x-datadir-outcome/s', $r['bodies']);
         $this->assertSame(1, count($written), 'the stop is kept on the download once (ACC-OWNB-01)');
         $message = (string) reset($written);
         $this->assertTrue(
@@ -311,6 +311,19 @@ class SetDirActionCollisionTest extends TestCase
                 $this->assertTrue(strpos((string) reset($written), $detail) !== false, 'the download also explains the hold');
             }
         }
+    }
+
+    public function testDirectoryChangeAfterAProtectedSetterHasItsOwnDialogMessage()
+    {
+        $dir = $this->base . '/src';
+        $result = $this->setTheDataDirectory([], 1, null, 0, false, false, [0, 1], [], [
+            ['absent'], [1, 'local-1', $dir], ['absent'], ['token:1|1|1|1|local-1'], [$dir],
+            FakeRtorrentDaemon::fault("Download directory is protected: '/private'.", -500), ['/changed'],
+        ]);
+        $this->assertSame([[
+            'desc' => 'theUILang.datadirRollbackDirectoryChanged',
+            'prm' => 'directory-protected-rollback-directory-changed',
+        ]], $result['errors']);
     }
 
     public function testClaimFaultDoesNotEchoUnclassifiedDaemonData()
@@ -422,7 +435,7 @@ class SetDirActionCollisionTest extends TestCase
             $replies = array_merge($replies, [$ownership], $claimSteps ?? [
                 ['absent'], [$isOpen, 'local-1', $this->base . '/src'],
                 ['absent'], [$receipt], [$this->base . '/src'],
-                [1], [1], ['done|S|' . $receipt], [1], $afterStart], [
+                [1], [1], ['done|S|' . $receipt], [1], [''], $afterStart], [
                     // A stop is kept as the download's outcome: its directory, the
                     // custom key with d.message, and a session save.
                     [$this->base . '/dst'], [0, 0], [0]]);

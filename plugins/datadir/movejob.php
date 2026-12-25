@@ -1,6 +1,7 @@
 <?php
 
 require_once __DIR__ . '/moveintent.php';
+require_once __DIR__ . '/../erasedata/outcome.php';
 
 // A refusal with proven cancellation has no outstanding recovery obligation.
 class DataDirMoveRefused extends RuntimeException {}
@@ -14,6 +15,7 @@ class DataDirMoveJob
     private $move;
     private $presence;
     private $restoredStart = false;
+    private $claimActive = false;
 
     // $rpc reaches daemon methods; $presence answers 'absent', 'present' or
     // 'unknown' for the job's hash and is the only proof that may retire an
@@ -95,7 +97,7 @@ class DataDirMoveJob
                 || !in_array($data['phase'], ['cancel-pending', 'ack-pending'], true)))
             || !in_array($data['version'], [2, 3], true)
             || !in_array($data['phase'], ['new', 'claimed',
-                'setter-pending', 'cancel-pending', 'ack-pending'], true)
+                'setter-pending', 'rollback-pending', 'cancel-pending', 'ack-pending'], true)
             || preg_match('/^[0-9a-f]{32}$/D', $data['job']) !== 1
             || preg_match('/^[0-9A-F]{40}$/D', $data['hash']) !== 1
             || basename($path) !== $data['hash'] . '.json'
@@ -131,8 +133,15 @@ class DataDirMoveJob
         return $this->restoredStart;
     }
 
+    // An unconfirmed claim must not hide the notice on a running download.
+    public function claimActive()
+    {
+        return $this->claimActive;
+    }
+
     public function run()
     {
+        $this->claimActive = false;
         $job = $this->data['job'];
         $movePath = $this->moveReceipt();
         $intent = is_file($movePath) ? DataDirMoveIntent::load($movePath, $this->move) : null;
@@ -140,7 +149,7 @@ class DataDirMoveJob
             throw new RuntimeException('move-receipt-untrusted');
         }
         try {
-            $state = self::state($this->call('d.stop_close_claim_state', [$job]));
+            $state = $this->state($this->call('d.stop_close_claim_state', [$job]));
         } catch (RuntimeException $error) {
             // A missing hash faults the addressed claim read. Only a separate
             // attested absence may retire an untouched new job on that answer.
@@ -167,7 +176,7 @@ class DataDirMoveJob
                 throw new RuntimeException('claim-lost-before-ack');
             }
             try {
-                $state = self::state('active|' . $this->call('d.stop_close_claim', [$job]));
+                $state = $this->state('active|' . $this->call('d.stop_close_claim', [$job]));
             } catch (RuntimeException $error) {
                 // A lost reply may already own the original run state. Read
                 // this exact job again before deciding that nothing was taken.
@@ -177,6 +186,9 @@ class DataDirMoveJob
                     $this->retire(null, $error);
                     throw new DataDirMoveRefused('daemon-claim-refused', 0, $error);
                 }
+                // Capture a confirmed active lease even on a lost claim reply.
+                // A malformed readback must preserve the original RPC failure.
+                $this->state($readback, false);
                 if ($error->getPrevious() === null && $readFault !== null) {
                     $error = new RuntimeException($error->getMessage(), 0, $readFault);
                 }
@@ -184,7 +196,7 @@ class DataDirMoveJob
                 throw $error;
             }
         } elseif ($state['kind'] === 'active') {
-            $state = self::state('active|' . $this->call('d.stop_close_claim', [$job]));
+            $state = $this->state('active|' . $this->call('d.stop_close_claim', [$job]));
         }
 
         if ($state['local_id'] !== $this->data['local_id']) {
@@ -192,6 +204,9 @@ class DataDirMoveJob
                 $this->cancelUnmoved($state, null, 'torrent-generation-changed');
             }
             throw new RuntimeException('torrent-generation-changed');
+        }
+        if ($this->data['phase'] === 'rollback-pending') {
+            return $this->cancelProtected($state, $intent);
         }
         if ($this->data['phase'] === 'cancel-pending'
             || ($intent !== null && $intent->phase() === 'aborting')) {
@@ -230,6 +245,9 @@ class DataDirMoveJob
         }
 
         if ($this->data['move']) {
+            if ($this->data['phase'] === 'setter-pending' && $intent === null) {
+                throw new RuntimeException('setter-without-payload-receipt');
+            }
             if (($state['kind'] === 'terminal' || $state['kind'] === 'done')
                 && ($intent === null || !in_array(
                     $intent->phase(),
@@ -246,17 +264,6 @@ class DataDirMoveJob
             }
             if ($intent === null) {
                 try {
-                    // At most 0755, since the umask only removes bits: never
-                    // group/other-writable, which the payload rule refuses
-                    // above the configured top.
-                    if (!is_dir($this->data['destination'])
-                        && !@mkdir($this->data['destination'], 0755, true)
-                        && !is_dir($this->data['destination'])) {
-                        throw new RuntimeException('destination-root-unavailable');
-                    }
-                    if (@realpath($this->data['destination']) !== $this->data['destination']) {
-                        throw new RuntimeException('destination-root-changed');
-                    }
                     $intent = DataDirMoveIntent::prepare(
                         $movePath,
                         $job,
@@ -305,25 +312,20 @@ class DataDirMoveJob
             }
             $setter = $this->data['add'] ? 'd.directory.set_if_stop_close_claim'
                 : 'd.directory.base.set_if_stop_close_claim';
-            if ((string) $this->call($setter, [$state['token'], $this->data['directory']]) !== '1') {
+            try {
+                $set = $this->call($setter, [$state['token'], $this->data['directory']]);
+            } catch (RuntimeException $error) {
+                if (MoveRpcFault::detail($error) !== MoveRpcFault::DIRECTORY_PROTECTED) {
+                    throw $error;
+                }
+                return $this->cancelProtected($state, $intent);
+            }
+            if ((string) $set !== '1') {
                 throw new RuntimeException('directory-set-refused');
             }
-            $finish = $state['state'] === 1 ? 'd.start_if_stop_close_claim'
-                : ($state['open'] === 1 ? 'd.open_if_stop_close_claim' : 'd.release_stop_close_claim');
-            // 1 means the claim restored the original run state; 0 keeps a
-            // later user Stop. Callers check what a restored start became.
-            $finished = $this->call($finish, [$state['token']]);
-            $this->restoredStart = $finish === 'd.start_if_stop_close_claim'
-                && (string) $finished === '1';
+            $this->restoredStart = $this->finish($state);
         }
-        $state = self::state($this->call('d.stop_close_claim_state', [$job]));
-        if ($state['kind'] === 'terminal') {
-            $this->call('d.replay_stop_close_claim', [$job]);
-            $state = self::state($this->call('d.stop_close_claim_state', [$job]));
-        }
-        if ($state['kind'] !== 'done') {
-            throw new RuntimeException('daemon-done-unconfirmed');
-        }
+        $this->confirmDone('daemon-done-unconfirmed');
         if ($intent !== null) {
             if ($intent->phase() === 'finishing' && !$intent->markTerminal()) {
                 throw new RuntimeException('move-terminal-unconfirmed');
@@ -335,6 +337,75 @@ class DataDirMoveJob
         $this->phaseSet('ack-pending');
         $this->call('d.ack_stop_close_claim', [$job]);
         return $this->retire($intent);
+    }
+
+    private function finish($state)
+    {
+        $finish = $state['state'] === 1 ? 'd.start_if_stop_close_claim'
+            : ($state['open'] === 1 ? 'd.open_if_stop_close_claim' : 'd.release_stop_close_claim');
+        // Even a lost reply may have released the claim. Only a subsequent
+        // state read can prove it active again. A later Stop returns 0.
+        $this->claimActive = false;
+        $finished = $this->call($finish, [$state['token']]);
+        return $finish === 'd.start_if_stop_close_claim' && (string) $finished === '1';
+    }
+
+    private function confirmDone($failure)
+    {
+        $job = $this->data['job'];
+        $state = $this->state($this->call('d.stop_close_claim_state', [$job]));
+        if ($state['kind'] === 'terminal') {
+            $this->call('d.replay_stop_close_claim', [$job]);
+            $state = $this->state($this->call('d.stop_close_claim_state', [$job]));
+        }
+        if ($state['kind'] !== 'done') {
+            throw new RuntimeException($failure);
+        }
+    }
+
+    private function cancelProtected($state, $intent)
+    {
+        // A previous setter reply may have been lost after publication.
+        // Never undo files under a changed or unprovable daemon directory.
+        if ($this->ambiguous()) {
+            throw new RuntimeException(FileOperationOutcome::PATHS_AMBIGUOUS);
+        }
+        if (($intent !== null) !== $this->data['move']
+            || ($intent === null && $this->data['phase'] === 'rollback-pending')) {
+            throw new RuntimeException(FileOperationOutcome::MOVE_MISMATCH);
+        }
+        $this->confirmRollbackDirectory();
+        if ($intent !== null) {
+            if ($this->data['phase'] !== 'rollback-pending') {
+                $this->phaseSet('rollback-pending');
+            }
+            // A terminal claim no longer protects the payload. Verify the
+            // current download, then allow proof only, with no rename or link.
+            $active = $state['kind'] === 'active';
+            if (!$active && $this->call('d.local_id') !== $this->data['local_id']) {
+                throw new RuntimeException('torrent-generation-changed');
+            }
+            $result = $intent->advance($active ? PHP_INT_MAX : 0, $this->data);
+            if ($result === 'pending') {
+                throw new RuntimeException(FileOperationOutcome::CLAIM_INACTIVE);
+            }
+            if ($result !== 'complete') {
+                throw new RuntimeException('directory-protected-rollback-' . $result);
+            }
+        }
+        return $this->cancelUnmoved($state, $intent, MoveRpcFault::DIRECTORY_PROTECTED);
+    }
+
+    private function confirmRollbackDirectory()
+    {
+        try {
+            $directory = $this->call('d.directory');
+        } catch (RuntimeException $error) {
+            throw new RuntimeException('directory-protected-' . $error->getMessage(), 0, $error);
+        }
+        if ($directory !== $this->data['previous_directory']) {
+            throw new RuntimeException(FileOperationOutcome::DIRECTORY_CHANGED);
+        }
     }
 
     private function phaseSet($phase, $reason = null)
@@ -359,15 +430,12 @@ class DataDirMoveJob
         return $value;
     }
 
-    private static function state($value)
+    private function state($value, $required = true)
     {
-        if (!is_string($value)) {
-            throw new RuntimeException('claim-state-invalid');
-        }
         if ($value === 'absent') {
             return ['kind' => 'absent'];
         }
-        $parts = explode('|', $value);
+        $parts = is_string($value) ? explode('|', $value) : [];
         $kind = array_shift($parts);
         $mode = null;
         if ($kind === 'terminal' || $kind === 'done') {
@@ -379,8 +447,12 @@ class DataDirMoveJob
             || !in_array($parts[1], ['0', '1'], true)
             || !in_array($parts[2], ['0', '1'], true)
             || !in_array($parts[3], ['0', '1'], true) || $parts[4] === '') {
+            if (!$required) {
+                return null;
+            }
             throw new RuntimeException('claim-state-invalid');
         }
+        $this->claimActive = $kind === 'active';
         return ['kind' => $kind, 'mode' => $mode, 'token' => $parts[0],
             'state' => (int) $parts[1], 'open' => (int) $parts[2],
             'active' => (int) $parts[3], 'local_id' => $parts[4]];
@@ -449,6 +521,10 @@ class DataDirMoveJob
             // This phase must survive receipt deletion: a restarted worker
             // must finish cancellation instead of preparing another move.
             $this->phaseSet('cancel-pending', $reason);
+        } elseif ($state['kind'] === 'active'
+            && ($this->data['cancel_reason'] ?? null) === MoveRpcFault::DIRECTORY_PROTECTED) {
+            // Recovery may have reopened an older daemon session.
+            $this->confirmRollbackDirectory();
         }
         if ($intent !== null) {
             if (!in_array($intent->phase(), ['preparing', 'aborting'], true)) {
@@ -459,18 +535,9 @@ class DataDirMoveJob
             }
         }
         if ($state['kind'] === 'active') {
-            $finish = $state['state'] === 1 ? 'd.start_if_stop_close_claim'
-                : ($state['open'] === 1 ? 'd.open_if_stop_close_claim' : 'd.release_stop_close_claim');
-            $this->call($finish, [$state['token']]);
+            $this->finish($state);
         }
-        $done = self::state($this->call('d.stop_close_claim_state', [$this->data['job']]));
-        if ($done['kind'] === 'terminal') {
-            $this->call('d.replay_stop_close_claim', [$this->data['job']]);
-            $done = self::state($this->call('d.stop_close_claim_state', [$this->data['job']]));
-        }
-        if ($done['kind'] !== 'done') {
-            throw new RuntimeException('unmoved-done-unconfirmed');
-        }
+        $this->confirmDone('unmoved-done-unconfirmed');
         $this->phaseSet('ack-pending');
         $this->call('d.ack_stop_close_claim', [$this->data['job']]);
         $this->retire(null);

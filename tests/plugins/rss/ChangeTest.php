@@ -15,6 +15,28 @@ require_once(__DIR__ . '/../../../plugins/rss/rss.php');
 
 final class RSSChangeTest extends TestCase
 {
+    public function testAddingADisabledFeedDoesNotRunItsFirstItemsThroughFilters(): void
+    {
+        $this->withLocalFixture(function ($manager, $base) {
+            $url = $base . '/old.xml';
+            $filters = new rRSSFilterList();
+            $filter = new rRSSFilter('All feeds', '/.*/', '', 1, '', 0, 1, '', '');
+            $filter->no = 1;
+            $filters->add($filter);
+            $manager->setFilters($filters);
+            $previous = $GLOBALS['rss_debug_enabled'];
+            $GLOBALS['rss_debug_enabled'] = 'dry-run';
+            try {
+                $this->assertTrue($manager->add($url, '  Disabled  ', 0, 0) === true, 'a disabled feed can be added');
+            } finally {
+                $GLOBALS['rss_debug_enabled'] = $previous;
+            }
+            $stored = new rRSSManager();
+            $this->assertEquals('Disabled', $stored->rssList->lst[md5($url)]['label'] ?? null);
+            $this->assertTrue(!isset($stored->history->filtersTime[1]), 'no filter ran when the feed was disabled');
+        });
+    }
+
     public function testFailedUrlChangeKeepsTheOldFeedCacheAndReferences(): void
     {
         $this->withLocalFixture(function ($manager, $base) {

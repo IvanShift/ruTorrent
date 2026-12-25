@@ -4,6 +4,7 @@ require_once(__DIR__ . '/../../php/TestCase.php');
 require_once(__DIR__ . '/../../php/TestTree.php');
 require_once(__DIR__ . '/../../php/PhpProcess.php');
 require_once(__DIR__ . '/../../php/FakeRtorrentDaemon.php');
+require_once(__DIR__ . '/../../php/HttprpcListFixture.php');
 require_once(__DIR__ . '/../../php/RtorrentProbeFixture.php');
 require_once(__DIR__ . '/HttprpcStringResponder.php');
 
@@ -153,16 +154,43 @@ class HttprpcStringValuesTest extends TestCase
         // address, port range, session and split suffix are strings.
         $strings = [1, 3, 8, 9, 10, 11, 28, 32, 37, 41];
         foreach ($this->samples() as $label => $sample) {
-            $values = ['0', 'disable', ''];
+            $values = [['active' => 0, 'dht' => 'disable', 'throttle' => '']];
             $expected = [0];
             for ($i = 0; $i < 48; $i++) {
                 $value = in_array($i, $strings, true) ? $sample : (100 + $i);
                 $values[] = $value;
                 $expected[] = (string) $value;
             }
-            $json = $this->post('mode=stg', ['dht.statistics' => $values]);
+            $reply = new FakeRtorrentRawReply(HttprpcListFixture::body(array_chunk($values, 1)));
+            $json = $this->post('mode=stg', ['dht.statistics' => $reply]);
             $this->assertRelayed($expected, $json, 'mode=stg, ' . $label);
         }
+    }
+
+    public function testSettingsReadTheDhtModeFromCapturedMulticalls()
+    {
+        // Captured with DHT running (on) and idle (auto). Only line endings were normalized.
+        foreach (['0.9.8', '0.16.30', '0.16.32'] as $version) {
+            foreach (['active', 'inactive'] as $state) {
+                $name = "getsettings-{$version}-{$state}";
+                $reply = new FakeRtorrentRawReply(file_get_contents(__DIR__ . "/../../xml-responses/{$name}.xml"));
+                $values = $this->post('mode=stg', ['dht.statistics' => $reply]);
+                $this->assertSame(
+                    [49, 1, '1', '/data/downloads', '/data/.session/', $version === '0.9.8' ? '768' : '1024'],
+                    [count($values), $values[0], $values[1], $values[4], $values[38], $values[48]],
+                    $name,
+                );
+            }
+        }
+    }
+
+    public function testExtraDhtCountersDoNotShiftSettingsOrTheAppendedPluginResult()
+    {
+        $statistics = ['future' => [7, 8], 'dht' => 'on', 'active' => 1, 'throttle' => 'off'];
+        $values = array_merge([$statistics], range(1, 48), ['plugin']);
+        $reply = new FakeRtorrentRawReply(HttprpcListFixture::body(array_chunk($values, 1)));
+        $json = $this->post('mode=stg&cmd=throttle.global_up.total', ['dht.statistics' => $reply]);
+        $this->assertSame(array_merge([1], array_map('strval', range(1, 48)), ['plugin']), $json);
     }
 
     public function testPropertiesShowTheConnectionSeedAsRtorrentHasIt()

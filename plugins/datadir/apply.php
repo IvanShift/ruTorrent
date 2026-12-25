@@ -27,10 +27,8 @@ function rtDataDirClaimRefusal()
         : ($capability === 'unsupported' ? 'daemon-claim-unavailable' : 'daemon-claim-unconfirmed');
 }
 
-// Creates the destination and re-validates the created physical path before
-// the claimed change. At most 0755, since the umask only removes bits: never
-// group/other-writable, which the shared payload trust rule refuses above the
-// configured top.
+// A directory-only change needs its destination now. A payload move creates
+// it under the claim so the receipt can account for every new directory.
 function rtDataDirApply(
     $hash,
     $destPath,
@@ -45,7 +43,7 @@ function rtDataDirApply(
     $failure = null;
     $warning = '';
     $notice = [];
-    if (!rtMkDir($destPath, 0755)) {
+    if (!$moveFiles && !rtMkDir($destPath, 0755)) {
         $failure = 'destination-create-failed';
     } elseif (!rTorrentSettings::get()->correctDirectory($destPath, true)) {
         $failure = 'destination-invalid';

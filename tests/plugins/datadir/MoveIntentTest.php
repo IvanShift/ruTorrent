@@ -37,7 +37,401 @@ function dataDirNoReplace($source, $destination)
     return @rename($source, $destination);
 }
 
+function dataDirReplaceFilesystem($ops)
+{
+    return Closure::bind(static function ($files) {
+        $old = DataDirMoveIntent::$files;
+        DataDirMoveIntent::$files = $files;
+        return $old;
+    }, null, DataDirMoveIntent::class)($ops);
+}
+
+function dataDirPrepareFixture($root, $files, $destination = '/to')
+{
+    return DataDirMoveIntent::prepare(
+        $root . '/receipts/job.move',
+        str_repeat('b', 32),
+        str_repeat('A', 40),
+        $root . '/from',
+        $root . $destination,
+        $files,
+        'dataDirNoReplace',
+    );
+}
+
+function dataDirRejectReceipt($receipt, $data, $reason)
+{
+    file_put_contents($receipt, json_encode($data));
+    try {
+        DataDirMoveIntent::load($receipt);
+        throw new RuntimeException('unexpectedly accepted the receipt');
+    } catch (RuntimeException $error) {
+        testAssertSame($reason, $error->getMessage(), 'refuse the changed receipt');
+    }
+}
+
 $tests = [
+    'a successful retry adopts its own pre-receipt markers through existing and missing parents' => function () {
+        $root = dataDirMoveFixture();
+        try {
+            $marker = '/.rutorrent-datadir-' . str_repeat('b', 32);
+            mkdir($root . '/from/sub/new', 0700, true);
+            file_put_contents($root . '/from/sub/new/file', 'payload');
+            mkdir($root . '/to/sub' . $marker, 0700, true);
+            mkdir($root . '/to' . $marker . '.root', 0700);
+            $intent = dataDirPrepareFixture($root, ['sub/new/file']);
+            testAssertSame('complete', $intent->advance(), 'publish payload');
+            testAssertTrue($intent->markFinishing() && $intent->markTerminal(), 'finish after retry');
+            testAssertTrue(DataDirMoveIntent::load($root . '/receipts/job.move')->markAckPending(), 'clean after restart');
+            testAssertSame(['.', '..', 'sub'], scandir($root . '/to'), 'no witness or old root marker');
+            testAssertSame(['.', '..', 'new'], scandir($root . '/to/sub'), 'old marker retired');
+            testAssertSame(['.', '..', 'file'], scandir($root . '/to/sub/new'), 'new marker retired');
+        } finally {
+            dataDirRemoveFixture($root);
+        }
+    },
+    'a retry cancels only parents marked by this job before receipt publication' => function () {
+        $root = dataDirMoveFixture();
+        try {
+            $marker = '/.rutorrent-datadir-' . str_repeat('b', 32);
+            $foreign = '/.rutorrent-datadir-' . str_repeat('c', 32);
+            $files = ['own/deep/file', 'own/deep/second', 'other/file', 'gap/existing/file', 'own/new/file', 'own/new/second'];
+            foreach (['own/deep', 'other', 'gap/existing'] as $name) {
+                mkdir($root . '/from/' . $name, 0700, true);
+                mkdir($root . '/to/' . $name, 0700, true);
+            }
+            mkdir($root . '/from/own/new', 0700);
+            foreach ($files as $name) {
+                file_put_contents($root . '/from/' . $name, $name);
+            }
+            mkdir($root . '/to/own' . $marker, 0700);
+            mkdir($root . '/to/own/deep' . $marker, 0700);
+            mkdir($root . '/to/other' . $foreign, 0700);
+            mkdir($root . '/to/gap' . $marker, 0700);
+            dataDirPrepareFixture($root, $files);
+            $receipt = json_decode(file_get_contents($root . '/receipts/job.move'), true);
+            testAssertSame(false, array_key_exists('roots', $receipt), 'existing root keeps its original receipt shape');
+            testAssertSame([2, null, null, 2, 1, null], array_map(static function ($file) {
+                return isset($file['parents']) ? count($file['parents']) : null;
+            }, $receipt['files']), 'record each marked directory once at its depth');
+            testAssertTrue(DataDirMoveIntent::load($root . '/receipts/job.move')->abortUnmoved(), 'cancel retry');
+            testAssertSame(false, file_exists($root . '/to/own'), 'both marked parents removed');
+            testAssertTrue(is_dir($root . '/to/other' . $foreign), 'foreign marker kept');
+            testAssertSame(['.', '..', 'existing'], scandir($root . '/to/gap'), 'unmarked child kept, old marker retired');
+        } finally {
+            dataDirRemoveFixture($root);
+        }
+    },
+    'cleanup leaves a newly untrusted parent and its marker alone' => function () {
+        $root = dataDirMoveFixture();
+        try {
+            mkdir($root . '/from/sub', 0700);
+            file_put_contents($root . '/from/sub/file', 'payload');
+            $intent = dataDirPrepareFixture($root, ['sub/file']);
+            chmod($root . '/to/sub', 0777);
+            testAssertTrue($intent->abortUnmoved(), 'untrusted directory does not hold the claim');
+            testAssertTrue(is_dir($root . '/to/sub/.rutorrent-datadir-' . str_repeat('b', 32)), 'marker preserved');
+        } finally {
+            dataDirRemoveFixture($root);
+        }
+    },
+    'rollback removes the new destination and its new target after a restart' => function () {
+        $root = dataDirMoveFixture();
+        try {
+            $job = ['job' => str_repeat('b', 32), 'hash' => str_repeat('A', 40), 'source' => $root . '/from',
+                'destination' => $root . '/to/inbox/name', 'files' => ['sub/file'], 'phase' => 'rollback-pending'];
+            mkdir($root . '/from/sub', 0700);
+            file_put_contents($root . '/from/sub/file', 'payload');
+            $intent = dataDirPrepareFixture($root, $job['files'], '/to/inbox/name');
+            testAssertSame('complete', $intent->advance(), 'publish');
+            testAssertTrue($intent->markFinishing(), 'before the setter');
+            $receipt = $root . '/receipts/job.move';
+            $intent = DataDirMoveIntent::load($receipt, 'dataDirNoReplace');
+            testAssertSame('complete', $intent->advance(PHP_INT_MAX, $job), 'reverse the move');
+            $data = json_decode(file_get_contents($receipt), true);
+            testAssertTrue($intent->abortUnmoved(), 'cancel the claim');
+            testAssertSame(['.', '..'], scandir($root . '/to'), 'existing ancestor preserved');
+            testAssertSame('payload', file_get_contents($root . '/from/sub/file'), 'source restored');
+            foreach (['preparing', 'aborting'] as $phase) {
+                $data['phase'] = $phase;
+                file_put_contents($receipt, json_encode($data));
+                testAssertTrue(DataDirMoveIntent::load($receipt)->abortUnmoved(), 'cut after root removal in ' . $phase);
+            }
+            dataDirRejectReceipt($receipt, array_replace($data, ['phase' => 'ready']), 'receipt-roots-changed');
+            dataDirRejectReceipt($receipt, array_replace($data, ['roots' => [null]]), 'receipt-roots-changed');
+            mkdir($root . '/to/inbox', 0700);
+            symlink($root . '/from', $job['destination']);
+            dataDirRejectReceipt($receipt, $data, 'receipt-roots-changed');
+        } finally {
+            dataDirRemoveFixture($root);
+        }
+    },
+    'root identities must be a bounded list and cannot authorize unmarked removal' => function () {
+        $root = dataDirMoveFixture();
+        try {
+            $receipt = $root . '/receipts/job.move';
+            dataDirPrepareFixture($root, [], '/to/inbox');
+            $data = json_decode(file_get_contents($receipt), true);
+            $deep = array_fill(0, substr_count($data['destination'], '/') + 1, null);
+            foreach ([null, $deep, 'bad', ['wrong' => '1:2'], [1], ['1:2x']] as $invalid) {
+                dataDirRejectReceipt($receipt, array_replace($data, ['roots' => $invalid]), 'receipt-corrupt');
+            }
+            dataDirRejectReceipt($receipt, array_replace($data, ['destination' => '../inbox']), 'receipt-corrupt');
+            dataDirRejectReceipt($receipt, $data + ['extra' => []], 'receipt-corrupt');
+            file_put_contents($receipt, json_encode($data));
+            rmdir($data['witness'] . '.root');
+            testAssertTrue(DataDirMoveIntent::load($receipt)->abortUnmoved(), 'abort without the marker');
+            testAssertTrue(is_dir($data['destination']), 'the inode alone proves no ownership');
+        } finally {
+            dataDirRemoveFixture($root);
+        }
+    },
+    'an alias introduced after snapshot cannot divert destination creation' => function () {
+        $root = dataDirMoveFixture();
+        try {
+            symlink($root . '/receipts', $root . '/to/alias');
+            foreach (['/to/alias/new' => 'destination-root-changed', '/to/../receipts/new' => 'invalid-roots'] as $path => $reason) {
+                try {
+                    dataDirPrepareFixture($root, [], $path);
+                    throw new RuntimeException('accepted a changed root ancestor');
+                } catch (RuntimeException $error) {
+                    testAssertSame($reason, $error->getMessage(), 'stop at the changed ancestor');
+                }
+            }
+            testAssertSame(['.', '..'], scandir($root . '/receipts'), 'no directory or marker through the alias');
+        } finally {
+            dataDirRemoveFixture($root);
+        }
+    },
+    'a file marker or an alias of a marked directory grants no ownership' => function () {
+        $root = dataDirMoveFixture();
+        try {
+            $marker = '/.rutorrent-datadir-' . str_repeat('b', 32);
+            mkdir($root . '/to/actual' . $marker, 0700, true);
+            symlink('actual', $root . '/to/alias');
+            mkdir($root . '/to/plain', 0700);
+            touch($root . '/to/plain' . $marker);
+            foreach (['alias', 'plain'] as $name) {
+                mkdir($root . '/from/' . $name, 0700);
+                file_put_contents($root . '/from/' . $name . '/one', 'payload');
+            }
+            $intent = dataDirPrepareFixture($root, ['alias/one', 'plain/one']);
+            $receipt = json_decode(file_get_contents($root . '/receipts/job.move'), true);
+            testAssertSame([], array_column($receipt['files'], 'parents'), 'no borrowed identity');
+            testAssertTrue($intent->abortUnmoved(), 'cancel the move');
+            testAssertTrue(is_file($root . '/to/plain' . $marker), 'file unaffected');
+            testAssertTrue(is_dir($root . '/to/actual' . $marker), 'no cleanup through an alias of the directory');
+        } finally {
+            dataDirRemoveFixture($root);
+        }
+    },
+    'a second spelling of a parent cannot retire its marker ahead of its children' => function () {
+        $root = dataDirMoveFixture();
+        try {
+            mkdir($root . '/to/actual', 0700);
+            symlink('actual', $root . '/to/alias');
+            $files = ['actual/new/deep/file', 'alias/new/second'];
+            foreach ($files as $file) {
+                mkdir(dirname($root . '/from/' . $file), 0700, true);
+                file_put_contents($root . '/from/' . $file, 'payload');
+            }
+            foreach ([false, true] as $retry) {
+                if ($retry) {
+                    mkdir($root . '/to/actual/new/.rutorrent-datadir-' . str_repeat('b', 32), 0700, true);
+                }
+                $intent = dataDirPrepareFixture($root, $files);
+                testAssertTrue($intent->abortUnmoved(), 'cancel the move');
+                testAssertSame(['.', '..'], scandir($root . '/to/actual'), 'retire the shared parent last');
+            }
+        } finally {
+            dataDirRemoveFixture($root);
+        }
+    },
+    'new roots are checked again after creation and before receipt publication' => function () {
+        $root = dataDirMoveFixture();
+        $ops = new class extends ErasedataFilesystemOps {
+            public $target;
+            public $fault;
+
+            public function makeDirectory($path, $mode)
+            {
+                if ($this->fault === 'blocked') {
+                    return false;
+                }
+                $ok = parent::makeDirectory($path, $mode);
+                if ($ok && $mode === 0700) {
+                    if ($this->fault === 'alias') {
+                        rename($this->target, $this->target . '-saved');
+                        symlink($this->target . '-saved', $this->target);
+                    } else {
+                        chmod($this->target, 0777);
+                    }
+                }
+                return $ok;
+            }
+        };
+        $old = dataDirReplaceFilesystem($ops);
+        try {
+            foreach (['blocked' => 'destination-root-unavailable', 'alias' => 'destination-root-changed',
+                'mode' => 'untrusted-directory'] as $fault => $reason) {
+                $ops->target = $root . '/to/' . $fault;
+                $ops->fault = $fault;
+                try {
+                    dataDirPrepareFixture($root, [], '/to/' . $fault);
+                    throw new RuntimeException('accepted a failed or replaced root');
+                } catch (RuntimeException $error) {
+                    testAssertSame($reason, $error->getMessage(), 'stop after ' . $fault);
+                }
+                testAssertSame(false, file_exists($root . '/receipts/job.move'), 'no receipt published');
+            }
+            foreach (['alias-saved', 'mode'] as $name) {
+                testAssertTrue(is_dir($root . '/to/' . $name . '/.rutorrent-datadir-' . str_repeat('b', 32)
+                    . '.root'), 'no cleanup under a changed root');
+            }
+        } finally {
+            dataDirReplaceFilesystem($old);
+            dataDirRemoveFixture($root);
+        }
+    },
+    'a marker precedes later parents and failed preparation cleans up through a local alias' => function () {
+        $root = dataDirMoveFixture();
+        $ops = new class extends ErasedataFilesystemOps {
+            public $marked = false;
+
+            public function makeDirectory($path, $mode)
+            {
+                if (basename($path) === 'second') {
+                    $this->marked = (bool) glob(dirname($path) . '/first/.rutorrent-datadir-*');
+                    return false;
+                }
+                return parent::makeDirectory($path, $mode);
+            }
+        };
+        $old = dataDirReplaceFilesystem($ops);
+        try {
+            mkdir($root . '/from/alias/first', 0700, true);
+            mkdir($root . '/from/alias/second', 0700);
+            mkdir($root . '/to/real', 0700);
+            symlink('real', $root . '/to/alias');
+            $files = ['alias/first/one', 'alias/second/two'];
+            foreach ($files as $name) {
+                file_put_contents($root . '/from/' . $name, $name);
+            }
+            try {
+                dataDirPrepareFixture($root, $files);
+                throw new RuntimeException('expected a refused parent');
+            } catch (RuntimeException $error) {
+                testAssertSame('destination-parent-unavailable', $error->getMessage(), 'refused parent');
+            }
+            testAssertTrue($ops->marked, 'the first directory was marked immediately');
+            testAssertSame(['.', '..'], scandir($root . '/to/real'), 'no leftovers before receipt publication');
+        } finally {
+            dataDirReplaceFilesystem($old);
+            dataDirRemoveFixture($root);
+        }
+    },
+    'a replacement between marker removal and rmdir is left alone' => function () {
+        $root = dataDirMoveFixture();
+        $ops = new class extends ErasedataFilesystemOps {
+            public $parent;
+            public $replaced = false;
+
+            public function removeDirectory($path)
+            {
+                $ok = parent::removeDirectory($path);
+                if ($ok && basename($path) !== 'sub') {
+                    rename($this->parent, $this->parent . '-saved');
+                    $this->replaced = mkdir($this->parent, 0700);
+                }
+                return $ok;
+            }
+        };
+        $ops->parent = $root . '/to/sub';
+        $old = dataDirReplaceFilesystem($ops);
+        try {
+            mkdir($root . '/from/sub', 0700);
+            file_put_contents($root . '/from/sub/file', 'payload');
+            $intent = dataDirPrepareFixture($root, ['sub/file']);
+            testAssertTrue($intent->abortUnmoved(), 'unmoved cancellation');
+            testAssertTrue($ops->replaced && is_dir($ops->parent), 'replacement survives cleanup');
+        } finally {
+            dataDirReplaceFilesystem($old);
+            dataDirRemoveFixture($root);
+        }
+    },
+    'only a recorded rollback may reverse a move and every file must still pass the final proof' => function () {
+        $root = dataDirMoveFixture();
+        try {
+            $receipt = $root . '/receipts/job.move';
+            $job = ['job' => str_repeat('b', 32), 'hash' => str_repeat('A', 40), 'source' => $root . '/from',
+                'destination' => $root . '/to', 'files' => ['one', 'two'], 'phase' => 'setter-pending'];
+            foreach ($job['files'] as $name) {
+                file_put_contents($root . '/from/' . $name, $name);
+            }
+            $intent = dataDirPrepareFixture($root, $job['files']);
+            testAssertSame('complete', $intent->advance(), 'forward move');
+            testAssertTrue($intent->markFinishing(), 'setter ready');
+            testAssertSame('receipt-mismatch', $intent->advance(PHP_INT_MAX, $job), 'no reversal before the journal');
+            $job['phase'] = 'rollback-pending';
+            $intent = DataDirMoveIntent::load($receipt, function ($source, $destination) use ($root) {
+                if ($source === $root . '/to/two') {
+                    file_put_contents($root . '/to/one', 'foreign');
+                }
+                return dataDirNoReplace($source, $destination);
+            });
+            testAssertSame('unconfirmed', $intent->advance(PHP_INT_MAX, $job), 'the first name changed during rollback');
+            testAssertSame('finishing', $intent->phase(), 'keep witnesses for recovery');
+            testAssertSame('foreign', file_get_contents($root . '/to/one'), 'preserve foreign file');
+            unlink($root . '/to/one');
+            testAssertSame('complete', $intent->advance(PHP_INT_MAX, $job), 'prove the restored layout');
+            testAssertSame('aborting', $intent->phase(), 'cleanup may start');
+            testAssertSame('wrong-phase', $intent->advance(), 'never move forward after a proven rollback');
+        } finally {
+            dataDirRemoveFixture($root);
+        }
+    },
+    'terminal cleanup removes the marker but leaves even an empty successful destination in place' => function () {
+        $root = dataDirMoveFixture();
+        try {
+            $receipt = $root . '/receipts/job.move';
+            mkdir($root . '/from/sub', 0700);
+            file_put_contents($root . '/from/sub/file', 'payload');
+            $intent = dataDirPrepareFixture($root, ['sub/file']);
+            testAssertSame('complete', $intent->advance(), 'forward move');
+            testAssertTrue($intent->markFinishing() && $intent->markTerminal(), 'daemon completed');
+            rename($root . '/to/sub/file', $root . '/saved');
+            testAssertTrue(DataDirMoveIntent::load($receipt)->markAckPending(), 'clean witnesses');
+            testAssertSame(['.', '..'], @scandir($root . '/to/sub'), 'only the marker is removed');
+        } finally {
+            dataDirRemoveFixture($root);
+        }
+    },
+    'a new directory cannot be created through an escaped parent or a blocked name' => function () {
+        $root = dataDirMoveFixture();
+        try {
+            mkdir($root . '/from/sub/new', 0700, true);
+            file_put_contents($root . '/from/sub/new/file', 'payload');
+            mkdir($root . '/to/public');
+            chmod($root . '/to/public', 0777);
+            foreach ([
+                'receipts' => 'destination-outside-root',
+                'missing' => 'destination-parent-unavailable',
+                'to/public' => 'untrusted-directory',
+            ] as $target => $reason) {
+                symlink($root . '/' . $target, $root . '/to/sub');
+                try {
+                    dataDirPrepareFixture($root, ['sub/new/file']);
+                    throw new RuntimeException('unexpected directory creation');
+                } catch (RuntimeException $error) {
+                    testAssertSame($reason, $error->getMessage(), 'stop before moving');
+                }
+                testAssertSame(false, file_exists($root . '/' . $target . '/new'), 'no directory below an unsafe parent');
+                unlink($root . '/to/sub');
+            }
+        } finally {
+            dataDirRemoveFixture($root);
+        }
+    },
     'a two-file receipt resumes after a crash cut without moving either file twice' => function () {
         $root = dataDirMoveFixture();
         try {

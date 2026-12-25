@@ -158,14 +158,59 @@ final class AddTorrentUploadLimitTest extends TestCase
         $this->assertTrue(!isset($response['headers']['location']), 'no result redirect is needed');
         $this->assertSame(['results' => [[
             'status' => 'Failed', 'name' => 'Not processed: 3 of the 3 selected files',
+            'missing' => 3, 'selected' => 3,
         ]]], json_decode($response['body'], true), 'the selected count survives the discarded body');
+    }
+
+    public function testJsonResultsCountAllFilesWhenPhpDiscardsTheBody()
+    {
+        $answer = $this->upload(3, 100, 3, [
+            'ini' => self::oversizedPostIni(),
+            'preamble' => self::LATER_STARTUP_DIAGNOSTIC,
+        ], true);
+        $this->assertSame(['results' => [[
+            'status' => 'Failed', 'name' => 'Not processed: 3 of the 3 selected files',
+            'missing' => 3, 'selected' => 3,
+        ]]], $answer, 'a later startup diagnostic cannot hide the discarded body');
+        $this->assertOversizedPostHandled();
+        $this->assertSame([], array_values(preg_grep('/^load[_.]/', $this->server->daemon()->calls())), 'no load is sent');
+    }
+
+    public function testAnUnreadBodyDoesNotImplyAFileCountLimitOfZero()
+    {
+        $answer = $this->upload(2, 0, 2, [
+            'ini' => ['max_file_uploads' => '0', 'enable_post_data_reading' => '0'],
+        ], true);
+        $this->assertSame(['results' => [[
+            'status' => 'Failed', 'name' => 'Not processed: 2 of the 2 selected files',
+            'missing' => 2, 'selected' => 2,
+        ]]], $answer, 'no positive limit was reached');
+    }
+
+    public function testJsonResultsWithoutACountReportTheWarningWithoutInventingCounts()
+    {
+        $answer = $this->upload(3, 2, null, [], true);
+        $this->assertSame(['results' => [
+            ['status' => 'FailedFile', 'name' => '00.torrent'],
+            ['status' => 'FailedFile', 'name' => '01.torrent'],
+            ['status' => 'Failed', 'name' => 'Not processed: the files after the first 2 (max_file_uploads=2)'],
+        ]], $answer, 'the startup warning reports an unknown shortfall');
+    }
+
+    public function testFilesOverUploadMaxFilesizeAlreadyHaveTheirOwnResults()
+    {
+        $answer = $this->upload(2, 100, 2, ['ini' => ['upload_max_filesize' => '1']], true);
+        $this->assertSame(['results' => [
+            ['status' => 'Failed', 'name' => '00.torrent'],
+            ['status' => 'Failed', 'name' => '01.torrent'],
+        ]], $answer, 'received files that failed the size check are not missing');
     }
 
     /**
      * Upload $count invalid torrents to a server that accepts $limit files,
      * declaring $declared selected files when it is not null.
      */
-    private function upload($count, $limit, $declared = null, array $options = [])
+    private function upload($count, $limit, $declared = null, array $options = [], $json = false)
     {
         $this->server = AddTorrentHttpHarness::forAddTorrent(
             new FakeRtorrentAddTorrentReplies([], [], false),
@@ -181,10 +226,14 @@ final class AddTorrentUploadLimitTest extends TestCase
         $query = $declared === null ? '' : '?torrent_file_count=' . rawurlencode((string) $declared);
         $response = $this->server->request(
             'POST',
-            '/php/addtorrent.php' . $query,
+            '/php/addtorrent.php' . $query . ($json ? ($query === '' ? '?' : '&') . 'json_results=1' : ''),
             $body,
             ['Content-Type' => $contentType],
         );
+        if ($json) {
+            $this->assertSame(200, $response['code'], 'the upload answers directly');
+            return json_decode($response['body'], true);
+        }
         $this->assertSame(302, $response['code'], 'the upload answers with its result redirect');
         $location = $response['headers']['location'] ?? '';
         parse_str((string) substr((string) strstr($location, '?'), 1), $fields);
